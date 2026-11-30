@@ -1085,10 +1085,10 @@ void main() {
         await searchAndExpect('ikon', 'Indítóikon stílusa');
         await searchAndExpect('óra', 'Órarend megjelenítése');
         await searchAndExpect('fityma', 'Fityma Napló mód');
-        await searchAndExpect('átlag', 'Átlagszámítás és kerekítési határok');
+        await searchAndExpect('átlag', 'Átlagszámítás, ösztöndíj és kerekítési határok');
 
         // Navigate straight from fuzzy search into Órarend / Átlagszámítás and drag slider
-        await tester.tap(find.text('Átlagszámítás és kerekítési határok'));
+        await tester.tap(find.text('Átlagszámítás, ösztöndíj és kerekítési határok'));
         await tester.pumpAndSettle();
 
         final sliders = find.byType(Slider);
@@ -1097,6 +1097,11 @@ void main() {
         // min=4.00, max=4.95 -> 19 exact 0.05 divisions
         expect(firstSlider.divisions, equals(19));
 
+        await Scrollable.ensureVisible(
+          tester.element(sliders.first),
+          alignment: 0.5,
+        );
+        await tester.pumpAndSettle();
         await tester.drag(sliders.first, const Offset(-80, 0));
         await tester.pumpAndSettle();
 
@@ -1748,6 +1753,11 @@ void main() {
         );
         expect(settings.funGreetingsEnabled, isTrue);
 
+        await Scrollable.ensureVisible(
+          tester.element(switchFinder),
+          alignment: 0.5,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(switchFinder);
         await tester.pumpAndSettle();
         expect(settings.funGreetingsEnabled, isFalse);

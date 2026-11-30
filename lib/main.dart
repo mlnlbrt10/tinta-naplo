@@ -19,15 +19,13 @@ import 'services/wear_sync_service.dart';
 import 'theme/oled_theme.dart';
 import 'utils/platform_support.dart';
 import 'utils/uwu_helper.dart';
-import 'widgets/real_liquid_glass_surface.dart';
+import 'widgets/liquid_glass_lens.dart';
 import 'widgets/tinta_splash_overlay.dart';
 import 'widgets/tinta_toast.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (isAndroidPlatform) {
-    unawaited(RealLiquidGlassSurface.prewarmShader());
-  }
+  await LiquidGlassShaderManager.preload();
   runApp(const TintaNaploApp());
 }
 
@@ -61,6 +59,7 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   StoredSession? _session;
   DashboardData? _cachedDashboard;
   UserProfilePrefs? _lastSyncedPrefs;
+  int _lastObservedPrefsVersion = -1;
   UserProfilePrefs get _prefs => _settingsProvider.prefs;
   bool _isRestoringSession = true;
   bool _isSplashLoading = true;
@@ -163,6 +162,9 @@ class _TintaNaploAppState extends State<TintaNaploApp>
 
   void _onProviderPrefsChanged() {
     if (!mounted) return;
+    final nextVer = _settingsProvider.prefsVersion;
+    if (nextVer == _lastObservedPrefsVersion) return;
+    _lastObservedPrefsVersion = nextVer;
     _set(() {});
   }
 
@@ -405,11 +407,19 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     if (!identical(_settingsProvider.prefs, nextPrefs)) {
       await _settingsProvider.updatePrefs(nextPrefs);
     }
-    if (isAndroidPlatform &&
+    if ((isAndroidPlatform || isIOSPlatform) &&
         (nextPrefs.appIconPreset != prevPrefs.appIconPreset ||
+            nextPrefs.christmasModeEnabled != prevPrefs.christmasModeEnabled ||
             nextPrefs.fitymaModeEnabled != prevPrefs.fitymaModeEnabled)) {
+      final iconMode =
+          nextPrefs.christmasModeEnabled != prevPrefs.christmasModeEnabled
+              ? (nextPrefs.christmasModeEnabled ? 'christmas_auto' : 'manual')
+              : 'manual';
       unawaited(
-        DynamicIconService.syncIconWithPrefs(nextPrefs).catchError((_) {}),
+        DynamicIconService.syncIconWithPrefs(
+          nextPrefs,
+          mode: iconMode,
+        ).catchError((_) {}),
       );
     }
     final affectsWidgets = isAndroidPlatform &&

@@ -104,7 +104,8 @@ void main() {
     expect(effective.useDynamicColor, isFalse);
     expect(effective.customSkinEnabled, isFalse);
     expect(effective.fitymaModeEnabled, isFalse);
-    expect(effective.liveActivityEnabled, isFalse);
+    // Live Activity parity is enabled on iOS as well as Android.
+    expect(effective.liveActivityEnabled, isTrue);
     expect(effective.customBackdropPath, isNull);
     expect(effective.cardOpacity, lessThan(1.0));
     expect(effective.cardBlurSigma, greaterThan(0.0));
@@ -350,9 +351,12 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(
-      find.byKey(const ValueKey<String>('dev-hub-tile-appearance')),
+    final appearanceTile = find.byKey(
+      const ValueKey<String>('dev-hub-tile-appearance'),
     );
+    await tester.ensureVisible(appearanceTile);
+    await tester.pumpAndSettle();
+    await tester.tap(appearanceTile);
     await tester.pumpAndSettle();
 
     expect(find.text('Saját háttérkép kiválasztása'), findsNothing);

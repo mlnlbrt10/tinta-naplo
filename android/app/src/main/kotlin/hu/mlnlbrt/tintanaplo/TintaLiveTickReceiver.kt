@@ -55,25 +55,61 @@ class TintaLiveTickReceiver : BroadcastReceiver() {
 
                 val nextTriggerMs: Long? = when {
                     state.shouldTickPerMinute -> {
-                        // Align cleanly to the start of the next wall-clock minute (+250ms slack).
-                        ((state.nowMs / 60_000L) + 1L) * 60_000L + 250L
+                        // Align cleanly to the next wall-clock minute or exact phase end boundary (+250ms slack).
+                        val nextMinute = ((state.nowMs / 60_000L) + 1L) * 60_000L + 250L
+                        val windowBoundary = if (state.windowEndMs > state.nowMs) {
+                            state.windowEndMs + 250L
+                        } else {
+                            nextMinute
+                        }
+                        minOf(nextMinute, windowBoundary)
                     }
                     else -> state.nextWakeTriggerAtMs
                 }
 
                 if (nextTriggerMs != null && nextTriggerMs > state.nowMs) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        alarmManager.setAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            nextTriggerMs,
-                            pendingIntent,
-                        )
-                    } else {
-                        alarmManager.set(
-                            AlarmManager.RTC_WAKEUP,
-                            nextTriggerMs,
-                            pendingIntent,
-                        )
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            if (alarmManager.canScheduleExactAlarms()) {
+                                alarmManager.setExactAndAllowWhileIdle(
+                                    AlarmManager.RTC_WAKEUP,
+                                    nextTriggerMs,
+                                    pendingIntent,
+                                )
+                            } else {
+                                alarmManager.setAndAllowWhileIdle(
+                                    AlarmManager.RTC_WAKEUP,
+                                    nextTriggerMs,
+                                    pendingIntent,
+                                )
+                            }
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            alarmManager.setExactAndAllowWhileIdle(
+                                AlarmManager.RTC_WAKEUP,
+                                nextTriggerMs,
+                                pendingIntent,
+                            )
+                        } else {
+                            alarmManager.setExact(
+                                AlarmManager.RTC_WAKEUP,
+                                nextTriggerMs,
+                                pendingIntent,
+                            )
+                        }
+                    } catch (_: SecurityException) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            alarmManager.setAndAllowWhileIdle(
+                                AlarmManager.RTC_WAKEUP,
+                                nextTriggerMs,
+                                pendingIntent,
+                            )
+                        } else {
+                            alarmManager.set(
+                                AlarmManager.RTC_WAKEUP,
+                                nextTriggerMs,
+                                pendingIntent,
+                            )
+                        }
                     }
                 }
             }

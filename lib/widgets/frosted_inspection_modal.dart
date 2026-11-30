@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
@@ -15,7 +14,9 @@ import '../theme/oled_theme.dart';
 import '../utils/uwu_helper.dart';
 import 'animation_helpers.dart';
 import 'glass_card.dart';
-import 'real_liquid_glass_surface.dart';
+import 'liquid_glass_lens.dart';
+import 'period_countdown_badge.dart';
+import 'subject_icon.dart';
 
 /// Linear bounding-rect interpolation for Hero badge and avatar transitions,
 /// avoiding Material's upward parabolic [MaterialRectArcTween] swing.
@@ -141,6 +142,7 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   final bool _barrierDismissible;
   final String? _barrierLabel;
   final bool _useSafeArea;
+  double _dismissVelocityPxPerSec = 0.0;
 
   FloatingGlassSheetRoute({
     required this.builder,
@@ -170,10 +172,10 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   bool get maintainState => true;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 340);
+  Duration get transitionDuration => const Duration(milliseconds: 300);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 240);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 280);
 
   @override
   Widget buildPage(
@@ -182,10 +184,16 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
     Animation<double> secondaryAnimation,
   ) {
     final Widget inner = _FloatingSheetDragDismissWrapper(
-      onDismiss: () async {
+      onDismiss: (velocityY) async {
+        _dismissVelocityPxPerSec = velocityY;
         if (isCurrent && navigator != null) {
-          return navigator!.maybePop();
+          final popped = await navigator!.maybePop();
+          if (!popped) {
+            _dismissVelocityPxPerSec = 0.0;
+          }
+          return popped;
         }
+        _dismissVelocityPxPerSec = 0.0;
         return false;
       },
       child: Material(
@@ -222,25 +230,40 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final raw = animation.value.clamp(0.0, 1.0);
     final isReverse = animation.status == AnimationStatus.reverse;
-    final curved = isReverse
-        ? (1.0 - Curves.easeInCubic.transform(1.0 - raw))
-        : Curves.easeOutCubic.transform(raw);
-    final scale = 0.95 + 0.05 * curved;
-    final dy = (1.0 - curved) * 28.0;
-    final opacity = (isReverse
-            ? Curves.easeIn.transform(raw)
-            : Curves.easeOut.transform((raw * 1.6).clamp(0.0, 1.0)))
-        .clamp(0.0, 1.0);
+    final isVelocityFling = isReverse && _dismissVelocityPxPerSec > 450.0;
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      // CurvedAnimation evaluates reverseCurve.transform(animation.value) as
+      // animation.value runs 1.0 -> 0.0, so Offset(0, 1 - reverseCurve(t)):
+      // - Curves.easeInCubic yields true easeOutCubic downward motion (fast
+      //   initial velocity matching a downward fling, smoothly gliding off the
+      //   bottom viewport edge).
+      // - Curves.easeInOutCubic yields a smooth full-height slide-down on taps.
+      reverseCurve:
+          isVelocityFling ? Curves.easeInCubic : Curves.easeInOutCubic,
+    );
+    final slideAnimation = Tween<Offset>(
+      begin: isReverse ? const Offset(0.0, 1.0) : const Offset(0.0, 0.22),
+      end: Offset.zero,
+    ).animate(curved);
+    final scaleAnimation = Tween<double>(
+      begin: isReverse ? 0.98 : 0.95,
+      end: 1.0,
+    ).animate(curved);
 
-    return Opacity(
-      opacity: opacity,
-      child: Transform.translate(
-        offset: Offset(0, dy),
-        child: Transform.scale(
-          scale: scale,
-          alignment: Alignment.bottomCenter,
+    // IMPORTANT: Never wrap a BackdropFilter / LiquidGlassLens modal sheet in
+    // FadeTransition / OpacityLayer — any alpha < 1.0 isolates the backdrop
+    // buffer and causes background cards to bleed unblurred through text on
+    // frame 0. Slide + spring scale renders crisp glass from frame 0.
+    return SlideTransition(
+      position: slideAnimation,
+      child: ScaleTransition(
+        scale: scaleAnimation,
+        alignment: Alignment.bottomCenter,
+        child: Material(
+          type: MaterialType.transparency,
           child: child,
         ),
       ),
@@ -250,7 +273,7 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
 
 class _FloatingSheetDragDismissWrapper extends StatefulWidget {
   final Widget child;
-  final Future<bool> Function() onDismiss;
+  final Future<bool> Function(double velocityY) onDismiss;
 
   const _FloatingSheetDragDismissWrapper({
     required this.child,
@@ -380,12 +403,20 @@ class _FloatingSheetDragDismissWrapperState
 
   void _finishDrag(double velocityY) {
     if (_dismissTriggered) return;
-    if (_rawDragOffset >= 0.0 &&
-        (_visualOffset > _dismissDistanceThreshold ||
-            (velocityY > _dismissVelocityThreshold && _visualOffset > 20.0))) {
+    final fastTopScrollFling = _scrollStartedAtTop &&
+        _topScrollOverscrollPx >= 24.0 &&
+        velocityY > 820.0;
+    if ((_rawDragOffset >= 0.0 &&
+            (_visualOffset > _dismissDistanceThreshold ||
+                (velocityY > _dismissVelocityThreshold &&
+                    _visualOffset > 20.0))) ||
+        fastTopScrollFling) {
       _dismissTriggered = true;
+      if (_springBackCtrl.isAnimating) {
+        _springBackCtrl.stop();
+      }
       HapticFeedback.selectionClick();
-      widget.onDismiss().then((didDismiss) {
+      widget.onDismiss(velocityY).then((didDismiss) {
         if (!didDismiss && mounted) {
           _dismissTriggered = false;
           _springBackToRest(0.0);
@@ -454,7 +485,11 @@ class _FloatingSheetDragDismissWrapperState
     _trackingPointer = null;
     _velocityTracker = null;
     if (!_gestureDetectorOwnsDrag &&
-        (_scrollDragActive || _visualOffset.abs() > 0.1)) {
+        (_scrollDragActive ||
+            _visualOffset.abs() > 0.1 ||
+            (_scrollStartedAtTop &&
+                _topScrollOverscrollPx >= 24.0 &&
+                velocityY > 820.0))) {
       _scrollDragActive = false;
       _finishDrag(velocityY);
     } else {
@@ -703,8 +738,10 @@ Future<T?> showFloatingGlassSheet<T>({
   );
 }
 
-/// Reusable Hero flight shuttle providing an elastic boomerang arc scale as
-/// grade and lesson badges fly between list tiles and floating modal headers.
+/// Smooth, overshoot-free Hero flight shuttle with unified `Curves.easeOutCubic`
+/// damped scale (`0.94 -> 1.0`) and cross-fade inside `Material(transparency)`
+/// so grade and lesson period badges never snap or jump in font size when
+/// opening or closing inspection popups.
 Widget buildBoomerangBadgeHeroShuttle(
   BuildContext flightContext,
   Animation<double> flightAnimation,
@@ -712,23 +749,49 @@ Widget buildBoomerangBadgeHeroShuttle(
   BuildContext fromHeroContext,
   BuildContext toHeroContext,
 ) {
+  final fromHero = fromHeroContext.widget as Hero;
+  final toHero = toHeroContext.widget as Hero;
+  final curved = CurvedAnimation(
+    parent: flightAnimation,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInOutCubic,
+  );
   return AnimatedBuilder(
-    animation: flightAnimation,
-    builder: (context, child) {
-      final t = flightAnimation.value.clamp(0.0, 1.0);
-      final bounce = 1.0 + 0.08 * math.sin(math.pi * t);
-      return Transform.scale(
-        scale: bounce,
-        child: child,
+    animation: curved,
+    builder: (context, _) {
+      final t = curved.value.clamp(0.0, 1.0);
+      final progress =
+          flightDirection == HeroFlightDirection.push ? t : (1.0 - t);
+      final dampedScale = lerpDouble(0.94, 1.0, progress) ?? 1.0;
+      return Material(
+        type: MaterialType.transparency,
+        child: Transform.scale(
+          scale: dampedScale,
+          child: Stack(
+            alignment: Alignment.center,
+            fit: StackFit.passthrough,
+            children: [
+              if (progress < 0.99)
+                Opacity(
+                  opacity: (1.0 - progress).clamp(0.0, 1.0),
+                  child: FittedBox(
+                    fit: BoxFit.contain,
+                    child: fromHero.child,
+                  ),
+                ),
+              if (progress > 0.01)
+                Opacity(
+                  opacity: progress.clamp(0.0, 1.0),
+                  child: FittedBox(
+                    fit: BoxFit.contain,
+                    child: toHero.child,
+                  ),
+                ),
+            ],
+          ),
+        ),
       );
     },
-    child: Material(
-      type: MaterialType.transparency,
-      child: DefaultTextStyle(
-        style: DefaultTextStyle.of(toHeroContext).style,
-        child: toHeroContext.widget,
-      ),
-    ),
   );
 }
 
@@ -765,7 +828,6 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     final effectivePrefs =
         prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
     final liquidGlass = resolveLiquidGlassEnabled(effectivePrefs);
-    final realLiquidGlass = resolveRealLiquidGlassEnabled(effectivePrefs);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
@@ -833,29 +895,53 @@ class FrostedBottomSheetSurface extends StatelessWidget {
               child: solidMaterial,
             )
           : solidMaterial;
-    } else if (realLiquidGlass) {
-      final translucentFill = isDark
+    } else if (LiquidGlassShaderManager.isRealGlassActive(effectivePrefs)) {
+      final shaderTint = isDark
           ? (scheme.surface == Colors.black
-              ? const Color(0xFF141820).withValues(alpha: 0.78)
-              : scheme.surface.withValues(alpha: 0.78))
-          : Colors.white.withValues(alpha: 0.86);
-      card = RealLiquidGlassSurface(
-        prefs: effectivePrefs,
-        borderRadius: radius,
-        padding: padding ?? EdgeInsets.zero,
-        tintColor: translucentFill,
-        highContrast: true,
-        blurRadiusOverride: blurSigma,
-        boxShadow: !isDark
-            ? [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.08),
-                  blurRadius: 24,
-                  offset: const Offset(0, 8),
-                ),
-              ]
-            : null,
-        child: inner,
+              ? const Color(0xFF121620).withValues(alpha: 0.16)
+              : scheme.surface.withValues(alpha: 0.16))
+          : Colors.white.withValues(alpha: 0.30);
+      // Sibling Stack architecture guarantees zero nested shader BackdropFilters
+      // even when modal sheets contain interactive LiquidGlassToggle/Slider widgets.
+      card = Stack(
+        fit: StackFit.passthrough,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: LiquidGlassLens(
+                borderRadius: radius,
+                refractionHeight: 22.0,
+                refractionStrength: 12.0,
+                dispersion: 1.2,
+                zoom: 1.0,
+                vibrancy: 1.12,
+                blurSigma: (blurSigma * 0.72).clamp(6.0, 12.0),
+                fallbackBlurSigma: blurSigma,
+                tintColor: shaderTint,
+                highlightIntensity: 0.58,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.10),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+          ClipRRect(
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Padding(
+                padding: padding ?? EdgeInsets.zero,
+                child: inner,
+              ),
+            ),
+          ),
+        ],
       );
     } else {
       final translucentFill = isDark
@@ -939,21 +1025,24 @@ class FrostedBottomSheetSurface extends StatelessWidget {
             : Curves.easeOutCubic.transform(raw);
         final scale = 0.95 + 0.05 * curved;
         final dy = (1.0 - curved) * 24.0;
+        final transformed = Transform.translate(
+          offset: Offset(0, dy),
+          child: Transform.scale(
+            scale: scale,
+            alignment: Alignment.bottomCenter,
+            child: child,
+          ),
+        );
+        if (liquidGlass) {
+          // Never wrap BackdropFilter / LiquidGlassLens in OpacityLayer on
+          // frame 0 — keeps backdrop glass crystal clear throughout transition.
+          return transformed;
+        }
         final opacity = (isReverse
                 ? Curves.easeIn.transform(raw)
                 : Curves.easeOut.transform((raw * 1.45).clamp(0.0, 1.0)))
             .clamp(0.0, 1.0);
-        return Opacity(
-          opacity: opacity,
-          child: Transform.translate(
-            offset: Offset(0, dy),
-            child: Transform.scale(
-              scale: scale,
-              alignment: Alignment.bottomCenter,
-              child: child,
-            ),
-          ),
-        );
+        return Opacity(opacity: opacity, child: transformed);
       },
       child: result,
     );
@@ -1058,6 +1147,7 @@ Future<void> showFrostedModal({
   String? subtitle,
   String? subtitleTimeSpan,
   String? badgeText,
+  Widget? customBadge,
   BoxShape badgeShape = BoxShape.circle,
   String? heroTag,
   required List<FrostedDetailRow> rows,
@@ -1111,7 +1201,9 @@ Future<void> showFrostedModal({
           OledTheme.semanticBadgeBorder(effectiveBadgeFg, theme.brightness);
 
       Widget badgeOrIcon;
-      if (badgeText != null && badgeText.trim().isNotEmpty) {
+      if (customBadge != null) {
+        badgeOrIcon = customBadge;
+      } else if (badgeText != null && badgeText.trim().isNotEmpty) {
         final cleanBadge = badgeText.trim();
         final fontSize = cleanBadge.length >= 3 ? 14.5 : 20.5;
         badgeOrIcon = Container(
@@ -1521,6 +1613,14 @@ Future<void> showHomeworkInspectionModal(
     accentColor: hwAccent,
     title: subjectDisplay,
     subtitle: isCompleted ? 'Házi feladat • Kész' : 'Házi feladat',
+    customBadge: !isCompleted
+        ? SubjectIconBadge(
+            key: const ValueKey<String>('homework-modal-subject-badge'),
+            subjectName: rawSubject,
+            categoryName: homework.subject.category.description,
+            size: 48.0,
+          )
+        : null,
     heroTag: heroTag,
     closeMode: effectivePrefs?.modalCloseMode,
     prefs: effectivePrefs,
@@ -1593,11 +1693,15 @@ Future<void> showTestInspectionModal(
   return showFrostedModal(
     context: context,
     categoryIcon: Icons.assignment_late_rounded,
-    accentColor: const Color(0xFFFF7043),
+    accentColor: OledTheme.examAccentColor(Theme.of(context).brightness),
     title: title,
     subtitle: subtitle,
-    badgeText: lessonNum > 0 ? '$lessonNum.' : null,
-    badgeShape: BoxShape.circle,
+    customBadge: SubjectIconBadge(
+      key: const ValueKey<String>('exam-modal-subject-badge'),
+      subjectName: rawSubject,
+      categoryName: test.subject.category.description,
+      size: 48.0,
+    ),
     heroTag: heroTag,
     closeMode: effectivePrefs?.modalCloseMode,
     prefs: effectivePrefs,
@@ -1655,11 +1759,9 @@ Future<void> showLessonInspectionModal(
   final timeSpan =
       '${timeFormat.format(startLocal)} - ${timeFormat.format(endLocal)}';
 
-  final isCancelled = lesson.state.name.toLowerCase() == 'elmaradt' ||
-      lesson.state.name.toLowerCase().contains('elmarad') ||
-      lesson.state.description.toLowerCase().contains('elmarad');
-  final hasSub = lesson.substituteTeacher != null &&
-      lesson.substituteTeacher!.trim().isNotEmpty;
+  final isCancelled = isLessonCancelled(lesson);
+  final validSubRaw = validSubstituteTeacherForLesson(lesson);
+  final hasSub = isLessonSubstituted(lesson);
 
   final brightness = Theme.of(context).brightness;
   final scheme = Theme.of(context).colorScheme;
@@ -1692,21 +1794,22 @@ Future<void> showLessonInspectionModal(
           ? '${omission.lateForMin ?? 0} perc • $omissionStatusLabel'
           : omissionStatusLabel);
 
-  final rawSubject = lesson.subject?.name ?? lesson.name;
+  final rawSubject = sanitizeKretaString(lesson.subject?.name ?? lesson.name);
   final subjectDisplay = effectivePrefs != null
       ? effectivePrefs.resolveSubjectName(rawSubject, lesson.subject?.uid)
       : rawSubject;
   final teacherClean = (effectivePrefs != null && lesson.teacher != null
           ? effectivePrefs.resolveTeacherName(lesson.teacher)
-          : (lesson.teacher ?? ''))
+          : sanitizeKretaString(lesson.teacher))
       .trim();
-  final subTeacherClean =
-      (effectivePrefs != null && lesson.substituteTeacher != null
-              ? effectivePrefs.resolveTeacherName(lesson.substituteTeacher)
-              : (lesson.substituteTeacher ?? ''))
+  final subTeacherClean = validSubRaw == null
+      ? ''
+      : (effectivePrefs != null
+              ? effectivePrefs.resolveTeacherName(validSubRaw)
+              : validSubRaw)
           .trim();
-  final roomClean = (lesson.roomName ?? '').trim();
-  final themeClean = OledTheme.capitalizeFirst(lesson.theme ?? '');
+  final roomClean = sanitizeKretaString(lesson.roomName);
+  final themeClean = OledTheme.capitalizeFirst(sanitizeKretaString(lesson.theme));
 
   final effectiveTeacher = (hasSub && subTeacherClean.isNotEmpty)
       ? subTeacherClean
@@ -1888,7 +1991,7 @@ Future<void> showLessonInspectionModal(
             if (isCancelled || hasSub)
               FrostedDetailRow(
                 label: 'Státusz',
-                value: isCancelled ? 'Elmarad' : 'Helyettesítés',
+                value: isCancelled ? 'Elmaradt óra' : 'Helyettesítés',
                 valueColor:
                     isCancelled ? const Color(0xFFEF5350) : const Color(0xFFF59E0B),
               ),

@@ -7,27 +7,43 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import hu.mlnlbrt.tintanaplo.TintaLiveLessonResolver.LiveLessonState
 import hu.mlnlbrt.tintanaplo.TintaLiveLessonResolver.LivePhase
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Manages Tinta Napló's silent ongoing Live Activity / Samsung Now Bar
- * countdown notification.
+ * status notification (status bar pill + lock screen Now Bar + shade).
  *
- * Android 16 (API 36) / Samsung One UI Now Bar requires:
- * - A notification channel with importance >= [NotificationManager.IMPORTANCE_DEFAULT]
- *   (silent via `setSound(null, null)` and `enableVibration(false)` so it never rings/buzzes)
- * - `POST_PROMOTED_NOTIFICATIONS` permission in AndroidManifest.xml + user opt-in if gated
- * - Native `Notification.ProgressStyle` (`NotificationCompat.ProgressStyle`)
- * - `setOngoing(true)`, `setOnlyAlertOnce(true)`, `setRequestPromotedOngoing(true)`
- * - Concise `setShortCriticalText(...)` (e.g. `"4. • 24p"`, `"Szünet • 6p"`) for status bar & Now Bar pills
- * - Valid monochrome vector small icon (`R.drawable.ic_stat_tinta`) and NO RemoteViews / MediaStyle
+ * Android 15/16 (API 35/36) & Samsung One UI 7/8 Now Bar require:
+ * - A notification channel with `importance >= IMPORTANCE_DEFAULT`
+ *   (silent via `setSound(null, null)` and `enableVibration(false)` — never
+ *   `IMPORTANCE_LOW` or `IMPORTANCE_MIN`, which One UI suppresses from the
+ *   status bar pill and lock screen Now Bar)
+ * - `lockscreenVisibility = Notification.VISIBILITY_PUBLIC` on both channel and notification
+ * - `POST_PROMOTED_NOTIFICATIONS` permission in AndroidManifest.xml + user opt-in on API 36+
+ * - `setOngoing(true)`, `setAutoCancel(false)`, `setOnlyAlertOnce(true)`
+ * - `setCategory(NotificationCompat.CATEGORY_PROGRESS)` & `setPriority(PRIORITY_DEFAULT)`
+ * - `setWhen(0L)`, `setShowWhen(false)`, `setUsesChronometer(false)`, `setChronometerCountDown(false)`
+ *   so Samsung One UI SystemUI NEVER renders an automatic `mm:ss` countdown timer next to the title
+ * - `setRequestPromotedOngoing(true)` + concise `setShortCriticalText(...)` (e.g. `"3. óra"` or `"10:45-ig"`)
+ * - On API 36+: native `NotificationCompat.ProgressStyle` ONLY (without conflicting legacy `setProgress`)
+ * - On API < 36: `setProgress(100, elapsedPercent, false)`
+ * - Valid monochrome vector small icon (`R.drawable.ic_stat_tinta`), NO `setColorized(true)`,
+ *   NO `setGroupSummary(true)`, NO `RemoteViews`, and NO `setSilent(true)` on the builder.
  */
 object TintaLiveActivityManager {
-    const val CHANNEL_ID = "tinta_live_lesson_v2"
-    private const val LEGACY_CHANNEL_ID = "tinta_live_lesson"
+    private const val TAG = "TintaLiveActivity"
+    const val CHANNEL_ID = "tinta_live_lesson_v3"
+    private val LEGACY_CHANNEL_IDS = arrayOf(
+        "tinta_live_lesson",
+        "tinta_live_lesson_v2",
+    )
     private const val CHANNEL_NAME = "Élő óra és visszaszámláló (Now Bar)"
     private const val NOTIFICATION_ID = 7201
     private const val BREAK_ACCENT_ARGB = 0xFFF59E0B.toInt()
@@ -35,22 +51,26 @@ object TintaLiveActivityManager {
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
-            nm.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        for (legacyId in LEGACY_CHANNEL_IDS) {
+            if (nm.getNotificationChannel(legacyId) != null) {
+                nm.deleteNotificationChannel(legacyId)
+            }
         }
         val existing = nm.getNotificationChannel(CHANNEL_ID)
         if (existing != null && existing.importance >= NotificationManager.IMPORTANCE_DEFAULT) {
             return
         }
 
-        // IMPORTANCE_DEFAULT is strictly required for Android 16 Live Updates / Now Bar
-        // promotion; null sound + disabled vibration keeps it completely silent.
+        // IMPORTANCE_DEFAULT (never IMPORTANCE_LOW or IMPORTANCE_MIN, which One UI
+        // suppresses from the status bar chip and lock screen Now Bar) with null
+        // sound & disabled vibration keeps updates completely silent while eligible
+        // for Android 16 Live Updates and Samsung One UI Now Bar promotion.
         val channel = NotificationChannel(
             CHANNEL_ID,
             CHANNEL_NAME,
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "Aktuális óra és visszaszámláló a zárolási képernyőn és az állapotsoron"
+            description = "Aktuális óra és visszaszámláló a zárolási képernyőn (Now Bar) és az állapotsoron"
             setShowBadge(false)
             setSound(null, null)
             enableVibration(false)
@@ -118,6 +138,14 @@ object TintaLiveActivityManager {
 
         val remaining = state.remainingMinutes.coerceAtLeast(1)
         val elapsedPercent = (state.progressFraction * 100f).toInt().coerceIn(0, 100)
+        val targetEndMs = if (state.windowEndMs > state.nowMs) {
+            state.windowEndMs
+        } else {
+            state.nowMs + remaining * 60_000L
+        }
+        val endTimeLabel = runCatching {
+            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(targetEndMs))
+        }.getOrDefault("")
 
         val title: String
         val contentText: String
@@ -133,10 +161,10 @@ object TintaLiveActivityManager {
                 } else {
                     "$remaining perc hátra"
                 }
-                shortCriticalText = if (current.periodBadgeText.isNotEmpty()) {
-                    "${current.periodBadgeText} • ${remaining}p"
-                } else {
-                    "${remaining}p"
+                shortCriticalText = when {
+                    endTimeLabel.isNotEmpty() -> "$endTimeLabel-ig"
+                    current.period > 0 -> "${current.period}. óra"
+                    else -> "${remaining}p"
                 }
             }
             LivePhase.BREAK -> {
@@ -148,7 +176,11 @@ object TintaLiveActivityManager {
                 } else {
                     "$remaining perc hátra"
                 }
-                shortCriticalText = "Szünet • ${remaining}p"
+                shortCriticalText = if (endTimeLabel.isNotEmpty()) {
+                    "$endTimeLabel-ig"
+                } else {
+                    "Szünet"
+                }
             }
             LivePhase.BEFORE_SCHOOL -> {
                 accentColor = state.accentColorArgb
@@ -158,10 +190,10 @@ object TintaLiveActivityManager {
                 } else {
                     "$remaining perc múlva"
                 }
-                shortCriticalText = if (current.periodBadgeText.isNotEmpty()) {
-                    "${current.periodBadgeText} • ${remaining}p"
-                } else {
-                    "${remaining}p"
+                shortCriticalText = when {
+                    current.period > 0 -> "${current.period}. óra"
+                    endTimeLabel.isNotEmpty() -> endTimeLabel
+                    else -> "${remaining}p"
                 }
             }
             LivePhase.AFTER_SCHOOL,
@@ -174,19 +206,18 @@ object TintaLiveActivityManager {
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_tinta)
             .setColor(accentColor)
-            .setContentTitle(title)
-            .setContentText(contentText)
-            .setSubText(null)
+            .setContentTitle(title.ifBlank { "Élő óra" })
+            .setContentText(contentText.ifBlank { "$remaining perc hátra" })
             .setOngoing(true)
-            .setSilent(true)
+            .setAutoCancel(false)
             .setOnlyAlertOnce(true)
-            .setUsesChronometer(false)
-            .setChronometerCountDown(false)
-            .setShowWhen(false)
-            .setWhen(0L)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setWhen(0L)
+            .setShowWhen(false)
+            .setUsesChronometer(false)
+            .setChronometerCountDown(false)
             .setRequestPromotedOngoing(true)
             .setShortCriticalText(shortCriticalText)
             .setContentIntent(
@@ -194,6 +225,8 @@ object TintaLiveActivityManager {
             )
 
         if (Build.VERSION.SDK_INT >= 36) {
+            // Android 16 / One UI 8 Live Updates: use native ProgressStyle exclusively
+            // (do not mix legacy setProgress() which can interfere with promotion).
             val progressStyle = NotificationCompat.ProgressStyle()
                 .setProgress(elapsedPercent)
                 .setStyledByProgress(true)
@@ -203,11 +236,22 @@ object TintaLiveActivityManager {
                 )
             builder.setStyle(progressStyle)
         } else {
+            // Android 15 / One UI 7 and earlier: standard determinate progress bar
+            // paired with CATEGORY_PROGRESS + VISIBILITY_PUBLIC (no SystemUI mm:ss timer).
             builder.setProgress(100, elapsedPercent, false)
         }
 
+        val notification = builder.build()
+        if (Build.VERSION.SDK_INT >= 36) {
+            runCatching {
+                if (!notification.hasPromotableCharacteristics()) {
+                    Log.w(TAG, "Live Activity notification missing promotable characteristics")
+                }
+            }
+        }
+
         runCatching {
-            nmCompat.notify(NOTIFICATION_ID, builder.build())
+            nmCompat.notify(NOTIFICATION_ID, notification)
         }
     }
 }

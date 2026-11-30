@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
 
 import '../providers/app_providers.dart';
+import 'more_screen.dart' show AbsenceWeeklyFrequencyCache;
 import '../services/demo_data_service.dart';
 import '../services/home_widget_sync_service.dart';
 import '../services/kreta_client.dart';
@@ -17,14 +19,22 @@ import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/liquid_glass_lens.dart';
 import '../widgets/period_countdown_badge.dart';
+import '../widgets/skeleton_shimmer.dart';
 import '../widgets/tinta_error_state.dart';
+import '../widgets/tinta_pull_to_refresh.dart';
 import '../widgets/tinta_toast.dart';
 
 export '../widgets/period_countdown_badge.dart'
     show
+        sanitizeKretaString,
         isLessonCancelled,
         isInactivePlaceholderLesson,
+        isValidSubstituteTeacherName,
+        validSubstituteTeacherForLesson,
+        isLessonSubstituted,
+        computeLessonChangeHash,
         formatCountdownRemainingLabel,
         PeriodCountdownPhase,
         PeriodCountdownInfo,
@@ -852,6 +862,16 @@ class _TimetableScreenState extends State<TimetableScreen>
       });
 
       if (weekOffset == 0 || weekOffset == 1) {
+        if (weekOffset == 0) {
+          unawaited(
+            AbsenceWeeklyFrequencyCache.recordFromLessons(
+              widget.session,
+              lessons,
+              prefs: widget.prefs,
+              isDemo: widget.prefs.demoModeEnabled,
+            ).catchError((_) => null),
+          );
+        }
         unawaited(
           HomeWidgetSyncService.instance
               .syncFromLessons(
@@ -1057,10 +1077,11 @@ class _TimetableScreenState extends State<TimetableScreen>
     super.build(context);
     final scope = AppProvidersScope.maybeOf(context);
     if (scope != null) {
-      return ListenableBuilder(
+      return ProviderSelector<SettingsProvider, (UserProfilePrefs, int)>(
         listenable: scope.settings,
-        builder: (context, _) =>
-            _buildTimetableContent(context, scope.settings.prefs),
+        selector: (s) => (s.prefs, s.completedHomeworkVersion),
+        builder: (context, selected, _) =>
+            _buildTimetableContent(context, selected.$1),
       );
     }
     return _buildTimetableContent(context, widget.prefs);
@@ -1094,7 +1115,13 @@ class _TimetableScreenState extends State<TimetableScreen>
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                 child: _isLoading
-                    ? const Center(child: CircularProgressIndicator())
+                    ? TimetableWeeklySkeletonBoard(
+                        key: const ValueKey<String>(
+                          'timetable-weekly-loading-skeleton',
+                        ),
+                        prefs: effectivePrefs,
+                        dayCount: visibleDaysCount,
+                      )
                     : currentWeekError != null &&
                             !_inFlightWeekLoads.containsKey(pos.weekOffset)
                         ? Center(
@@ -1198,7 +1225,12 @@ class _TimetableScreenState extends State<TimetableScreen>
             bottomFadeHeight: 0.0,
             scrollDrivenTopFeather: true,
             child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
+                ? TimetableSkeletonList(
+                    key: const ValueKey<String>('timetable-loading-skeleton'),
+                    prefs: effectivePrefs,
+                    cardCount: 6,
+                    includeDayHeader: true,
+                  )
                 : pos.weekOffset == 0 &&
                         _weekLessonsCache.isEmpty &&
                         currentWeekError != null
@@ -1246,12 +1278,14 @@ class _TimetableScreenState extends State<TimetableScreen>
                               _weekLessonsCache.containsKey(pagePos.weekOffset)
                                   ? null
                                   : _weekErrors[pagePos.weekOffset];
+                          final isActiveDayPage = pageIdx == _currentPage;
                           return _KeepAliveDayPage(
                             key: ValueKey<int>(pageIdx),
-                            child: RefreshIndicator(
-                              displacement: 44,
-                              edgeOffset: 8,
-                              strokeWidth: 2.6,
+                            child: HeroMode(
+                              enabled: isActiveDayPage,
+                              child: TintaPullToRefresh(
+                              displacement: 64.0,
+                              edgeOffset: 8.0,
                               onRefresh: () => _handleTimetablePullToRefresh(
                                 pagePos.weekOffset,
                               ),
@@ -1277,26 +1311,40 @@ class _TimetableScreenState extends State<TimetableScreen>
                                           ),
                                         ],
                                       )
-                                    : ListView(
-                                        key: PageStorageKey<int>(pageIdx),
-                                        primary: false,
-                                        physics: const BouncingScrollPhysics(
-                                          parent: AlwaysScrollableScrollPhysics(),
-                                        ),
-                                        padding: EdgeInsets.fromLTRB(
-                                          min.horizontalPagePadding,
-                                          0,
-                                          min.horizontalPagePadding,
-                                          116,
-                                        ),
-                                        children: _buildDailyList(
-                                          theme,
-                                          scheme,
-                                          day,
-                                          pagePos.weekOffset,
-                                        ),
+                                    : Builder(
+                                        builder: (context) {
+                                          final dailyItems = _buildDailyList(
+                                            theme,
+                                            scheme,
+                                            day,
+                                            pagePos.weekOffset,
+                                          );
+                                          return ListView.builder(
+                                            key: PageStorageKey<int>(pageIdx),
+                                            primary: false,
+                                            scrollCacheExtent:
+                                                const ScrollCacheExtent.pixels(
+                                              600,
+                                            ),
+                                            physics:
+                                                const BouncingScrollPhysics(
+                                              parent:
+                                                  AlwaysScrollableScrollPhysics(),
+                                            ),
+                                            padding: EdgeInsets.fromLTRB(
+                                              min.horizontalPagePadding,
+                                              0,
+                                              min.horizontalPagePadding,
+                                              116,
+                                            ),
+                                            itemCount: dailyItems.length,
+                                            itemBuilder: (_, idx) =>
+                                                dailyItems[idx],
+                                          );
+                                        },
                                       ),
                               ),
+                            ),
                             ),
                           );
                         },
@@ -1319,6 +1367,40 @@ class _TimetableScreenState extends State<TimetableScreen>
     return '$mMonth.$mDay-$eMonth.$eDay.';
   }
 
+  Widget _buildFloatingTopControlPill({
+    required UserProfilePrefs prefs,
+    required BorderRadius borderRadius,
+    required EdgeInsetsGeometry padding,
+    required Color? color,
+    required BoxBorder? border,
+    required Widget child,
+  }) {
+    if (LiquidGlassShaderManager.isRealGlassActive(prefs)) {
+      return LiquidGlassLens(
+        borderRadius: borderRadius,
+        padding: padding,
+        refractionHeight: 10.0,
+        refractionStrength: 10.0,
+        dispersion: 1.0,
+        zoom: 1.0,
+        vibrancy: 1.12,
+        blurSigma: 5.5,
+        fallbackBlurSigma: 10.0,
+        tintColor: color,
+        highlightIntensity: 0.55,
+        child: child,
+      );
+    }
+    return SoftGlassCard(
+      prefs: prefs,
+      color: color,
+      padding: padding,
+      borderRadius: borderRadius,
+      border: border,
+      child: child,
+    );
+  }
+
   Widget _buildWeekBubbleButton({
     required ThemeData theme,
     required ColorScheme scheme,
@@ -1338,8 +1420,9 @@ class _TimetableScreenState extends State<TimetableScreen>
       message: tooltip,
       child: TactileBounce(
         onTap: onTap,
-        child: SoftGlassCard(
+        child: _buildFloatingTopControlPill(
           prefs: prefs,
+          color: null,
           padding: min.enabled
               ? const EdgeInsets.symmetric(horizontal: 7, vertical: 6)
               : const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
@@ -1395,8 +1478,9 @@ class _TimetableScreenState extends State<TimetableScreen>
             message: uwu('Dátum választása'),
             child: TactileBounce(
               onTap: _openDatePicker,
-              child: SoftGlassCard(
+              child: _buildFloatingTopControlPill(
                 prefs: effectivePrefs,
+                color: null,
                 padding: min.enabled
                     ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
                     : const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -1445,7 +1529,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           message: uwu('Ugrás a mai napra'),
           child: TactileBounce(
             onTap: _jumpToToday,
-            child: SoftGlassCard(
+            child: _buildFloatingTopControlPill(
               prefs: effectivePrefs,
               color: isViewingToday
                   ? null
@@ -1483,8 +1567,9 @@ class _TimetableScreenState extends State<TimetableScreen>
           ),
         ),
         SizedBox(width: gap),
-        SoftGlassCard(
+        _buildFloatingTopControlPill(
           prefs: effectivePrefs,
+          color: null,
           padding: min.enabled
               ? const EdgeInsets.symmetric(horizontal: 3, vertical: 3)
               : const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
@@ -1522,7 +1607,7 @@ class _TimetableScreenState extends State<TimetableScreen>
               HapticFeedback.selectionClick();
               setState(() => _showFilterPanel = !_showFilterPanel);
             },
-            child: SoftGlassCard(
+            child: _buildFloatingTopControlPill(
               prefs: effectivePrefs,
               color: _showFilterPanel
                   ? (liquid
@@ -1849,9 +1934,14 @@ class _TimetableScreenState extends State<TimetableScreen>
       ),
       if (dayLessons.isEmpty)
         isWeekFetching
-            ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: 48),
-                child: Center(child: CircularProgressIndicator()),
+            ? TimetableSkeletonList(
+                key: ValueKey<String>(
+                  'timetable-week-loading-skeleton-$weekOffset',
+                ),
+                prefs: effectivePrefs,
+                cardCount: 6,
+                includeDayHeader: false,
+                shrinkWrap: true,
               )
             : RepaintBoundary(
                 child: _buildEmptyLessonsCard(theme, scheme),
@@ -2100,8 +2190,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         AppProvidersScope.maybeOf(context)?.settings.prefs ?? widget.prefs;
     final isPlaceholder = isInactivePlaceholderLesson(lesson);
     final isCancelled = isLessonCancelled(lesson) && !isPlaceholder;
-    final hasSub = lesson.substituteTeacher != null &&
-        lesson.substituteTeacher!.trim().isNotEmpty;
+    final hasSub = isLessonSubstituted(lesson);
     final heroTag = 'weekly_lesson_num_${lesson.uid}';
     final rawSubject = lesson.subject?.name ?? lesson.name;
     final subjectDisplay =
@@ -2165,7 +2254,10 @@ class _TimetableScreenState extends State<TimetableScreen>
                         : omissionColor != null
                             ? omissionColor.withValues(alpha: 0.78)
                             : hasExam
-                                ? const Color(0xFFF59E0B).withValues(alpha: 0.72)
+                                ? OledTheme.semanticBadgeBorder(
+                                    OledTheme.examAccentColor(theme.brightness),
+                                    theme.brightness,
+                                  )
                                 : hasSub
                                     ? const Color(0xFFF9A825)
                                     : hasHomework
@@ -2233,12 +2325,15 @@ class _TimetableScreenState extends State<TimetableScreen>
                 ),
               ),
               if (hasExam)
-                const Padding(
-                  padding: EdgeInsets.only(right: 3),
+                Padding(
+                  padding: const EdgeInsets.only(right: 3),
                   child: Icon(
                     Icons.assignment_late_rounded,
-                    size: 10,
-                    color: Color(0xFFF59E0B),
+                    size: 10.5,
+                    color: OledTheme.semanticForeground(
+                      OledTheme.examAccentColor(theme.brightness),
+                      theme.brightness,
+                    ),
                   ),
                 ),
               if (hasHomework)
@@ -2474,8 +2569,8 @@ Widget buildOledLessonCard(
   final scheme = theme.colorScheme;
   final isPlaceholder = isInactivePlaceholderLesson(lesson);
   final isCancelled = isLessonCancelled(lesson) && !isPlaceholder;
-  final hasSubstitute = lesson.substituteTeacher != null &&
-      lesson.substituteTeacher!.trim().isNotEmpty;
+  final validSubRaw = validSubstituteTeacherForLesson(lesson);
+  final hasSubstitute = isLessonSubstituted(lesson);
   final showHomework = prefs?.showTimetableHomework ?? true;
   final showExams = prefs?.showTimetableExams ?? true;
   final hasHomework = !isPlaceholder &&
@@ -2540,17 +2635,16 @@ Widget buildOledLessonCard(
       ? '${heroPrefix}_${lesson.uid}'
       : 'lesson_num_${lesson.uid}';
 
-  final rawSubject = lesson.subject?.name ?? lesson.name;
+  final rawSubject = sanitizeKretaString(lesson.subject?.name ?? lesson.name);
   final subjectDisplay = prefs != null
       ? prefs.resolveSubjectName(rawSubject, lesson.subject?.uid)
       : rawSubject;
   final teacherDisplay = prefs != null && lesson.teacher != null
       ? prefs.resolveTeacherName(lesson.teacher)
-      : lesson.teacher;
-  final subTeacherDisplay =
-      prefs != null && lesson.substituteTeacher != null
-          ? prefs.resolveTeacherName(lesson.substituteTeacher)
-          : lesson.substituteTeacher;
+      : sanitizeKretaString(lesson.teacher);
+  final subTeacherDisplay = validSubRaw == null
+      ? null
+      : (prefs != null ? prefs.resolveTeacherName(validSubRaw) : validSubRaw);
 
   final nowLocal = (nowOverride ?? DateTime.now()).toLocal();
   final showsCountdownRing = !isPlaceholder &&
@@ -2562,12 +2656,16 @@ Widget buildOledLessonCard(
       showsCountdownRing ? countdownInfo.remainingFraction : null;
   final ringColor = hasSubstitute ? substituteAmber : scheme.primary;
 
-  final effectiveTeacher = hasSubstitute && subTeacherDisplay != null
+  final effectiveTeacher = hasSubstitute &&
+          subTeacherDisplay != null &&
+          subTeacherDisplay.trim().isNotEmpty
       ? subTeacherDisplay.trim()
-      : (teacherDisplay?.trim() ?? '');
-  final cleanRoom = (lesson.roomName ?? '').trim();
-  final trimmedTopic = lesson.theme?.trim() ?? '';
+      : teacherDisplay.trim();
+  final cleanRoom = sanitizeKretaString(lesson.roomName);
+  final trimmedTopic = sanitizeKretaString(lesson.theme);
   final metaParts = <String>[
+    if (isCancelled && !hasSubstitute && cleanRoom.isEmpty && effectiveTeacher.isEmpty)
+      'Elmaradt óra',
     if (!isPlaceholder && cleanRoom.isNotEmpty) cleanRoom,
     if (effectiveTeacher.isNotEmpty) effectiveTeacher,
     if (cleanRoom.isEmpty &&

@@ -99,6 +99,33 @@
 				<key>UIPrerenderedIcon</key>
 				<false/>
 			</dict>
+			<key>icon_christmas_cookies_oled</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>icon_christmas_cookies_oled</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>icon_christmas_cookies_red</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>icon_christmas_cookies_red</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>icon_christmas_lights</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>icon_christmas_lights</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
 		</dict>
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

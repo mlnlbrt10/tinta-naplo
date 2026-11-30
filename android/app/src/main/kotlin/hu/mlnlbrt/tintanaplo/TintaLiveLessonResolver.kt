@@ -3,11 +3,13 @@ package hu.mlnlbrt.tintanaplo
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.ceil
 
 object TintaLiveLessonResolver {
@@ -76,10 +78,29 @@ object TintaLiveLessonResolver {
         accentColorArgb: Int?,
         liveActivityEnabled: Boolean?,
         updatedAtMs: Long?,
+        preserveExistingLessonsIfEmpty: Boolean = true,
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        var effectiveJson = timetableJson
+        if (preserveExistingLessonsIfEmpty) {
+            runCatching {
+                val incomingObj = JSONObject(timetableJson)
+                val incomingLessons = incomingObj.optJSONArray("lessons")
+                if (incomingLessons == null || incomingLessons.length() == 0) {
+                    val existingRaw = prefs.getString(KEY_TIMETABLE_JSON, null)
+                    if (!existingRaw.isNullOrBlank()) {
+                        val existingObj = JSONObject(existingRaw)
+                        val existingLessons = existingObj.optJSONArray("lessons")
+                        if (existingLessons != null && existingLessons.length() > 0) {
+                            incomingObj.put("lessons", existingLessons)
+                            effectiveJson = incomingObj.toString()
+                        }
+                    }
+                }
+            }
+        }
         val editor = prefs.edit()
-            .putString(KEY_TIMETABLE_JSON, timetableJson)
+            .putString(KEY_TIMETABLE_JSON, effectiveJson)
             .putLong(KEY_UPDATED_AT_MS, updatedAtMs ?: System.currentTimeMillis())
         if (accentColorArgb != null) {
             editor.putInt(KEY_ACCENT_COLOR_ARGB, accentColorArgb)
@@ -88,6 +109,108 @@ object TintaLiveLessonResolver {
             editor.putBoolean(KEY_LIVE_ACTIVITY_ENABLED, liveActivityEnabled)
         }
         editor.apply()
+    }
+
+    /**
+     * Updates persisted timetable lessons directly from a raw KRÉTA v3
+     * `/OrarendElemek` JSON array fetched in background [KretaSyncWorker],
+     * preserving existing accent color and Live Activity enabled preferences.
+     */
+    fun saveLessonsFromKretaApiJson(context: Context, lessonsArr: JSONArray) {
+        if (lessonsArr.length() == 0) return
+        runCatching {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val savedAccent = prefs.getInt(KEY_ACCENT_COLOR_ARGB, DEFAULT_ACCENT_COLOR_ARGB)
+            val liveEnabled = prefs.getBoolean(KEY_LIVE_ACTIVITY_ENABLED, false)
+            val dateKeyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val serialized = JSONArray()
+
+            fun JSONObject.cleanOpt(key: String): String {
+                if (isNull(key)) return ""
+                val raw = optString(key, "").trim()
+                return if (raw.equals("null", ignoreCase = true) || raw.equals("undefined", ignoreCase = true)) {
+                    ""
+                } else {
+                    raw
+                }
+            }
+
+            fun parseIsoMs(raw: String): Long? {
+                if (raw.isBlank()) return null
+                val patterns = listOf(
+                    "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                    "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                    "yyyy-MM-dd'T'HH:mm:ssXXX",
+                    "yyyy-MM-dd'T'HH:mm:ss",
+                )
+                for (p in patterns) {
+                    val fmt = SimpleDateFormat(p, Locale.US)
+                    if (p.endsWith("'Z'")) fmt.timeZone = TimeZone.getTimeZone("UTC")
+                    val ms = runCatching { fmt.parse(raw)?.time }.getOrNull()
+                    if (ms != null) return ms
+                }
+                return null
+            }
+
+            val todayStart = startOfDayMs(System.currentTimeMillis())
+            for (i in 0 until lessonsArr.length()) {
+                val obj = lessonsArr.optJSONObject(i) ?: continue
+                val uid = obj.cleanOpt("Uid")
+                if (uid.startsWith("inactive_period_")) continue
+                val startMs = parseIsoMs(obj.cleanOpt("KezdetIdopont")) ?: continue
+                val endMs = parseIsoMs(obj.cleanOpt("VegIdopont")) ?: continue
+                if (endMs <= startMs || startMs < todayStart) continue
+
+                val stateObj = obj.optJSONObject("Allapot")
+                val stateName = stateObj?.cleanOpt("Nev")?.lowercase(Locale.ROOT).orEmpty()
+                val stateDesc = stateObj?.cleanOpt("Leiras")?.lowercase(Locale.ROOT).orEmpty()
+                val cancelled = stateName == "elmaradt" ||
+                    stateName.contains("elmarad") ||
+                    stateDesc.contains("elmarad")
+                val teacher = obj.cleanOpt("TanarNeve")
+                val rawSub = obj.cleanOpt("HelyettesTanarNeve")
+                val validSub = if (rawSub.isNotEmpty() && !rawSub.equals(teacher, ignoreCase = true)) rawSub else ""
+                val substituted = !cancelled && validSub.isNotEmpty()
+                val subject = obj.optJSONObject("Tantargy")?.cleanOpt("Nev").orEmpty()
+                    .ifEmpty { obj.cleanOpt("Nev") }
+                    .ifEmpty { "Óra" }
+                val room = obj.cleanOpt("TeremNeve")
+                val period = if (!obj.isNull("Oraszam")) obj.optInt("Oraszam", 0) else 0
+
+                serialized.put(
+                    JSONObject().apply {
+                        put("uid", uid.ifEmpty { "$startMs" })
+                        put("period", period)
+                        put("subject", subject)
+                        put("room", room)
+                        put("teacher", if (substituted) validSub else teacher)
+                        put("originalTeacher", teacher)
+                        put("substituteTeacher", validSub)
+                        put("startMs", startMs)
+                        put("endMs", endMs)
+                        put("cancelled", cancelled)
+                        put("substituted", substituted)
+                        put("dateKey", dateKeyFmt.format(Date(startMs)))
+                    },
+                )
+            }
+
+            if (serialized.length() == 0) return
+            val payload = JSONObject().apply {
+                put("updatedAtMs", System.currentTimeMillis())
+                put("accentColorArgb", savedAccent)
+                put("liveActivityEnabled", liveEnabled)
+                put("lessons", serialized)
+            }
+            saveTimetableData(
+                context = context,
+                timetableJson = payload.toString(),
+                accentColorArgb = savedAccent,
+                liveActivityEnabled = liveEnabled,
+                updatedAtMs = System.currentTimeMillis(),
+                preserveExistingLessonsIfEmpty = true,
+            )
+        }
     }
 
     fun setLiveActivityEnabled(context: Context, enabled: Boolean) {

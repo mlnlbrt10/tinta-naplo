@@ -10,6 +10,7 @@ import 'package:tinta_naplo/services/kreta_client.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
 import 'package:tinta_naplo/widgets/christmas_snowfall_overlay.dart';
+import 'package:tinta_naplo/widgets/tinta_pull_to_refresh.dart';
 
 Lesson _makeLesson({
   required String uid,
@@ -589,7 +590,7 @@ void main() {
         final edgeFades = tester.widget<VerticalScrollEdgeFades>(
           find
               .ancestor(
-                of: find.byType(RefreshIndicator),
+                of: find.byType(TintaPullToRefresh),
                 matching: find.byType(VerticalScrollEdgeFades),
               )
               .first,

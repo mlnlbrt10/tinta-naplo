@@ -11,6 +11,7 @@ import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/liquid_glass_lens.dart';
 import '../widgets/tinta_toast.dart';
 
 /// Dedicated Notifications (`Értesítések`) settings screen allowing per-category
@@ -622,10 +623,11 @@ class _NotificationsSettingsScreenState
                   ],
                 ),
               ),
-              Switch.adaptive(
+              LiquidGlassToggle(
                 key: ValueKey<String>(
                   'notification-toggle-${category.keyName}',
                 ),
+                prefs: widget.prefs,
                 value: catConfig.enabled,
                 onChanged: (val) {
                   HapticFeedback.selectionClick();

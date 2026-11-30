@@ -28,6 +28,12 @@ class AppIconPresetInfo {
   static const String christmasIconAsset = 'assets/images/icon_christmas.png';
   static const String christmasOledIconAsset =
       'assets/images/icon_christmas_oled.png';
+  static const String christmasCookiesOledIconAsset =
+      'assets/icons/icon_christmas_cookies_oled.png';
+  static const String christmasCookiesRedIconAsset =
+      'assets/icons/icon_christmas_cookies_red.png';
+  static const String christmasLightsIconAsset =
+      'assets/icons/icon_christmas_lights.png';
   static const String fitymaIconAsset = 'assets/images/fityma-icon.png';
 
   static const AppIconPresetInfo fitymaPreset = AppIconPresetInfo(
@@ -112,6 +118,36 @@ class AppIconPresetInfo {
       primaryColor: OledTheme.christmasRedDark,
       backgroundColor: Color(0xFF000000),
     ),
+    AppIconPresetInfo(
+      id: 'icon_christmas_cookies_oled',
+      label: 'Karácsonyi Süti (OLED)',
+      subtitle: 'Tejes toll & süti, OLED',
+      assetPath: christmasCookiesOledIconAsset,
+      activityAlias: '.MainActivityIconChristmasCookiesOled',
+      icon: Icons.cookie_rounded,
+      primaryColor: Color(0xFFFFD180),
+      backgroundColor: Color(0xFF000000),
+    ),
+    AppIconPresetInfo(
+      id: 'icon_christmas_cookies_red',
+      label: 'Karácsonyi Süti (Piros)',
+      subtitle: 'Tejes toll & süti, bíbor',
+      assetPath: christmasCookiesRedIconAsset,
+      activityAlias: '.MainActivityIconChristmasCookiesRed',
+      icon: Icons.cookie_rounded,
+      primaryColor: Color(0xFFFFCDD2),
+      backgroundColor: Color(0xFF901D0A),
+    ),
+    AppIconPresetInfo(
+      id: 'icon_christmas_lights',
+      label: 'Karácsonyi Fényfüzér',
+      subtitle: 'Színes fényfüzér',
+      assetPath: christmasLightsIconAsset,
+      activityAlias: '.MainActivityIconChristmasLights',
+      icon: Icons.celebration_rounded,
+      primaryColor: Color(0xFFFFE082),
+      backgroundColor: Color(0xFF1E1F21),
+    ),
   ];
 
   static AppIconPresetInfo fromId(String rawId) {
@@ -145,6 +181,21 @@ class AppIconPresetInfo {
       case '.MainActivityChristmasOled':
       case 'MainActivityChristmasOled':
         return presets[4];
+      case 'icon_christmas_cookies_oled':
+      case 'christmas_cookies_oled':
+      case '.MainActivityIconChristmasCookiesOled':
+      case 'MainActivityIconChristmasCookiesOled':
+        return presets[5];
+      case 'icon_christmas_cookies_red':
+      case 'christmas_cookies_red':
+      case '.MainActivityIconChristmasCookiesRed':
+      case 'MainActivityIconChristmasCookiesRed':
+        return presets[6];
+      case 'icon_christmas_lights':
+      case 'christmas_lights':
+      case '.MainActivityIconChristmasLights':
+      case 'MainActivityIconChristmasLights':
+        return presets[7];
       case 'icon_normal':
       case 'normal':
       case 'default':
@@ -155,11 +206,9 @@ class AppIconPresetInfo {
   }
 
   /// Resolves the active icon variant based on [prefs].
-  /// - When an explicit icon preset (`classic`, `icon_normal`, `icon_oled`,
-  ///   `icon_christmas`, `icon_christmas_oled`) has been selected, it is respected.
+  /// - When an explicit icon preset has been selected, it is respected.
   /// - When `appIconPreset` is `'default'`, Christmas Mode automatically selects
-  ///   `icon_christmas_oled` (when OLED theme is active) or `icon_christmas`
-  ///   (when normal theme is active).
+  ///   `icon_christmas_lights`.
   static AppIconPresetInfo resolve(UserProfilePrefs prefs) {
     if (prefs.fitymaModeEnabled) {
       return fitymaPreset;
@@ -173,12 +222,14 @@ class AppIconPresetInfo {
     if (raw == 'icon_normal' ||
         raw == 'icon_oled' ||
         raw == 'icon_christmas' ||
-        raw == 'icon_christmas_oled') {
+        raw == 'icon_christmas_oled' ||
+        raw == 'icon_christmas_cookies_oled' ||
+        raw == 'icon_christmas_cookies_red' ||
+        raw == 'icon_christmas_lights') {
       return fromId(raw);
     }
     if (prefs.christmasModeEnabled) {
-      final isOled = prefs.themeStyle == AppThemeStyle.oledPureBlack;
-      return fromId(isOled ? 'icon_christmas_oled' : 'icon_christmas');
+      return fromId('icon_christmas_lights');
     }
     return fromId(raw);
   }
@@ -397,6 +448,7 @@ class ChristmasAndBackgroundOverlay extends StatefulWidget {
     BuildContext context,
     UserProfilePrefs prefs,
   ) {
+    if (prefs.christmasModeEnabled) return true;
     if (prefs.hasAnimatedBackdrop) return true;
     if (prefs.hasCustomBackdrop) return true;
     final bgPreset = BackgroundPresetInfo.resolve(prefs);
@@ -666,47 +718,45 @@ class _ChristmasAndBackgroundOverlayState
     final isGyroHorizon = activePrefs.animatedBackdropPreset ==
         AnimatedBackdropPreset.gyroLiquidHorizon;
 
-    // Keep widget.child inside a stable Stack slot and Listener wrapper across
-    // all backdrop/glass toggles so pushed routes never unmount mid-toggle.
-    final contentStack = Stack(
-      fit: StackFit.expand,
-      children: [
-        if (showBackdrop)
-          Positioned.fill(
-            child: _buildBackdropLayers(context, activePrefs, bgPreset, theme),
-          ),
-        Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: isGyroHorizon
-              ? (event) {
-                  final box = context.findRenderObject() as RenderBox?;
-                  final size = box?.size ?? MediaQuery.sizeOf(context);
-                  BackdropMotionCoordinator.addTouchWave(
-                    event.localPosition,
-                    size,
-                  );
-                }
-              : null,
-          onPointerMove: isGyroHorizon
-              ? (event) {
-                  final box = context.findRenderObject() as RenderBox?;
-                  final size = box?.size ?? MediaQuery.sizeOf(context);
-                  BackdropMotionCoordinator.addTouchWave(
-                    event.localPosition,
-                    size,
-                    isMove: true,
-                    strength: 0.72,
-                  );
-                }
-              : null,
-          child: widget.child,
-        ),
-      ],
+    // Keep widget.child inside a stable Listener wrapper and pass backdrop
+    // directly to ChristmasSnowOverlay so the background snow layer drifts
+    // genuinely BEHIND the Scaffold & cards while the foreground snow layer
+    // drifts IN FRONT of them.
+    final contentChild = Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: isGyroHorizon
+          ? (event) {
+              final box = context.findRenderObject() as RenderBox?;
+              final size = box?.size ?? MediaQuery.sizeOf(context);
+              BackdropMotionCoordinator.addTouchWave(
+                event.localPosition,
+                size,
+              );
+            }
+          : null,
+      onPointerMove: isGyroHorizon
+          ? (event) {
+              final box = context.findRenderObject() as RenderBox?;
+              final size = box?.size ?? MediaQuery.sizeOf(context);
+              BackdropMotionCoordinator.addTouchWave(
+                event.localPosition,
+                size,
+                isMove: true,
+                strength: 0.72,
+              );
+            }
+          : null,
+      child: widget.child,
     );
+
+    final backdropWidget = showBackdrop
+        ? _buildBackdropLayers(context, activePrefs, bgPreset, theme)
+        : null;
 
     return ChristmasSnowOverlay(
       enabled: activePrefs.christmasModeEnabled,
-      child: contentStack,
+      backdrop: backdropWidget,
+      child: contentChild,
     );
   }
 }

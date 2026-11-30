@@ -236,7 +236,7 @@ enum GreetingSubtitleMode {
     id: 'fun_facts',
     label: 'Haszontalan fun factek',
     description:
-        'Rövid, vicces és teljesen haszontalan tények – koppints rá az újhoz!',
+        'Rövid, abszurd hülyeségek – koppints rá a teljes szöveghez és az újhoz!',
   ),
   schoolName(
     id: 'school_name',
@@ -350,8 +350,15 @@ class GradeRoundingConfig {
 class UserProfilePrefs {
   static ModalCloseButtonMode activeModalCloseMode = ModalCloseButtonMode.onlyX;
   static bool activeLiquidGlassEnabled = false;
+  static bool activeLiquidGlassBubblePhysicsEnabled = false;
+  static bool activeDevRealLiquidGlassEnabled = false;
+  static Map<String, double> activeDevLiquidGlassTuning = const <String, double>{
+    'refraction': 12.0,
+    'dispersion': 1.4,
+    'blur': 6.0,
+    'highlight': 0.55,
+  };
   static bool get activeSoftBlurEnabled => activeLiquidGlassEnabled;
-  static bool activeRealLiquidGlassEnabled = false;
   static LiquidGlassMode activeLiquidGlassMode = LiquidGlassMode.classicFrost;
   static double activeSoftBlurSigma = 4.0;
   static bool activeMinimalistModeEnabled = false;
@@ -360,11 +367,52 @@ class UserProfilePrefs {
   static String globalAppIconAsset = 'assets/images/tinta_icon.png';
   static CustomSkinConfig activeCustomSkin = const CustomSkinConfig();
 
+  static const Set<String> newChristmasIconIds = <String>{
+    'icon_christmas_cookies_oled',
+    'icon_christmas_cookies_red',
+    'icon_christmas_lights',
+  };
+
+  static const Set<String> allChristmasIconIds = <String>{
+    'icon_christmas',
+    'icon_christmas_oled',
+    'icon_christmas_cookies_oled',
+    'icon_christmas_cookies_red',
+    'icon_christmas_lights',
+  };
+
+  static bool isNewChristmasIconId(String id) {
+    final norm = id.trim();
+    return norm == 'icon_christmas_cookies_oled' ||
+        norm == 'christmas_cookies_oled' ||
+        norm == '.MainActivityIconChristmasCookiesOled' ||
+        norm == 'icon_christmas_cookies_red' ||
+        norm == 'christmas_cookies_red' ||
+        norm == '.MainActivityIconChristmasCookiesRed' ||
+        norm == 'icon_christmas_lights' ||
+        norm == 'christmas_lights' ||
+        norm == '.MainActivityIconChristmasLights';
+  }
+
+  static bool isChristmasIconId(String id) {
+    final norm = id.trim();
+    return isNewChristmasIconId(norm) ||
+        norm == 'icon_christmas' ||
+        norm == 'christmas' ||
+        norm == '.MainActivityIconChristmas' ||
+        norm == 'icon_christmas_oled' ||
+        norm == 'christmas_oled' ||
+        norm == '.MainActivityIconChristmasOled';
+  }
+
   static void syncActiveGlobals(UserProfilePrefs prefs) {
     final effective = prefs.effectiveForPlatform();
     activeModalCloseMode = effective.modalCloseMode;
     activeLiquidGlassEnabled = effective.liquidGlassEnabled;
-    activeRealLiquidGlassEnabled = effective.realLiquidGlassEnabled;
+    activeLiquidGlassBubblePhysicsEnabled =
+        effective.effectiveBubblePhysicsEnabled;
+    activeDevRealLiquidGlassEnabled = effective.devRealLiquidGlassEnabled;
+    activeDevLiquidGlassTuning = effective.devLiquidGlassTuningMap;
     activeLiquidGlassMode = effective.liquidGlassMode;
     activeSoftBlurSigma = effective.cardBlurSigma;
     activeMinimalistModeEnabled = effective.minimalistModeEnabled;
@@ -412,7 +460,6 @@ class UserProfilePrefs {
   final bool calcAllow200Weight;
   final bool liquidGlassEnabled;
   bool get cardBlurEnabled => liquidGlassEnabled;
-  final bool realLiquidGlassEnabled;
   final LiquidGlassMode liquidGlassMode;
   final String? customBackdropPath;
   final double customBackdropDim;
@@ -480,7 +527,6 @@ class UserProfilePrefs {
     this.calcAllow200Weight = false,
     bool? liquidGlassEnabled,
     @Deprecated('Use liquidGlassEnabled instead') bool? cardBlurEnabled,
-    this.realLiquidGlassEnabled = false,
     this.liquidGlassMode = LiquidGlassMode.classicFrost,
     this.customBackdropPath,
     this.customBackdropDim = 0.35,
@@ -522,21 +568,8 @@ class UserProfilePrefs {
   /// Developer Options: "Minimalista mód" (stripped-down expanded cards/modals).
   bool get minimalistModeEnabled => extras['minimalistModeEnabled'] == true;
 
-  UserProfilePrefs withMinimalistMode(bool enabled) => enabled
-      ? withExtra('minimalistModeEnabled', true)
-          .copyWith(realLiquidGlassEnabled: false)
-      : withExtra('minimalistModeEnabled', false);
-
-  /// Android-only experimental optical GLSL shader Liquid Glass mode.
-  UserProfilePrefs withRealLiquidGlass(bool enabled) {
-    if (!enabled) {
-      return copyWith(realLiquidGlassEnabled: false);
-    }
-    return copyWith(
-      realLiquidGlassEnabled: true,
-      liquidGlassEnabled: true,
-    ).withMinimalistMode(false);
-  }
+  UserProfilePrefs withMinimalistMode(bool enabled) =>
+      withExtra('minimalistModeEnabled', enabled);
 
   /// Developer Options: Isolated "Demó mód" (Kovács Bence showcase dataset).
   bool get demoModeEnabled => extras['demoModeEnabled'] == true;
@@ -564,38 +597,140 @@ class UserProfilePrefs {
   UserProfilePrefs withFollowSystemTheme(bool enabled) =>
       withExtra('followSystemTheme', enabled);
 
+  /// Appearance: Enables tactile Liquid Glass spring/droplet bubble physics
+  /// in Material 3 mode without enabling glass transparency, blur, or color
+  /// overrides.
+  bool get liquidGlassBubblePhysicsEnabled =>
+      extras['liquidGlassBubblePhysicsEnabled'] == true;
+
+  UserProfilePrefs withLiquidGlassBubblePhysicsEnabled(bool enabled) =>
+      withExtra('liquidGlassBubblePhysicsEnabled', enabled);
+
+  /// Whether interactive bubble spring/droplet physics are active (either via
+  /// full Liquid Glass mode or via the Material 3 physics-only toggle).
+  bool get effectiveBubblePhysicsEnabled =>
+      liquidGlassEnabled || liquidGlassBubblePhysicsEnabled;
+
+  /// Experimental Developer Settings flag: enables the Kyant0/AndroidLiquidGlass
+  /// optical refraction GPU fragment shader (`ui.ImageFilter.compose`) on
+  /// high-impact floating chrome. Defaults to `false` (zero overhead).
+  bool get devRealLiquidGlassEnabled =>
+      extras['devRealLiquidGlassEnabled'] == true;
+
+  UserProfilePrefs withDevRealLiquidGlassEnabled(bool enabled) =>
+      withExtra('devRealLiquidGlassEnabled', enabled);
+
+  /// Live-tuning optical parameters (`refraction`, `dispersion`, `blur`,
+  /// `highlight`) persisted in JSON export/import with safe clamped bounds
+  /// (plus seamless migration from legacy `*Scale` keys).
+  Map<String, double> get devLiquidGlassTuningMap {
+    final raw = extras['devLiquidGlassTuning'];
+    double readParam({
+      required String key,
+      required String legacyScaleKey,
+      required double fallback,
+      required double min,
+      required double max,
+    }) {
+      if (raw is Map) {
+        final v = raw[key];
+        if (v is num && v.isFinite) return v.toDouble().clamp(min, max);
+        final legacy = raw[legacyScaleKey];
+        if (legacy is num && legacy.isFinite) {
+          return (legacy.toDouble() * fallback).clamp(min, max);
+        }
+      }
+      return fallback;
+    }
+
+    return <String, double>{
+      'refraction': readParam(
+        key: 'refraction',
+        legacyScaleKey: 'refractionScale',
+        fallback: 12.0,
+        min: 0.0,
+        max: 24.0,
+      ),
+      'dispersion': readParam(
+        key: 'dispersion',
+        legacyScaleKey: 'dispersionScale',
+        fallback: 1.4,
+        min: 0.0,
+        max: 3.0,
+      ),
+      'blur': readParam(
+        key: 'blur',
+        legacyScaleKey: 'blurScale',
+        fallback: 6.0,
+        min: 0.0,
+        max: 20.0,
+      ),
+      'highlight': readParam(
+        key: 'highlight',
+        legacyScaleKey: 'highlightScale',
+        fallback: 0.55,
+        min: 0.0,
+        max: 1.0,
+      ),
+    };
+  }
+
+  UserProfilePrefs withDevLiquidGlassTuning({
+    double? refraction,
+    double? dispersion,
+    double? blur,
+    double? highlight,
+  }) {
+    final current = devLiquidGlassTuningMap;
+    return withExtra('devLiquidGlassTuning', <String, double>{
+      'refraction': (refraction ?? current['refraction']!).clamp(0.0, 24.0),
+      'dispersion': (dispersion ?? current['dispersion']!).clamp(0.0, 3.0),
+      'blur': (blur ?? current['blur']!).clamp(0.0, 20.0),
+      'highlight': (highlight ?? current['highlight']!).clamp(0.0, 1.0),
+    });
+  }
+
+  /// Remembers the user's last non-Christmas launcher icon so disabling
+  /// Christmas Mode restores it automatically.
+  String get previousNormalIcon {
+    final raw = (extras['previousNormalIcon'] as String?)?.trim() ?? '';
+    if (raw.isEmpty || isChristmasIconId(raw)) {
+      return 'default';
+    }
+    return raw;
+  }
+
+  UserProfilePrefs withPreviousNormalIcon(String iconId) {
+    final clean = iconId.trim();
+    if (clean.isEmpty || isChristmasIconId(clean) || clean == 'icon_fityma') {
+      return this;
+    }
+    return withExtra('previousNormalIcon', clean);
+  }
+
   /// Enforces platform-native UI constraints (strict Liquid Glass lock on iOS)
   /// without mutating Android preferences.
   UserProfilePrefs effectiveForPlatform() {
     if (!isIOSPlatform) {
-      if (realLiquidGlassEnabled &&
-          (!liquidGlassEnabled || minimalistModeEnabled)) {
-        final normalizedExtras = Map<String, dynamic>.from(extras);
-        normalizedExtras['minimalistModeEnabled'] = false;
-        return copyWith(
-          liquidGlassEnabled: true,
-          realLiquidGlassEnabled: true,
-          extras: normalizedExtras,
-        );
-      }
       return this;
     }
     final sanitizedExtras = Map<String, dynamic>.from(extras);
     sanitizedExtras['minimalistModeEnabled'] = false;
     sanitizedExtras['customSkinEnabled'] = false;
     sanitizedExtras['fitymaModeEnabled'] = false;
-    sanitizedExtras['liveActivityEnabled'] = false;
+    final allowedIosIcon = appIconPreset == 'default' ||
+        appIconPreset == 'icon_normal' ||
+        isChristmasIconId(appIconPreset);
     return copyWith(
       useDynamicColor: false,
       liquidGlassEnabled: true,
-      realLiquidGlassEnabled: false,
       liquidGlassMode: LiquidGlassMode.classicFrost,
       animatedBackdropPreset: AnimatedBackdropPreset.off,
       backgroundPreset: 'pure_oled',
       clearCustomBackdropPath: true,
       cardOpacity: 0.9,
       cardBlurSigma: 4.0,
-      appIconPreset: 'default',
+      appIconPreset: allowedIosIcon ? appIconPreset : 'default',
       extras: sanitizedExtras,
     );
   }
@@ -612,8 +747,12 @@ class UserProfilePrefs {
   bool get christmasModeUserToggled =>
       extras['christmasModeUserToggled'] == true;
 
-  /// Updates [christmasModeEnabled] and optionally records that the user
-  /// explicitly chose this setting so December auto-enable respects opt-outs.
+  /// Updates [christmasModeEnabled], persists explicit user opt-in/opt-out,
+  /// and automatically syncs the Christmas launcher icon:
+  /// - Turning ON saves the current non-Christmas icon to [previousNormalIcon]
+  ///   and switches to `icon_christmas_lights` (unless one of the 3 new
+  ///   Christmas icons is already active).
+  /// - Turning OFF restores [previousNormalIcon].
   UserProfilePrefs withChristmasMode(
     bool enabled, {
     bool userExplicit = true,
@@ -622,8 +761,29 @@ class UserProfilePrefs {
     if (userExplicit) {
       nextExtras['christmasModeUserToggled'] = true;
     }
+    String nextIcon = appIconPreset;
+    if (enabled) {
+      if (!isChristmasIconId(appIconPreset) &&
+          appIconPreset != 'icon_fityma') {
+        nextExtras['previousNormalIcon'] =
+            appIconPreset.trim().isEmpty ? 'default' : appIconPreset.trim();
+      }
+      if (!isNewChristmasIconId(appIconPreset)) {
+        nextIcon = 'icon_christmas_lights';
+      }
+    } else {
+      final restored = (nextExtras['previousNormalIcon'] as String?)?.trim();
+      if (restored != null &&
+          restored.isNotEmpty &&
+          !isChristmasIconId(restored)) {
+        nextIcon = restored;
+      } else if (isChristmasIconId(appIconPreset)) {
+        nextIcon = 'default';
+      }
+    }
     return copyWith(
       christmasModeEnabled: enabled,
+      appIconPreset: nextIcon,
       extras: nextExtras,
     );
   }
@@ -635,7 +795,7 @@ class UserProfilePrefs {
     if (current.month == DateTime.december &&
         !christmasModeEnabled &&
         !christmasModeUserToggled) {
-      return copyWith(christmasModeEnabled: true);
+      return withChristmasMode(true, userExplicit: false);
     }
     return this;
   }
@@ -852,12 +1012,17 @@ class UserProfilePrefs {
 
   /// Returns the display name for a teacher, honoring local custom renames.
   String resolveTeacherName(String? originalTeacher) {
-    if (originalTeacher == null || originalTeacher.trim().isEmpty) {
+    if (originalTeacher == null) return '';
+    final trimmed = originalTeacher.trim();
+    if (trimmed.isEmpty || trimmed.toLowerCase() == 'null') {
       return '';
     }
-    final trimmed = originalTeacher.trim();
     final custom = teacherCustomNames[trimmed]?.trim();
-    if (custom != null && custom.isNotEmpty) return custom;
+    if (custom != null &&
+        custom.isNotEmpty &&
+        custom.toLowerCase() != 'null') {
+      return custom;
+    }
     return trimmed;
   }
 
@@ -883,15 +1048,40 @@ class UserProfilePrefs {
       appIconPreset == '.MainActivityChristmas' ||
       appIconPreset == 'MainActivityChristmas';
 
+  bool get isChristmasCookiesOledAppIcon =>
+      appIconPreset == 'icon_christmas_cookies_oled' ||
+      appIconPreset == 'christmas_cookies_oled' ||
+      appIconPreset == '.MainActivityIconChristmasCookiesOled' ||
+      appIconPreset == 'MainActivityIconChristmasCookiesOled';
+
+  bool get isChristmasCookiesRedAppIcon =>
+      appIconPreset == 'icon_christmas_cookies_red' ||
+      appIconPreset == 'christmas_cookies_red' ||
+      appIconPreset == '.MainActivityIconChristmasCookiesRed' ||
+      appIconPreset == 'MainActivityIconChristmasCookiesRed';
+
+  bool get isChristmasLightsAppIcon =>
+      appIconPreset == 'icon_christmas_lights' ||
+      appIconPreset == 'christmas_lights' ||
+      appIconPreset == '.MainActivityIconChristmasLights' ||
+      appIconPreset == 'MainActivityIconChristmasLights';
+
   String get activeAppIconAsset {
     if (isClassicAppIcon) return 'assets/images/tinta_icon_classic.png';
+    if (isChristmasCookiesOledAppIcon) {
+      return 'assets/icons/icon_christmas_cookies_oled.png';
+    }
+    if (isChristmasCookiesRedAppIcon) {
+      return 'assets/icons/icon_christmas_cookies_red.png';
+    }
+    if (isChristmasLightsAppIcon) {
+      return 'assets/icons/icon_christmas_lights.png';
+    }
     if (isChristmasOledAppIcon) return 'assets/images/icon_christmas_oled.png';
     if (isChristmasAppIcon) return 'assets/images/icon_christmas.png';
     if (christmasModeEnabled &&
         (appIconPreset == 'default' || appIconPreset.isEmpty)) {
-      return themeStyle == AppThemeStyle.oledPureBlack
-          ? 'assets/images/icon_christmas_oled.png'
-          : 'assets/images/icon_christmas.png';
+      return 'assets/icons/icon_christmas_lights.png';
     }
     return 'assets/images/tinta_icon.png';
   }
@@ -933,7 +1123,6 @@ class UserProfilePrefs {
     bool? calcAllow200Weight,
     bool? liquidGlassEnabled,
     @Deprecated('Use liquidGlassEnabled instead') bool? cardBlurEnabled,
-    bool? realLiquidGlassEnabled,
     LiquidGlassMode? liquidGlassMode,
     String? customBackdropPath,
     bool clearCustomBackdropPath = false,
@@ -952,24 +1141,16 @@ class UserProfilePrefs {
     bool? funGreetingsEnabled,
     GreetingSubtitleMode? greetingSubtitleMode,
   }) {
-    final bool resolvedRealLiquidGlass = realLiquidGlassEnabled ??
-        (liquidGlassEnabled == false ? false : this.realLiquidGlassEnabled);
-    final bool resolvedLiquidGlass = resolvedRealLiquidGlass
-        ? true
-        : (liquidGlassEnabled ?? cardBlurEnabled ?? this.liquidGlassEnabled);
+    final bool resolvedLiquidGlass =
+        liquidGlassEnabled ?? cardBlurEnabled ?? this.liquidGlassEnabled;
     final Map<String, dynamic> resolvedExtras;
-    if (funGreetingsEnabled != null ||
-        greetingSubtitleMode != null ||
-        realLiquidGlassEnabled == true) {
+    if (funGreetingsEnabled != null || greetingSubtitleMode != null) {
       resolvedExtras = Map<String, dynamic>.from(extras ?? this.extras);
       if (funGreetingsEnabled != null) {
         resolvedExtras['funGreetingsEnabled'] = funGreetingsEnabled;
       }
       if (greetingSubtitleMode != null) {
         resolvedExtras['greetingSubtitleMode'] = greetingSubtitleMode.id;
-      }
-      if (realLiquidGlassEnabled == true) {
-        resolvedExtras['minimalistModeEnabled'] = false;
       }
     } else {
       resolvedExtras = extras ?? this.extras;
@@ -1013,7 +1194,6 @@ class UserProfilePrefs {
       walkSchoolToTrainMinutes: walkSchoolToTrainMinutes ?? this.walkSchoolToTrainMinutes,
       calcAllow200Weight: calcAllow200Weight ?? this.calcAllow200Weight,
       liquidGlassEnabled: resolvedLiquidGlass,
-      realLiquidGlassEnabled: resolvedRealLiquidGlass,
       liquidGlassMode: liquidGlassMode ?? this.liquidGlassMode,
       customBackdropPath: clearCustomBackdropPath
           ? null
@@ -1077,7 +1257,6 @@ class UserProfilePrefs {
       'walkSchoolToTrainMinutes': walkSchoolToTrainMinutes,
       'calcAllow200Weight': calcAllow200Weight,
       'liquidGlassEnabled': liquidGlassEnabled,
-      'realLiquidGlassEnabled': realLiquidGlassEnabled,
       'liquidGlassMode': liquidGlassMode.name,
       'customBackdropPath': customBackdropPath,
       'customBackdropDim': customBackdropDim,
@@ -1223,7 +1402,6 @@ class UserProfilePrefs {
             json['cardBlurEnabled'] ??
             json['softBlur'],
       ),
-      realLiquidGlassEnabled: _parseBool(json['realLiquidGlassEnabled']),
       liquidGlassMode: LiquidGlassMode.fromName(json['liquidGlassMode'] as String?),
       customBackdropPath:
           (json['customBackdropPath'] as String?)?.trim().isNotEmpty == true
@@ -1521,7 +1699,6 @@ class TokenStorageService {
   static const _keyCalcAllow200Weight = 'kreta_calc_allow_200';
   static const _keyLiquidGlassEnabled = 'kreta_liquid_glass_enabled';
   static const _keyCardBlurEnabled = 'kreta_card_blur_enabled';
-  static const _keyRealLiquidGlassEnabled = 'kreta_real_liquid_glass_enabled';
   static const _keyLiquidGlassMode = 'kreta_liquid_glass_mode';
   static const _keyCustomBackdropPath = 'kreta_custom_backdrop_path';
   static const _keyCustomBackdropDim = 'kreta_custom_backdrop_dim';
@@ -2710,7 +2887,6 @@ class TokenStorageService {
       liquidGlassEnabled:
           (values[_keyLiquidGlassEnabled] ?? values[_keyCardBlurEnabled]) ==
               'true',
-      realLiquidGlassEnabled: values[_keyRealLiquidGlassEnabled] == 'true',
       liquidGlassMode:
           LiquidGlassMode.fromName(values[_keyLiquidGlassMode]),
       customBackdropPath:
@@ -2838,10 +3014,6 @@ class TokenStorageService {
         MapEntry(_keyCalcAllow200Weight, prefs.calcAllow200Weight.toString()),
         MapEntry(_keyTransitCardEnabled, prefs.transitCardEnabled.toString()),
         MapEntry(_keyLiquidGlassEnabled, prefs.liquidGlassEnabled.toString()),
-        MapEntry(
-          _keyRealLiquidGlassEnabled,
-          prefs.realLiquidGlassEnabled.toString(),
-        ),
         MapEntry(_keyLiquidGlassMode, prefs.liquidGlassMode.name),
         MapEntry(
           _keyCustomBackdropPath,
@@ -2991,19 +3163,6 @@ class TokenStorageService {
   static String? _inMemoryReporterToken;
   static List<String> _inMemorySubmittedTicketIds = <String>[];
   static String? _inMemoryCachedTicketsJson;
-
-  static Future<SharedPreferences?> _safeSharedPrefs() async {
-    try {
-      return await SharedPreferences.getInstance()
-          .then<SharedPreferences?>((sp) => sp)
-          .timeout(
-            const Duration(milliseconds: 800),
-            onTimeout: () => null,
-          );
-    } catch (_) {
-      return null;
-    }
-  }
 
   static String _generateUuidV4() {
     Random rng;
