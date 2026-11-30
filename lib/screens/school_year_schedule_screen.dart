@@ -724,15 +724,20 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _buildHeroCard(
-                              theme: theme,
-                              scheme: scheme,
-                              prefs: activePrefs,
-                              schedule: schedule,
-                              countdownEvent: countdownEvent,
-                              isPinned: _pinnedCountdownEventId != null &&
-                                  countdownEvent?.id == _pinnedCountdownEventId,
-                              now: now,
+                            ChristmasSnowCap(
+                              enabled: activePrefs.christmasModeEnabled,
+                              borderRadius: OledTheme.largeRadius,
+                              child: _buildHeroCard(
+                                theme: theme,
+                                scheme: scheme,
+                                prefs: activePrefs,
+                                schedule: schedule,
+                                countdownEvent: countdownEvent,
+                                isPinned: _pinnedCountdownEventId != null &&
+                                    countdownEvent?.id ==
+                                        _pinnedCountdownEventId,
+                                now: now,
+                              ),
                             ),
                             const SizedBox(height: 10),
                             if (resolvedPdfUrl != null &&
@@ -928,13 +933,17 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                             ),
                             const SizedBox(height: 8),
                             for (final event in pageUpcoming)
-                              _buildEventCard(
-                                theme: theme,
-                                scheme: scheme,
-                                prefs: activePrefs,
-                                event: event,
-                                now: now,
-                                isPast: false,
+                              ChristmasSnowCap(
+                                enabled: activePrefs.christmasModeEnabled,
+                                borderRadius: BorderRadius.circular(14),
+                                child: _buildEventCard(
+                                  theme: theme,
+                                  scheme: scheme,
+                                  prefs: activePrefs,
+                                  event: event,
+                                  now: now,
+                                  isPast: false,
+                                ),
                               ),
                           ],
                           if (pagePast.isNotEmpty) ...[
@@ -948,22 +957,30 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                             ),
                             const SizedBox(height: 8),
                             for (final event in pagePast)
-                              _buildEventCard(
-                                theme: theme,
-                                scheme: scheme,
-                                prefs: activePrefs,
-                                event: event,
-                                now: now,
-                                isPast: true,
+                              ChristmasSnowCap(
+                                enabled: activePrefs.christmasModeEnabled,
+                                borderRadius: BorderRadius.circular(14),
+                                child: _buildEventCard(
+                                  theme: theme,
+                                  scheme: scheme,
+                                  prefs: activePrefs,
+                                  event: event,
+                                  now: now,
+                                  isPast: true,
+                                ),
                               ),
                           ],
                           const SizedBox(height: 14),
-                          _buildBottomSourceCard(
-                            theme: theme,
-                            scheme: scheme,
-                            prefs: activePrefs,
-                            schedule: schedule,
-                            resolvedPdfUrl: resolvedPdfUrl,
+                          ChristmasSnowCap(
+                            enabled: activePrefs.christmasModeEnabled,
+                            borderRadius: OledTheme.cardRadius,
+                            child: _buildBottomSourceCard(
+                              theme: theme,
+                              scheme: scheme,
+                              prefs: activePrefs,
+                              schedule: schedule,
+                              resolvedPdfUrl: resolvedPdfUrl,
+                            ),
                           ),
                         ],
                       );

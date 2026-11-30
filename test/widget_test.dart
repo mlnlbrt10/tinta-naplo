@@ -343,7 +343,11 @@ void main() {
     expect(AppIconPresetInfo.resolve(christmasOledPrefs).id, 'icon_christmas_oled');
     expect(
       AppIconPresetInfo.resolve(christmasOledPrefs).assetPath,
-      'assets/images/tinta_icon.png',
+      'assets/images/icon_christmas_oled.png',
+    );
+    expect(
+      AppIconPresetInfo.resolve(christmasOledPrefs).activityAlias,
+      '.MainActivityIconChristmasOled',
     );
 
     const christmasNormalPrefs = UserProfilePrefs(
@@ -353,7 +357,11 @@ void main() {
     expect(AppIconPresetInfo.resolve(christmasNormalPrefs).id, 'icon_christmas');
     expect(
       AppIconPresetInfo.resolve(christmasNormalPrefs).assetPath,
-      'assets/images/tinta_icon.png',
+      'assets/images/icon_christmas.png',
+    );
+    expect(
+      AppIconPresetInfo.resolve(christmasNormalPrefs).activityAlias,
+      '.MainActivityIconChristmas',
     );
 
     const manualForcedPrefs = UserProfilePrefs(
@@ -388,7 +396,8 @@ void main() {
         (w) =>
             w is Image &&
             w.image is AssetImage &&
-            (w.image as AssetImage).assetName == 'assets/images/tinta_icon.png',
+            (w.image as AssetImage).assetName ==
+                'assets/images/icon_christmas_oled.png',
       ),
       findsOneWidget,
     );
@@ -2032,8 +2041,8 @@ void main() {
       );
       expect(find.byType(VerticalScrollEdgeFades), findsOneWidget);
 
-      // Open Szellemjegyek panel and tap Ösztöndíj cél
-      await tester.tap(find.text('Szellemjegyek'));
+      // Open Átlagszámoló panel and tap Ösztöndíj cél
+      await tester.tap(find.text('Átlagszámoló'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Ösztöndíj cél'));
       await tester.tap(find.text('Ösztöndíj cél'));

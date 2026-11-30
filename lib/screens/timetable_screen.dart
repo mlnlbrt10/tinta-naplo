@@ -1210,10 +1210,20 @@ class _TimetableScreenState extends State<TimetableScreen>
                           weekOffset: pos.weekOffset,
                         ),
                       )
-                    : PageView.builder(
-                        controller: _pageController,
-                        physics: const PageScrollPhysics(),
-                        allowImplicitScrolling: true,
+                    : ScrollConfiguration(
+                        behavior: ScrollConfiguration.of(context)
+                            .copyWith(overscroll: false),
+                        child: PageView.builder(
+                          controller: _pageController,
+                          physics: effectivePrefs.horizontalSwipeTarget ==
+                                  HorizontalSwipeTarget.mainTabs
+                              ? const NeverScrollableScrollPhysics()
+                              : const PageScrollPhysics(
+                                  parent: BouncingScrollPhysics(
+                                    parent: AlwaysScrollableScrollPhysics(),
+                                  ),
+                                ),
+                          allowImplicitScrolling: true,
                         itemCount: _totalPageCount,
                         onPageChanged: _onPageSwiped,
                         itemBuilder: (context, pageIdx) {
@@ -1257,7 +1267,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                                           min.horizontalPagePadding,
                                           16,
                                           min.horizontalPagePadding,
-                                          100,
+                                          116,
                                         ),
                                         children: [
                                           _buildErrorCard(
@@ -1277,7 +1287,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                                           min.horizontalPagePadding,
                                           0,
                                           min.horizontalPagePadding,
-                                          100,
+                                          116,
                                         ),
                                         children: _buildDailyList(
                                           theme,
@@ -1290,6 +1300,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                             ),
                           );
                         },
+                        ),
                       ),
           ),
         ),
@@ -2121,6 +2132,11 @@ class _TimetableScreenState extends State<TimetableScreen>
               OledTheme.omissionPendingOrangeColor(theme.brightness),
           };
 
+    final isOledBorderless =
+        OledTheme.isOledBorderlessCardMode(effectivePrefs, theme.brightness);
+    final bool hasSemanticChipBorder =
+        isCancelled || omissionColor != null || hasExam || hasSub || hasHomework;
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 3),
       child: TactileBounce(
@@ -2131,6 +2147,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           heroTag: heroTag,
           prefs: effectivePrefs,
           homework: homework,
+          tests: lessonTests,
           omission: lessonOmission,
         ),
         child: Container(
@@ -2140,20 +2157,23 @@ class _TimetableScreenState extends State<TimetableScreen>
                 ? scheme.surfaceContainerHigh.withValues(alpha: 0.35)
                 : scheme.surfaceContainerHigh,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: isCancelled
-                  ? const Color(0xFFC62828)
-                  : omissionColor != null
-                      ? omissionColor.withValues(alpha: 0.78)
-                      : hasExam
-                          ? const Color(0xFFF59E0B).withValues(alpha: 0.72)
-                          : hasSub
-                              ? const Color(0xFFF9A825)
-                              : hasHomework
-                                  ? const Color(0xFF00BFA5).withValues(alpha: 0.65)
-                                  : theme.dividerColor,
-              width: 0.8,
-            ),
+            border: (isOledBorderless && !hasSemanticChipBorder)
+                ? null
+                : Border.all(
+                    color: isCancelled
+                        ? const Color(0xFFC62828)
+                        : omissionColor != null
+                            ? omissionColor.withValues(alpha: 0.78)
+                            : hasExam
+                                ? const Color(0xFFF59E0B).withValues(alpha: 0.72)
+                                : hasSub
+                                    ? const Color(0xFFF9A825)
+                                    : hasHomework
+                                        ? const Color(0xFF00BFA5)
+                                            .withValues(alpha: 0.65)
+                                        : theme.dividerColor,
+                    width: 0.8,
+                  ),
           ),
           child: Row(
             children: [
@@ -2255,7 +2275,6 @@ class _TimetableScreenState extends State<TimetableScreen>
       prefs: widget.prefs,
       padding: const EdgeInsets.all(16),
       borderRadius: OledTheme.cardRadius,
-      border: Border.all(color: theme.dividerColor),
       child: Row(
         children: [
           Icon(
@@ -2559,6 +2578,12 @@ Widget buildOledLessonCard(
   ];
   final metadataLine = metaParts.join(' • ');
 
+  final resolvedCardPrefs = prefs ?? const UserProfilePrefs();
+  final isOledBorderless =
+      OledTheme.isOledBorderlessCardMode(resolvedCardPrefs, theme.brightness);
+  final bool hasSemanticBorder =
+      !isPlaceholder && (isCancelled || omissionColor != null || hasSubstitute || hasExam);
+
   final Widget card = TactileBounce(
     pressedScale: 0.97,
     onTap: () => showLessonInspectionModal(
@@ -2568,33 +2593,36 @@ Widget buildOledLessonCard(
       prefs: prefs,
       homework: showHomework ? homework : null,
       isHomeworkCompleted: showHomework && isHomeworkCompleted,
+      tests: showExams ? tests : const <Test>[],
       omission: effectiveOmission,
     ),
     child: ChristmasSnowCap(
       enabled: prefs?.christmasModeEnabled == true,
       child: SoftGlassCard(
-        prefs: prefs ?? const UserProfilePrefs(),
+        prefs: resolvedCardPrefs,
         padding: min.enabled
             ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
             : const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         color: isPlaceholder
             ? theme.cardTheme.color?.withValues(alpha: 0.45)
             : null,
-        borderRadius: min.enabled ? min.cardRadius : BorderRadius.circular(16),
-        border: Border.all(
-          color: isPlaceholder
-              ? theme.dividerColor.withValues(alpha: 0.45)
-              : isCancelled
-                  ? cancelledRed.withValues(alpha: 0.45)
-                  : omissionColor != null
-                      ? omissionColor.withValues(alpha: 0.56)
-                      : hasSubstitute
-                          ? substituteAmber.withValues(alpha: 0.45)
-                          : (hasExam
-                              ? substituteAmber.withValues(alpha: 0.42)
-                              : theme.dividerColor),
-          width: min.borderWidth,
-        ),
+        borderRadius: min.enabled ? min.cardRadius : BorderRadius.circular(18),
+        border: (isOledBorderless && !hasSemanticBorder)
+            ? null
+            : Border.all(
+                color: isPlaceholder
+                    ? theme.dividerColor.withValues(alpha: 0.45)
+                    : isCancelled
+                        ? cancelledRed.withValues(alpha: 0.45)
+                        : omissionColor != null
+                            ? omissionColor.withValues(alpha: 0.56)
+                            : hasSubstitute
+                                ? substituteAmber.withValues(alpha: 0.45)
+                                : (hasExam
+                                    ? substituteAmber.withValues(alpha: 0.42)
+                                    : theme.dividerColor),
+                width: min.borderWidth,
+              ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [

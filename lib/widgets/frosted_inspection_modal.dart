@@ -1063,6 +1063,7 @@ Future<void> showFrostedModal({
   required List<FrostedDetailRow> rows,
   String? topicTitle,
   String? topicBody,
+  Widget? headerTrailing,
   Widget? extraBottomSection,
   ModalCloseButtonMode? closeMode,
   UserProfilePrefs? prefs,
@@ -1240,6 +1241,10 @@ Future<void> showFrostedModal({
                           ],
                         ),
                       ),
+                      if (headerTrailing != null) ...[
+                        const SizedBox(width: 8),
+                        headerTrailing,
+                      ],
                       if (effectiveCloseMode.showTopX) ...[
                         const SizedBox(width: 8),
                         PopupTopCloseButton(
@@ -1629,6 +1634,7 @@ Future<void> showLessonInspectionModal(
   UserProfilePrefs? prefs,
   Homework? homework,
   bool? isHomeworkCompleted,
+  List<Test> tests = const <Test>[],
   Omission? omission,
 }) {
   final scopeSettings =
@@ -1804,6 +1810,21 @@ Future<void> showLessonInspectionModal(
     if (roomClean.isNotEmpty) roomClean,
   ].join(' • ');
 
+  final hasCornerHomework = homework != null ||
+      (lesson.homeworkUid != null && lesson.homeworkUid!.trim().isNotEmpty);
+  final hasCornerExams = tests.isNotEmpty;
+  final Widget? cornerBubbles = (hasCornerHomework || hasCornerExams)
+      ? _LessonCornerActionBubbles(
+          lesson: lesson,
+          subjectDisplay: subjectDisplay,
+          homework: homework,
+          hwKey: hwKey,
+          initialHomeworkCompleted: resolvedHwCompleted,
+          tests: tests,
+          prefs: effectivePrefs,
+        )
+      : null;
+
   return showFrostedModal(
     context: context,
     categoryIcon: Icons.schedule_rounded,
@@ -1813,6 +1834,7 @@ Future<void> showLessonInspectionModal(
     subtitle: subtitle,
     badgeText: lesson.lessonNumber != null ? '${lesson.lessonNumber}.' : '•',
     heroTag: heroTag ?? 'lesson_num_${lesson.uid}',
+    headerTrailing: cornerBubbles,
     closeMode: effectivePrefs?.modalCloseMode,
     prefs: effectivePrefs,
     rows: isMinimalist
@@ -1879,6 +1901,319 @@ Future<void> showLessonInspectionModal(
           ],
     extraBottomSection: isMinimalist ? null : homeworkSection,
   );
+}
+
+class _LessonCornerActionBubbles extends StatelessWidget {
+  final Lesson lesson;
+  final String subjectDisplay;
+  final Homework? homework;
+  final String hwKey;
+  final bool initialHomeworkCompleted;
+  final List<Test> tests;
+  final UserProfilePrefs? prefs;
+
+  const _LessonCornerActionBubbles({
+    required this.lesson,
+    required this.subjectDisplay,
+    required this.homework,
+    required this.hwKey,
+    required this.initialHomeworkCompleted,
+    required this.tests,
+    required this.prefs,
+  });
+
+  void _openHomework(BuildContext context, bool isDone) {
+    final activePrefs =
+        prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
+    if (homework != null) {
+      showHomeworkInspectionModal(
+        context,
+        homework!,
+        prefs: activePrefs,
+        isCompletedOverride: isDone,
+      );
+      return;
+    }
+    final dayFmt = DateFormat('yyyy. MM. dd.');
+    showFrostedModal(
+      context: context,
+      categoryIcon: Icons.menu_book_rounded,
+      accentColor: const Color(0xFF00BFA5),
+      title: subjectDisplay,
+      subtitle: 'Házi feladat',
+      prefs: activePrefs,
+      rows: [
+        FrostedDetailRow(
+          label: 'Óra dátuma',
+          value: dayFmt.format(lesson.start.toLocal()),
+        ),
+        if (lesson.teacher != null && lesson.teacher!.trim().isNotEmpty)
+          FrostedDetailRow(
+            label: 'Tanár',
+            value: activePrefs?.resolveTeacherName(lesson.teacher) ??
+                lesson.teacher!.trim(),
+          ),
+        FrostedDetailRow(
+          label: 'Állapot',
+          value: isDone ? 'Kész' : 'Aktív',
+        ),
+      ],
+      topicTitle: 'Részletek',
+      topicBody:
+          'Ehhez a tanórához házi feladat tartozik a KRÉTA rendszerben. Nyisd meg a Főoldal „Házik” fülét a teljes leírás szinkronizálásához.',
+    );
+  }
+
+  void _openExams(BuildContext context) {
+    final activePrefs =
+        prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
+    if (tests.isEmpty) return;
+    if (tests.length == 1) {
+      showTestInspectionModal(
+        context,
+        tests.first,
+        prefs: activePrefs,
+      );
+      return;
+    }
+    showFloatingGlassSheet<void>(
+      context: context,
+      prefs: activePrefs,
+      builder: (sheetCtx) {
+        final theme = Theme.of(sheetCtx);
+        final scheme = theme.colorScheme;
+        final isDark = theme.brightness == Brightness.dark;
+        final uwuEnabled = activePrefs?.uwuModeEnabled;
+        final hairline =
+            scheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.07);
+        return Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1.0,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 540,
+              maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.72,
+            ),
+            child: FrostedBottomSheetSurface(
+              prefs: activePrefs,
+              showDragHandle: true,
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          uwuLabel(
+                            'Számonkérések (${tests.length})',
+                            enabled: uwuEnabled,
+                          ),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontSize: 17.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      PopupTopCloseButton(
+                        onTap: () => Navigator.of(sheetCtx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Divider(height: 1, thickness: 1, color: hairline),
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      itemCount: tests.length,
+                      separatorBuilder: (_, __) =>
+                          Divider(height: 1, thickness: 1, color: hairline),
+                      itemBuilder: (itemCtx, idx) {
+                        final item = tests[idx];
+                        final cleanTheme =
+                            OledTheme.capitalizeFirst(item.theme ?? '');
+                        final cleanMethod =
+                            OledTheme.capitalizeFirst(item.method.description);
+                        final rowTitle = cleanTheme.isNotEmpty
+                            ? cleanTheme
+                            : (cleanMethod.isNotEmpty
+                                ? cleanMethod
+                                : subjectDisplay);
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () {
+                            Navigator.of(sheetCtx).pop();
+                            showTestInspectionModal(
+                              context,
+                              item,
+                              prefs: activePrefs,
+                            );
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 11,
+                              horizontal: 4,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        uwuLabel(rowTitle, enabled: uwuEnabled),
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      if (cleanMethod.isNotEmpty &&
+                                          cleanMethod != rowTitle)
+                                        Text(
+                                          uwuLabel(
+                                            cleanMethod,
+                                            enabled: uwuEnabled,
+                                          ),
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                            color: scheme.onSurface
+                                                .withValues(alpha: 0.62),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 18,
+                                  color:
+                                      scheme.onSurface.withValues(alpha: 0.45),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBubble({
+    required BuildContext context,
+    required Key key,
+    required IconData icon,
+    required String label,
+    required Color accent,
+    required VoidCallback onTap,
+    bool strikethrough = false,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final fg = OledTheme.semanticForeground(accent, theme.brightness);
+    final bg = isDark
+        ? accent.withValues(alpha: 0.16)
+        : OledTheme.semanticBadgeBg(accent, theme.brightness);
+    final border = accent.withValues(alpha: isDark ? 0.34 : 0.28);
+    final activePrefs =
+        prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
+
+    return TactileBounce(
+      pressedScale: 0.94,
+      onTap: onTap,
+      child: Container(
+        key: key,
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: border, width: 1.0),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13.5, color: fg),
+            const SizedBox(width: 4),
+            Text(
+              uwuLabel(label, enabled: activePrefs?.uwuModeEnabled),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: fg,
+                height: 1.05,
+                decoration: strikethrough ? TextDecoration.lineThrough : null,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = AppProvidersScope.maybeOf(context)?.settings;
+    final hasHomework = homework != null ||
+        (lesson.homeworkUid != null && lesson.homeworkUid!.trim().isNotEmpty);
+    final hasExams = tests.isNotEmpty;
+
+    Widget buildContent(bool isHwDone) {
+      final bubbles = <Widget>[
+        if (hasExams)
+          _buildBubble(
+            context: context,
+            key: const ValueKey<String>('lesson-modal-exam-bubble'),
+            icon: Icons.assignment_late_rounded,
+            label: tests.length > 1
+                ? 'Számonkérés (${tests.length})'
+                : 'Számonkérés',
+            accent: const Color(0xFFF59E0B),
+            onTap: () => _openExams(context),
+          ),
+        if (hasHomework)
+          _buildBubble(
+            context: context,
+            key: const ValueKey<String>('lesson-modal-homework-bubble'),
+            icon: isHwDone ? Icons.task_alt_rounded : Icons.menu_book_rounded,
+            label: isHwDone ? 'Házi ✓' : 'Házi',
+            accent: const Color(0xFF00BFA5),
+            onTap: () => _openHomework(context, isHwDone),
+            strikethrough: isHwDone,
+          ),
+      ];
+      if (bubbles.length == 1) return bubbles.first;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          bubbles[0],
+          const SizedBox(height: 5),
+          bubbles[1],
+        ],
+      );
+    }
+
+    if (settings == null || hwKey.isEmpty) {
+      return buildContent(initialHomeworkCompleted);
+    }
+
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) {
+        final liveDone = settings.isHomeworkKeyCompleted(hwKey);
+        return buildContent(liveDone);
+      },
+    );
+  }
 }
 
 /// Shared modern floating Liquid Glass calendar date picker popup.

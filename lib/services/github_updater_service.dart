@@ -16,6 +16,7 @@ import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/simple_markdown_body.dart';
 import '../widgets/tinta_toast.dart';
 
 /// Parsed metadata from `https://api.github.com/repos/mlnlbrt10/tinta-naplo/releases/latest`.
@@ -340,13 +341,15 @@ class GitHubUpdaterService {
   }
 
   /// Queries GitHub Releases API once on startup (or immediately when [manual]
-  /// is true) and prompts the user with the frosted-glass OTA dialog if a
-  /// newer version is available.
+  /// is true) and prompts the user with the bottom-anchored OTA update sheet
+  /// if a newer version is available. Strictly skipped on iOS.
   static Future<void> checkForUpdates(
     BuildContext context, {
     bool manual = false,
     http.Client? httpClient,
   }) async {
+    if (isIOSPlatform || Platform.isIOS) return;
+
     if (!manual) {
       if (_hasCheckedOnStartup) return;
       _hasCheckedOnStartup = true;
@@ -422,70 +425,34 @@ class GitHubUpdaterService {
     }
   }
 
-  /// Displays the frosted-glass OTA update modal with release notes and a
-  /// direct "Frissítés most" APK download & install button.
+  /// Displays the modern bottom-anchored OTA update sheet with Markdown
+  /// release notes and a direct "Frissítés most" APK download & install button.
+  /// Strictly skipped on iOS.
   static Future<void> showFrostedUpdateDialog(
     BuildContext context, {
     required GitHubReleaseInfo release,
     required String currentVersion,
   }) {
+    if (isIOSPlatform || Platform.isIOS) {
+      return Future<void>.value();
+    }
     HapticFeedback.lightImpact();
 
-    return Navigator.of(context).push<void>(
-      PageRouteBuilder<void>(
-        opaque: false,
-        barrierDismissible: true,
-        barrierLabel: 'Bezárás',
-        transitionDuration: const Duration(milliseconds: 250),
-        reverseTransitionDuration: const Duration(milliseconds: 230),
-        pageBuilder: (dialogContext, animation, secondaryAnimation) {
-          final fadeCurved = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-            reverseCurve: Curves.easeInCubic,
-          );
-          final scaleCurved = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-            reverseCurve: Curves.easeInCubic,
-          );
-          final barrierBase = resolveSoftBlurBarrierColor(
-            dialogContext,
-            solidDarkAlpha: 0.56,
-            solidLightAlpha: 0.40,
-          );
-
-          return Stack(
-            children: [
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    if (ModalRoute.of(dialogContext)?.isCurrent ?? true) {
-                      Navigator.of(dialogContext).pop();
-                    }
-                  },
-                  child: AnimatedBuilder(
-                    animation: fadeCurved,
-                    builder: (context, _) => ColoredBox(
-                      color: barrierBase.withValues(
-                        alpha: barrierBase.a * fadeCurved.value.clamp(0.0, 1.0),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              ScaleTransition(
-                scale: Tween<double>(begin: 0.96, end: 1.0).animate(scaleCurved),
-                child: _FrostedUpdateDialogContent(
-                  release: release,
-                  currentVersion: currentVersion,
-                  contentOpacityAnimation: fadeCurved,
-                ),
-              ),
-            ],
-          );
-        },
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: true,
+      isDismissible: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: resolveSoftBlurBarrierColor(
+        context,
+        solidDarkAlpha: 0.58,
+        solidLightAlpha: 0.42,
+      ),
+      builder: (sheetContext) => _FrostedUpdateDialogContent(
+        release: release,
+        currentVersion: currentVersion,
       ),
     );
   }
@@ -494,12 +461,10 @@ class GitHubUpdaterService {
 class _FrostedUpdateDialogContent extends StatefulWidget {
   final GitHubReleaseInfo release;
   final String currentVersion;
-  final Animation<double>? contentOpacityAnimation;
 
   const _FrostedUpdateDialogContent({
     required this.release,
     required this.currentVersion,
-    this.contentOpacityAnimation,
   });
 
   @override
@@ -855,217 +820,234 @@ class _FrostedUpdateDialogContentState
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final isLiquidGlass = resolveLiquidGlassEnabled();
-    final cardBg = isLiquidGlass
-        ? (isDark
-            ? const Color(0xFF141418).withValues(alpha: 0.96)
-            : Colors.white.withValues(alpha: 0.97))
-        : null;
+    final maxSheetHeight = MediaQuery.sizeOf(context).height * 0.82;
+    final hairline =
+        scheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.07);
+    final notesSurfaceBg = isLiquidGlass
+        ? Colors.black.withValues(alpha: isDark ? 0.22 : 0.04)
+        : (isDark
+            ? Colors.white.withValues(alpha: 0.04)
+            : scheme.surfaceContainerLow);
 
-    return SafeArea(
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: Material(
-              color: Colors.transparent,
-              child: LiquidGlassSurface(
-                padding: const EdgeInsets.all(22),
-                borderRadius: OledTheme.largeRadius,
-                solidColor: cardBg,
-                highContrastExpanded: true,
-                contentOpacityAnimation: widget.contentOpacityAnimation,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.42),
-                    blurRadius: 28,
-                    offset: const Offset(0, 12),
-                  ),
-                ],
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+    return PopScope(
+      canPop: !_isDownloading,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1.0,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 560,
+            maxHeight: maxSheetHeight,
+          ),
+          child: FrostedBottomSheetSurface(
+            key: const ValueKey<String>('ota-update-bottom-sheet'),
+            topRadius: 26,
+            showDragHandle: true,
+            includeSafeAreaBottom: true,
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 50,
-                          height: 50,
-                          decoration: BoxDecoration(
-                            color: scheme.primary.withValues(alpha: 0.2),
-                            borderRadius: OledTheme.badgeRadius,
-                          ),
-                          child: Icon(
-                            Icons.system_update_rounded,
-                            color: scheme.primary,
-                            size: 26,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                uwu('Új verzió érhető el!'),
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w900,
-                                  color: scheme.onSurface,
-                                ),
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      child: Icon(
+                        Icons.system_update_rounded,
+                        color: scheme.primary,
+                        size: 24,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            uwu('Új verzió érhető el!'),
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.25,
+                              color: OledTheme.cardTitleColor(
+                                scheme,
+                                theme.brightness,
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${GitHubUpdaterService.formatDisplayTag(widget.currentVersion)} → ${GitHubUpdaterService.formatDisplayTag(widget.release.tagName)}',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: scheme.primary,
-                                  fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scheme.primary.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '${GitHubUpdaterService.formatDisplayTag(widget.currentVersion)} → ${GitHubUpdaterService.formatDisplayTag(widget.release.tagName)}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],
                           ),
-                        ),
-                        if (!_isDownloading &&
-                            UserProfilePrefs.activeModalCloseMode.showTopX)
-                          PopupTopCloseButton(
-                            onTap: () => Navigator.of(context).pop(),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Container(
-                      constraints: const BoxConstraints(maxHeight: 220),
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: isLiquidGlass
-                            ? Colors.black.withValues(alpha: isDark ? 0.18 : 0.05)
-                            : scheme.surfaceContainer,
-                        borderRadius: OledTheme.cardRadius,
-                        border: Border.all(
-                          color: isLiquidGlass
-                              ? Colors.white
-                                  .withValues(alpha: isDark ? 0.14 : 0.22)
-                              : scheme.outlineVariant,
-                        ),
+                        ],
                       ),
-                      child: SingleChildScrollView(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
+                    ),
+                    if (!_isDownloading &&
+                        UserProfilePrefs.activeModalCloseMode.showTopX) ...[
+                      const SizedBox(width: 8),
+                      PopupTopCloseButton(
+                        onTap: () => Navigator.of(context).pop(),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Divider(height: 1, thickness: 1, color: hairline),
+                const SizedBox(height: 14),
+                Flexible(
+                  fit: FlexFit.loose,
+                  child: Container(
+                    padding: const EdgeInsets.all(15),
+                    decoration: BoxDecoration(
+                      color: notesSurfaceBg,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (widget.release.title.trim().isNotEmpty) ...[
                             Text(
-                              widget.release.title,
+                              widget.release.title.trim(),
                               style: theme.textTheme.labelLarge?.copyWith(
                                 color: scheme.primary,
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              widget.release.releaseNotes,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurface,
-                                height: 1.4,
-                              ),
-                            ),
+                            const SizedBox(height: 8),
                           ],
-                        ),
-                      ),
-                    ),
-                    if (_isDownloading) ...[
-                      const SizedBox(height: 16),
-                      LinearProgressIndicator(
-                        value: _downloadProgress,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ],
-                    if (_statusMessage != null &&
-                        (_isDownloading || _downloadFailed)) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        _statusMessage!,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: _downloadFailed && !_isDownloading
-                              ? scheme.error
-                              : scheme.primary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                    if (!_isDownloading) ...[
-                      const SizedBox(height: 18),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(22),
-                                ),
-                              ),
-                              onPressed: () => Navigator.of(context).pop(),
-                              child: Text(uwu('Később')),
+                          SimpleMarkdownBody(
+                            key: const ValueKey<String>(
+                              'ota-update-markdown-notes',
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            flex: 2,
-                            child: TactileBounce(
-                              onTap: _startOtaUpdate,
-                              child: Container(
-                                alignment: Alignment.center,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 14,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: scheme.primary,
-                                  borderRadius: BorderRadius.circular(22),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      isIOSPlatform
-                                          ? Icons.open_in_new_rounded
-                                          : (_downloadFailed
-                                              ? Icons.refresh_rounded
-                                              : Icons.download_rounded),
-                                      size: 18,
-                                      color: scheme.onPrimary,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: Text(
-                                          uwu(
-                                            isIOSPlatform
-                                                ? 'Kiadás megnyitása'
-                                                : (_downloadFailed
-                                                    ? 'Újrapróbálás'
-                                                    : 'Frissítés most'),
-                                          ),
-                                          maxLines: 1,
-                                          style: TextStyle(
-                                            color: scheme.onPrimary,
-                                            fontWeight: FontWeight.w900,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                            data: widget.release.releaseNotes,
                           ),
                         ],
                       ),
-                    ],
-                  ],
+                    ),
+                  ),
                 ),
-              ),
+                if (_isDownloading) ...[
+                  const SizedBox(height: 16),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: _downloadProgress,
+                      minHeight: 6,
+                    ),
+                  ),
+                ],
+                if (_statusMessage != null &&
+                    (_isDownloading || _downloadFailed)) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _statusMessage!,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: _downloadFailed && !_isDownloading
+                          ? scheme.error
+                          : scheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+                if (!_isDownloading) ...[
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                          ),
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: Text(uwu('Később')),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: TactileBounce(
+                          onTap: _startOtaUpdate,
+                          child: Container(
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 14,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.primary,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  _downloadFailed
+                                      ? Icons.refresh_rounded
+                                      : Icons.download_rounded,
+                                  size: 18,
+                                  color: scheme.onPrimary,
+                                ),
+                                const SizedBox(width: 7),
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      uwu(
+                                        _downloadFailed
+                                            ? 'Újrapróbálás'
+                                            : 'Frissítés most',
+                                      ),
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        color: scheme.onPrimary,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
           ),
         ),

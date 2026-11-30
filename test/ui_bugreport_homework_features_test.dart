@@ -375,7 +375,7 @@ void main() {
       expect(BugReportService.maskReporterName(null), 'Névtelen felhasználó');
     });
 
-    test('enforces client-side image (10 MB) and video (25 MB) caps', () {
+    test('enforces client-side image (10 MB), video (20 MB), and total (25 MB) caps', () {
       final okImage = BugReportService.validateAttachment(
         path: '/tmp/a.png',
         name: 'a.png',
@@ -396,11 +396,21 @@ void main() {
       final bigVideo = BugReportService.validateAttachment(
         path: '/tmp/big.mp4',
         name: 'big.mp4',
-        sizeBytes: 26 * 1024 * 1024,
+        sizeBytes: 21 * 1024 * 1024,
         isVideo: true,
       );
       expect(bigVideo.isValid, isFalse);
-      expect(bigVideo.errorMessage, contains('Maximum 25 MB'));
+      expect(bigVideo.errorMessage, contains('Maximum 20 MB'));
+
+      final overTotal = BugReportService.validateAttachment(
+        path: '/tmp/extra.png',
+        name: 'extra.png',
+        sizeBytes: 7 * 1024 * 1024,
+        isVideo: false,
+        currentTotalBytes: 19 * 1024 * 1024,
+      );
+      expect(overTotal.isValid, isFalse);
+      expect(overTotal.errorMessage, contains('25 MB'));
     });
 
     test('submitTicket posts multipart payload to ticket.tintanaplo.hu/api/tickets and retries transient 502/503',

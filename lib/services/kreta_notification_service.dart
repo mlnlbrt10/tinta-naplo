@@ -1610,11 +1610,13 @@ class KretaNotificationService {
     required DashboardData dashboard,
     UserProfilePrefs? profilePrefs,
     List<Lesson>? extraLessons,
+    DateTime? nowOverride,
   }) async {
     if (DemoDataService.isDemoSession(dashboard.activeSession) ||
         profilePrefs?.demoModeEnabled == true) {
       return const [];
     }
+    final effectiveNow = (nowOverride ?? DateTime.now()).toLocal();
 
     final config = await loadConfig();
     final sp = await _prefsProvider();
@@ -1800,6 +1802,7 @@ class KretaNotificationService {
       if (cancelCfg.enabled) {
         for (final l in allLessons) {
           if (!isLessonCancelled(l)) continue;
+          if (!l.end.toLocal().isAfter(effectiveNow)) continue;
           final key = _cancelledLessonKey(l);
           if (prev.cancelledLessonIds.contains(key)) continue;
           final rawSubj = l.subject?.name ?? l.name;
@@ -1844,6 +1847,7 @@ class KretaNotificationService {
       if (subCfg.enabled) {
         for (final l in allLessons) {
           if (isLessonCancelled(l)) continue;
+          if (!l.end.toLocal().isAfter(effectiveNow)) continue;
           final subTeacherRaw = l.substituteTeacher?.trim() ?? '';
           if (subTeacherRaw.isEmpty) continue;
           final key = _substitutionKey(l);
