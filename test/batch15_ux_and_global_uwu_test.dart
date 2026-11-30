@@ -278,7 +278,7 @@ void main() {
         );
         expect(headerRectAfterScroll.top, closeTo(headerRectBefore.top, 0.5));
 
-        // Toggle between Ágazati (9-10.) and Szakirányú -> height stays rock steady
+        // Toggle between Ágazati (9-10.) and Szakirányú -> sheet wraps content cleanly without dead space
         await tester.ensureVisible(find.text('Ágazati (9-10.)'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Ágazati (9-10.)'));
@@ -288,9 +288,9 @@ void main() {
         );
         expect(
           surfaceRectAgazati.height,
-          closeTo(surfaceRectBefore.height, 0.5),
+          lessThanOrEqualTo(surfaceRectBefore.height + 0.5),
         );
-        expect(surfaceRectAgazati.top, closeTo(surfaceRectBefore.top, 0.5));
+        expect(surfaceRectAgazati.top, greaterThanOrEqualTo(44.0));
 
         await tester.tap(find.text('Szakirányú'));
         await tester.pumpAndSettle();

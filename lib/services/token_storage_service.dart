@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -17,6 +18,19 @@ enum AppThemeStyle {
   oledPureBlack,
   standardDark,
   light,
+}
+
+/// Controls which pager horizontal swipe gestures drive across the app.
+enum HorizontalSwipeTarget {
+  subTabs,
+  mainTabs;
+
+  String get key => name;
+
+  static HorizontalSwipeTarget fromKey(String? raw) {
+    if (raw == mainTabs.name) return HorizontalSwipeTarget.mainTabs;
+    return HorizontalSwipeTarget.subTabs;
+  }
 }
 
 /// Physical-optics Liquid Glass rendering & spring physics presets selectable
@@ -592,6 +606,57 @@ class UserProfilePrefs {
   UserProfilePrefs withFunGreetings(bool enabled) =>
       withExtra('funGreetingsEnabled', enabled);
 
+  /// Whether the user has explicitly toggled Christmas Mode on or off.
+  /// When `false`, December seasonal auto-enable may activate Christmas Mode
+  /// without ever overriding an explicit user opt-out.
+  bool get christmasModeUserToggled =>
+      extras['christmasModeUserToggled'] == true;
+
+  /// Updates [christmasModeEnabled] and optionally records that the user
+  /// explicitly chose this setting so December auto-enable respects opt-outs.
+  UserProfilePrefs withChristmasMode(
+    bool enabled, {
+    bool userExplicit = true,
+  }) {
+    final nextExtras = Map<String, dynamic>.from(extras);
+    if (userExplicit) {
+      nextExtras['christmasModeUserToggled'] = true;
+    }
+    return copyWith(
+      christmasModeEnabled: enabled,
+      extras: nextExtras,
+    );
+  }
+
+  /// Gracefully enables Christmas Mode during December if the user hasn't
+  /// explicitly turned it off (or set a manual preference).
+  UserProfilePrefs applySeasonalChristmasDefault({DateTime? now}) {
+    final current = now ?? DateTime.now();
+    if (current.month == DateTime.december &&
+        !christmasModeEnabled &&
+        !christmasModeUserToggled) {
+      return copyWith(christmasModeEnabled: true);
+    }
+    return this;
+  }
+
+  /// Navigation: whether horizontal swipe gestures switch sub-tabs (default)
+  /// or switch the main bottom-navigation tabs.
+  HorizontalSwipeTarget get horizontalSwipeTarget =>
+      HorizontalSwipeTarget.fromKey(extras['horizontalSwipeTarget'] as String?);
+
+  UserProfilePrefs withHorizontalSwipeTarget(HorizontalSwipeTarget target) =>
+      withExtra('horizontalSwipeTarget', target.key);
+
+  /// Grades: whether the vocational Scholarship Calculator (`Ösztöndíj kalkulátor`)
+  /// is enabled. When disabled, replaced with a clean overall average & grade
+  /// count summary card/sheet (ideal for elementary and gimnázium students).
+  bool get scholarshipCalculatorEnabled =>
+      (extras['scholarshipCalculatorEnabled'] as bool?) ?? true;
+
+  UserProfilePrefs withScholarshipCalculatorEnabled(bool enabled) =>
+      withExtra('scholarshipCalculatorEnabled', enabled);
+
   /// Appearance: "Köszönés alatti szöveg" subtitle mode below the Főoldal greeting.
   GreetingSubtitleMode get greetingSubtitleMode {
     final raw = extras['greetingSubtitleMode'];
@@ -802,9 +867,34 @@ class UserProfilePrefs {
       appIconPreset == '.MainActivityClassic' ||
       appIconPreset == 'MainActivityClassic';
 
-  String get activeAppIconAsset => isClassicAppIcon
-      ? 'assets/images/tinta_icon_classic.png'
-      : 'assets/images/tinta_icon.png';
+  bool get isChristmasOledAppIcon =>
+      appIconPreset == 'icon_christmas_oled' ||
+      appIconPreset == 'christmas_oled' ||
+      appIconPreset == '.MainActivityIconChristmasOled' ||
+      appIconPreset == 'MainActivityIconChristmasOled' ||
+      appIconPreset == '.MainActivityChristmasOled' ||
+      appIconPreset == 'MainActivityChristmasOled';
+
+  bool get isChristmasAppIcon =>
+      appIconPreset == 'icon_christmas' ||
+      appIconPreset == 'christmas' ||
+      appIconPreset == '.MainActivityIconChristmas' ||
+      appIconPreset == 'MainActivityIconChristmas' ||
+      appIconPreset == '.MainActivityChristmas' ||
+      appIconPreset == 'MainActivityChristmas';
+
+  String get activeAppIconAsset {
+    if (isClassicAppIcon) return 'assets/images/tinta_icon_classic.png';
+    if (isChristmasOledAppIcon) return 'assets/images/icon_christmas_oled.png';
+    if (isChristmasAppIcon) return 'assets/images/icon_christmas.png';
+    if (christmasModeEnabled &&
+        (appIconPreset == 'default' || appIconPreset.isEmpty)) {
+      return themeStyle == AppThemeStyle.oledPureBlack
+          ? 'assets/images/icon_christmas_oled.png'
+          : 'assets/images/icon_christmas.png';
+    }
+    return 'assets/images/tinta_icon.png';
+  }
 
   UserProfilePrefs copyWith({
     String? nickname,
@@ -2890,5 +2980,134 @@ class TokenStorageService {
     try {
       await _storage.delete(key: '$_keyDashboardCachePrefix$accountKey');
     } catch (_) {}
+  }
+
+  static const String prefsReporterTokenKey = 'bug_report_reporter_token_v1';
+  static const String prefsSubmittedTicketIdsKey =
+      'bug_report_submitted_ticket_ids_v1';
+  static const String prefsCachedTicketsJsonKey =
+      'bug_report_cached_tickets_v1';
+
+  static String? _inMemoryReporterToken;
+  static List<String> _inMemorySubmittedTicketIds = <String>[];
+  static String? _inMemoryCachedTicketsJson;
+
+  static Future<SharedPreferences?> _safeSharedPrefs() async {
+    try {
+      return await SharedPreferences.getInstance()
+          .then<SharedPreferences?>((sp) => sp)
+          .timeout(
+            const Duration(milliseconds: 800),
+            onTimeout: () => null,
+          );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _generateUuidV4() {
+    Random rng;
+    try {
+      rng = Random.secure();
+    } catch (_) {
+      rng = Random();
+    }
+    final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    String hex(int b) => b.toRadixString(16).padLeft(2, '0');
+    final b = bytes.map(hex).join();
+    return '${b.substring(0, 8)}-${b.substring(8, 12)}-${b.substring(12, 16)}-${b.substring(16, 20)}-${b.substring(20, 32)}';
+  }
+
+  /// Returns a stable anonymous UUID reporter identifier persisted in
+  /// `SharedPreferences` so users can track and delete tickets they submitted
+  /// from this device without a separate login.
+  Future<String> getOrCreateReporterToken() async {
+    final sp = await _safeSharedPrefs();
+    final stored = sp?.getString(prefsReporterTokenKey)?.trim();
+    if (stored != null && stored.isNotEmpty) {
+      _inMemoryReporterToken = stored;
+      return stored;
+    }
+    if (_inMemoryReporterToken != null && _inMemoryReporterToken!.isNotEmpty) {
+      if (sp != null) {
+        try {
+          await sp.setString(prefsReporterTokenKey, _inMemoryReporterToken!);
+        } catch (_) {}
+      }
+      return _inMemoryReporterToken!;
+    }
+    final fresh = _generateUuidV4();
+    _inMemoryReporterToken = fresh;
+    if (sp != null) {
+      try {
+        await sp.setString(prefsReporterTokenKey, fresh);
+      } catch (_) {}
+    }
+    return fresh;
+  }
+
+  /// Loads the persisted list of ticket IDs submitted from this device.
+  Future<List<String>> loadSubmittedTicketIds() async {
+    final sp = await _safeSharedPrefs();
+    final stored = sp?.getStringList(prefsSubmittedTicketIdsKey);
+    if (stored != null) {
+      final clean = stored
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      _inMemorySubmittedTicketIds = clean;
+      return clean;
+    }
+    return List<String>.from(_inMemorySubmittedTicketIds);
+  }
+
+  /// Persists the list of ticket IDs submitted from this device.
+  Future<void> saveSubmittedTicketIds(List<String> ids) async {
+    final seen = <String>{};
+    final clean = <String>[];
+    for (final raw in ids) {
+      final trimmed = raw.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) {
+        clean.add(trimmed);
+      }
+    }
+    _inMemorySubmittedTicketIds = clean;
+    final sp = await _safeSharedPrefs();
+    if (sp != null) {
+      try {
+        await sp.setStringList(prefsSubmittedTicketIdsKey, clean);
+      } catch (_) {}
+    }
+  }
+
+  /// Loads the serialized JSON cache of submitted bug tickets.
+  Future<String?> loadCachedTicketsJson() async {
+    final sp = await _safeSharedPrefs();
+    final stored = sp?.getString(prefsCachedTicketsJsonKey);
+    if (stored != null && stored.isNotEmpty) {
+      _inMemoryCachedTicketsJson = stored;
+      return stored;
+    }
+    return _inMemoryCachedTicketsJson;
+  }
+
+  /// Persists the serialized JSON cache of submitted bug tickets.
+  Future<void> saveCachedTicketsJson(String jsonPayload) async {
+    _inMemoryCachedTicketsJson = jsonPayload;
+    final sp = await _safeSharedPrefs();
+    if (sp != null) {
+      try {
+        await sp.setString(prefsCachedTicketsJsonKey, jsonPayload);
+      } catch (_) {}
+    }
+  }
+
+  /// Clears in-memory ticket caches (useful in unit tests).
+  static void resetTicketMemoryCacheForTest() {
+    _inMemoryReporterToken = null;
+    _inMemorySubmittedTicketIds = <String>[];
+    _inMemoryCachedTicketsJson = null;
   }
 }

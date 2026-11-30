@@ -2878,9 +2878,13 @@ class _HorizontalSubTabSwipeDetectorState
       final effectivePhysics = widget.pagePhysics ??
           _SubTabPageScrollPhysics(
             tracker: _dragTracker,
-            parent: const BouncingScrollPhysics(),
+            parent: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
           );
-      final pageView = NotificationListener<ScrollNotification>(
+      final pageView = ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
+        child: NotificationListener<ScrollNotification>(
         onNotification: (notification) {
           if (notification.depth != 0 ||
               notification.metrics.axis != Axis.horizontal) {
@@ -2975,6 +2979,7 @@ class _HorizontalSubTabSwipeDetectorState
             );
           },
         ),
+      ),
       );
 
       if (!widget.autoHeight) {

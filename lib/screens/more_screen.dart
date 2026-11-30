@@ -16,9 +16,11 @@ import '../services/calendar_sync_service.dart';
 import '../services/demo_data_service.dart';
 import '../services/dynamic_icon_service.dart';
 import '../services/github_updater_service.dart';
+import '../services/held_lessons_service.dart';
 import '../services/kreta_client.dart';
 import '../services/kreta_notification_service.dart';
 import '../services/menetrend_service.dart';
+import '../services/school_year_schedule_service.dart';
 import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
 import '../theme/minimalist_tokens.dart';
@@ -254,11 +256,13 @@ int _estimateSubjectWeeklyFrequency(
 }
 
 /// Groups [omissions] by resolved subject name with absence percentages against
-/// [heldLessonsBySubject] or a deterministic per-subject weekly schedule estimate.
+/// [heldLessonsBySubject], actual cached historical timetable counts in
+/// [heldLessonsResult], or a deterministic per-subject weekly schedule fallback.
 List<SubjectAbsenceGroup> groupOmissionsBySubject(
   List<Omission> omissions, {
   UserProfilePrefs? prefs,
   Map<String, int>? heldLessonsBySubject,
+  HeldLessonsResult? heldLessonsResult,
   List<Lesson>? referenceLessons,
   DateTime? referenceDate,
 }) {
@@ -311,16 +315,21 @@ List<SubjectAbsenceGroup> groupOmissionsBySubject(
 
   final byKey = <String, List<Omission>>{};
   final displayNames = <String, String>{};
+  final rawNames = <String, String>{};
   final uids = <String, String>{};
 
   for (final o in omissions) {
+    final rawName = o.subject.name.trim();
     final resolvedName = prefs != null
         ? prefs.resolveSubjectName(o.subject.name, o.subject.uid).trim()
-        : o.subject.name.trim();
+        : rawName;
     final safeName = resolvedName.isEmpty ? 'Ismeretlen tantárgy' : resolvedName;
     final normKey = safeName.toLowerCase();
     byKey.putIfAbsent(normKey, () => <Omission>[]).add(o);
     displayNames.putIfAbsent(normKey, () => safeName);
+    if (rawName.isNotEmpty) {
+      rawNames.putIfAbsent(normKey, () => rawName);
+    }
     if (o.subject.uid.trim().isNotEmpty) {
       uids.putIfAbsent(normKey, () => o.subject.uid.trim());
     }
@@ -330,6 +339,7 @@ List<SubjectAbsenceGroup> groupOmissionsBySubject(
   for (final entry in byKey.entries) {
     final normKey = entry.key;
     final subjectName = displayNames[normKey]!;
+    final rawSubjectName = rawNames[normKey] ?? subjectName;
     final subjectUid = uids[normKey] ?? normKey;
     final sortedItems = List<Omission>.from(entry.value)
       ..sort((a, b) {
@@ -369,8 +379,14 @@ List<SubjectAbsenceGroup> groupOmissionsBySubject(
     }
 
     final explicitHeld = heldLessonsBySubject?[subjectUid] ??
+        heldLessonsBySubject?[rawSubjectName] ??
         heldLessonsBySubject?[subjectName] ??
-        heldLessonsBySubject?[normKey];
+        heldLessonsBySubject?[normKey] ??
+        heldLessonsResult?.countFor(
+          subjectUid: uids[normKey],
+          rawSubjectName: rawSubjectName,
+          resolvedSubjectName: subjectName,
+        );
 
     late final int totalHeld;
     if (explicitHeld != null && explicitHeld > 0) {
@@ -2182,6 +2198,9 @@ class _MoreScreenState extends State<MoreScreen>
     return merged.isEmpty ? null : merged.values.toList();
   }
 
+  HeldLessonsResult? _heldLessonsResult;
+  int _heldLessonsEpoch = 0;
+
   Future<void> _hydrateReferenceLessonsForAttendance() async {
     final client = widget.kretaClient;
     if (client == null) return;
@@ -2193,26 +2212,60 @@ class _MoreScreenState extends State<MoreScreen>
     if (combined.isNotEmpty && mounted) {
       setState(() => _cachedWeekLessons = combined);
     }
-    final weekdays = combined
-        .map((l) => l.start.toLocal().weekday)
-        .where((w) => w >= 1 && w <= 5)
-        .toSet();
-    if (weekdays.length >= 4) return;
+
+    final epoch = ++_heldLessonsEpoch;
     try {
-      final now = DateTime.now();
-      final monday =
-          DateUtils.dateOnly(now).subtract(Duration(days: now.weekday - 1));
-      final friday = monday.add(const Duration(days: 4));
-      final weekLessons = await client
-          .fetchTimetableForRange(widget.session, from: monday, to: friday)
-          .timeout(const Duration(seconds: 10));
-      if (!mounted) return;
-      final refreshed = client.getAllCachedTimetableLessons(widget.session);
-      final next = refreshed.isNotEmpty ? refreshed : weekLessons;
-      if (next.isNotEmpty) {
-        setState(() => _cachedWeekLessons = next);
-      }
-    } catch (_) {}
+      SchoolYearSchedule? schedule;
+      try {
+        schedule = await SchoolYearScheduleService().loadCachedOrFallback(
+          student: widget.student,
+          instituteCode: widget.session.instituteCode,
+        );
+      } catch (_) {}
+
+      final result = await HeldLessonsService.instance.computeHeldLessons(
+        session: widget.session,
+        schedule: schedule,
+        inMemoryLessons: combined,
+        fetchWeekLessons: (from, to) =>
+            client.fetchTimetableForRange(widget.session, from: from, to: to),
+        onUpdate: (partial) {
+          if (!mounted || epoch != _heldLessonsEpoch) return;
+          setState(() => _heldLessonsResult = partial);
+        },
+      );
+      if (!mounted || epoch != _heldLessonsEpoch) return;
+      final refreshedCache = client.getAllCachedTimetableLessons(widget.session);
+      setState(() {
+        _heldLessonsResult = result;
+        if (refreshedCache.isNotEmpty) {
+          _cachedWeekLessons = refreshedCache;
+        }
+      });
+    } catch (_) {
+      // Fallback: ensure at least the current school week is hydrated if
+      // historical hydration encountered an unexpected failure.
+      final weekdays = combined
+          .map((l) => l.start.toLocal().weekday)
+          .where((w) => w >= 1 && w <= 5)
+          .toSet();
+      if (weekdays.length >= 4) return;
+      try {
+        final now = DateTime.now();
+        final monday =
+            DateUtils.dateOnly(now).subtract(Duration(days: now.weekday - 1));
+        final friday = monday.add(const Duration(days: 4));
+        final weekLessons = await client
+            .fetchTimetableForRange(widget.session, from: monday, to: friday)
+            .timeout(const Duration(seconds: 10));
+        if (!mounted || epoch != _heldLessonsEpoch) return;
+        final refreshed = client.getAllCachedTimetableLessons(widget.session);
+        final next = refreshed.isNotEmpty ? refreshed : weekLessons;
+        if (next.isNotEmpty) {
+          setState(() => _cachedWeekLessons = next);
+        }
+      } catch (_) {}
+    }
   }
 
   bool _isMessageRead(KretaMessage msg) {
@@ -2615,6 +2668,7 @@ class _MoreScreenState extends State<MoreScreen>
           widget.onMessagesChanged?.call(List<KretaMessage>.of(_messages));
         }
       }
+      unawaited(_hydrateReferenceLessonsForAttendance());
       unawaited(
         KretaNotificationService.instance
             .processOmissionsAndMessagesDiff(
@@ -4338,6 +4392,8 @@ class _MoreScreenState extends State<MoreScreen>
               _buildAttendanceHeaderSlivers(theme, scheme),
           body: HorizontalSubTabSwipeDetector(
             key: const ValueKey<String>('attendance-subtab-swipe'),
+            enabled: _currentPrefs.horizontalSwipeTarget ==
+                HorizontalSwipeTarget.subTabs,
             currentIndex: _AttendanceFilter.values
                 .indexOf(_attendanceFilter)
                 .clamp(0, _AttendanceFilter.values.length - 1),
@@ -4884,6 +4940,35 @@ class _MoreScreenState extends State<MoreScreen>
           ),
         ),
         _SettingsSearchEntry(
+          icon: Icons.ac_unit_rounded,
+          title: 'Karácsonyi mód (Ünnepi színek és havazás)',
+          category: 'Megjelenés és témák',
+          description:
+              'Visszafogott fenyőzöld-bordó színpaletta, kártyákra hulló hó és ünnepi ikonok',
+          keywords: const [
+            'karacsony',
+            'karácsony',
+            'karacsonyi',
+            'karácsonyi',
+            'tel',
+            'tél',
+            'teli',
+            'téli',
+            'ho',
+            'hó',
+            'havazas',
+            'havazás',
+            'christmas',
+            'snow',
+            'unnepi',
+            'ünnepi',
+          ],
+          onTap: () => _pushSettingsSubScreen(
+            'Megjelenés és témák',
+            _buildAppearanceSettingsChildren,
+          ),
+        ),
+        _SettingsSearchEntry(
           icon: Icons.sentiment_very_satisfied_rounded,
           title: 'Fun üdvözlő üzenetek',
           category: 'Megjelenés és témák',
@@ -4932,13 +5017,40 @@ class _MoreScreenState extends State<MoreScreen>
         ),
       ],
       _SettingsSearchEntry(
+        icon: Icons.swipe_rounded,
+        title: 'Vízszintes csúsztatás viselkedése',
+        category: 'Megjelenés és témák',
+        description: 'Alfülek görgetése vagy főfülek (alsó menü) váltása',
+        keywords: const [
+          'csusztatas',
+          'csúsztatás',
+          'swipe',
+          'alful',
+          'alfül',
+          'foful',
+          'főfül',
+          'navigacio',
+          'navigáció',
+          'gesztus',
+        ],
+        onTap: () => _pushSettingsSubScreen(
+          'Megjelenés és témák',
+          _buildAppearanceSettingsChildren,
+        ),
+      ),
+      _SettingsSearchEntry(
         icon: Icons.calculate_rounded,
-        title: 'Átlagszámítás és kerekítési határok',
+        title: 'Átlagszámítás, ösztöndíj és kerekítési határok',
         category: 'Órarend & Átlagok',
-        description: '0.05 léptékű határok (2-5), súlyozás (100% / 200%)',
+        description:
+            'Ösztöndíj kalkulátor ki/be, 0.05 határok (2-5), súlyozás (100% / 200%)',
         keywords: const [
           'atlag',
           'átlag',
+          'osztondij',
+          'ösztöndíj',
+          'jegyosszesito',
+          'jegyösszesítő',
           'kerekites',
           'hatar',
           'kuszob',
@@ -5339,12 +5451,21 @@ class _MoreScreenState extends State<MoreScreen>
     final activePrefs = _livePrefs(subCtx);
     final theme = Theme.of(subCtx);
     final scheme = theme.colorScheme;
-    final isClassicIcon = activePrefs.isClassicAppIcon;
+    final resolvedIcon = AppIconPresetInfo.resolve(activePrefs);
+    final isClassicIcon = resolvedIcon.id == 'classic';
+    final isChristmasIcon = resolvedIcon.id == 'icon_christmas';
+    final isChristmasOledIcon = resolvedIcon.id == 'icon_christmas_oled';
+    final isDefaultIcon =
+        !isClassicIcon && !isChristmasIcon && !isChristmasOledIcon;
 
     void selectAppIcon(String presetKey) {
       HapticFeedback.selectionClick();
-      _updatePrefs(_livePrefs(subCtx).copyWith(appIconPreset: presetKey));
-      unawaited(DynamicIconService.setAppIcon(presetKey));
+      final effectivePreset =
+          (presetKey == 'default' && _livePrefs(subCtx).christmasModeEnabled)
+              ? 'icon_normal'
+              : presetKey;
+      _updatePrefs(_livePrefs(subCtx).copyWith(appIconPreset: effectivePreset));
+      unawaited(DynamicIconService.setAppIcon(effectivePreset));
       TintaToast.dismissCurrent();
       TintaToast.info(
         subCtx,
@@ -6006,6 +6127,49 @@ class _MoreScreenState extends State<MoreScreen>
               color: theme.dividerColor.withValues(alpha: 0.45),
             ),
             const SizedBox(height: 4),
+            SwitchListTile.adaptive(
+              key: const ValueKey<String>('appearance-christmas-mode-switch'),
+              contentPadding: EdgeInsets.zero,
+              secondary: Icon(
+                Icons.ac_unit_rounded,
+                color: activePrefs.christmasModeEnabled
+                    ? OledTheme.christmasRedDark
+                    : scheme.primary,
+              ),
+              title: Text(
+                uwuLabel(
+                  'Karácsonyi mód (Ünnepi színek és havazás)',
+                  enabled: activePrefs.uwuModeEnabled,
+                ),
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              subtitle: Text(
+                uwuLabel(
+                  'Fenyőzöld és bordó kiemelések, valamint a kártyákon megülő hó',
+                  enabled: activePrefs.uwuModeEnabled,
+                ),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: scheme.onSurface.withValues(alpha: 0.65),
+                ),
+              ),
+              value: activePrefs.christmasModeEnabled,
+              onChanged: (val) {
+                HapticFeedback.selectionClick();
+                _updatePrefs(
+                  _livePrefs(subCtx).withChristmasMode(val, userExplicit: true),
+                );
+              },
+            ),
+            const SizedBox(height: 4),
+            Divider(
+              height: 1,
+              color: theme.dividerColor.withValues(alpha: 0.45),
+            ),
+            const SizedBox(height: 4),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.color_lens_outlined, color: scheme.primary),
@@ -6032,6 +6196,71 @@ class _MoreScreenState extends State<MoreScreen>
                 'Érdemjegyek Színeinek Testreszabása',
                 _buildGradeColorsChildren,
               ),
+            ),
+            const SizedBox(height: 6),
+            Divider(
+              height: 1,
+              color: theme.dividerColor.withValues(alpha: 0.45),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              uwuLabel(
+                'Vízszintes csúsztatás viselkedése:',
+                enabled: activePrefs.uwuModeEnabled,
+              ),
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: scheme.onSurface.withValues(alpha: 0.72),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ChoiceChip(
+                  key: const ValueKey<String>('swipe-target-subtabs-chip'),
+                  showCheckmark: false,
+                  label: Text(
+                    uwuLabel(
+                      'Alfülek görgetése',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  selected: activePrefs.horizontalSwipeTarget ==
+                      HorizontalSwipeTarget.subTabs,
+                  onSelected: (_) {
+                    HapticFeedback.selectionClick();
+                    _updatePrefs(
+                      activePrefs.withHorizontalSwipeTarget(
+                        HorizontalSwipeTarget.subTabs,
+                      ),
+                    );
+                  },
+                ),
+                ChoiceChip(
+                  key: const ValueKey<String>('swipe-target-maintabs-chip'),
+                  showCheckmark: false,
+                  label: Text(
+                    uwuLabel(
+                      'Főfülek (alsó menü) görgetése',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  selected: activePrefs.horizontalSwipeTarget ==
+                      HorizontalSwipeTarget.mainTabs,
+                  onSelected: (_) {
+                    HapticFeedback.selectionClick();
+                    _updatePrefs(
+                      activePrefs.withHorizontalSwipeTarget(
+                        HorizontalSwipeTarget.mainTabs,
+                      ),
+                    );
+                  },
+                ),
+              ],
             ),
           ],
         ),
@@ -6195,6 +6424,48 @@ class _MoreScreenState extends State<MoreScreen>
                 ),
               );
             }).toList(),
+          ),
+          const SizedBox(height: 10),
+          Divider(
+            height: 1,
+            color: theme.dividerColor.withValues(alpha: 0.45),
+          ),
+          const SizedBox(height: 4),
+          SwitchListTile.adaptive(
+            key: const ValueKey<String>('appearance-christmas-mode-switch'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            secondary: Icon(
+              Icons.ac_unit_rounded,
+              color: activePrefs.christmasModeEnabled
+                  ? OledTheme.christmasRedDark
+                  : scheme.primary,
+            ),
+            title: Text(
+              uwuLabel(
+                'Karácsonyi mód (Ünnepi színek és havazás)',
+                enabled: activePrefs.uwuModeEnabled,
+              ),
+              style:
+                  const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+            ),
+            subtitle: Text(
+              uwuLabel(
+                'Fenyőzöld és bordó kiemelések, valamint a kártyákon megülő hó',
+                enabled: activePrefs.uwuModeEnabled,
+              ),
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onSurface.withValues(alpha: 0.65),
+              ),
+            ),
+            value: activePrefs.christmasModeEnabled,
+            onChanged: (val) {
+              HapticFeedback.selectionClick();
+              _updatePrefs(
+                _livePrefs(subCtx).withChristmasMode(val, userExplicit: true),
+              );
+            },
           ),
         ],
       ),
@@ -6669,6 +6940,83 @@ class _MoreScreenState extends State<MoreScreen>
           const SizedBox(height: 10),
           Text(
             uwuLabel(
+              'Vízszintes csúsztatás viselkedése:',
+              enabled: activePrefs.uwuModeEnabled,
+            ),
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: scheme.onSurface.withValues(alpha: 0.72),
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ChoiceChip(
+                key: const ValueKey<String>('swipe-target-subtabs-chip'),
+                showCheckmark: false,
+                label: Text(
+                  uwuLabel(
+                    'Alfülek görgetése',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: activePrefs.horizontalSwipeTarget ==
+                            HorizontalSwipeTarget.subTabs
+                        ? FontWeight.w800
+                        : FontWeight.w600,
+                  ),
+                ),
+                selected: activePrefs.horizontalSwipeTarget ==
+                    HorizontalSwipeTarget.subTabs,
+                onSelected: (_) {
+                  HapticFeedback.selectionClick();
+                  _updatePrefs(
+                    activePrefs.withHorizontalSwipeTarget(
+                      HorizontalSwipeTarget.subTabs,
+                    ),
+                  );
+                },
+              ),
+              ChoiceChip(
+                key: const ValueKey<String>('swipe-target-maintabs-chip'),
+                showCheckmark: false,
+                label: Text(
+                  uwuLabel(
+                    'Főfülek (alsó menü) görgetése',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: activePrefs.horizontalSwipeTarget ==
+                            HorizontalSwipeTarget.mainTabs
+                        ? FontWeight.w800
+                        : FontWeight.w600,
+                  ),
+                ),
+                selected: activePrefs.horizontalSwipeTarget ==
+                    HorizontalSwipeTarget.mainTabs,
+                onSelected: (_) {
+                  HapticFeedback.selectionClick();
+                  _updatePrefs(
+                    activePrefs.withHorizontalSwipeTarget(
+                      HorizontalSwipeTarget.mainTabs,
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Divider(
+            height: 1,
+            color: theme.dividerColor.withValues(alpha: 0.45),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            uwuLabel(
               'Felugró ablakok bezárása (Modális vezérlők):',
               enabled: activePrefs.uwuModeEnabled,
             ),
@@ -6824,7 +7172,7 @@ class _MoreScreenState extends State<MoreScreen>
                     'Új Tinta ikon',
                     enabled: activePrefs.uwuModeEnabled,
                   ),
-                  selected: !isClassicIcon,
+                  selected: isDefaultIcon,
                 ),
               ),
               const SizedBox(width: 10),
@@ -6841,6 +7189,42 @@ class _MoreScreenState extends State<MoreScreen>
                     enabled: activePrefs.uwuModeEnabled,
                   ),
                   selected: isClassicIcon,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: buildIconOptionCard(
+                  presetKey: 'icon_christmas',
+                  assetPath: AppIconPresetInfo.christmasIconAsset,
+                  title: uwuLabel(
+                    'Karácsonyi',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  subtitle: uwuLabel(
+                    'Ünnepi fenyőzöld',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  selected: isChristmasIcon,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: buildIconOptionCard(
+                  presetKey: 'icon_christmas_oled',
+                  assetPath: AppIconPresetInfo.christmasOledIconAsset,
+                  title: uwuLabel(
+                    'Karácsonyi OLED',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  subtitle: uwuLabel(
+                    'Ünnepi OLED fekete',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  selected: isChristmasOledIcon,
                 ),
               ),
             ],
@@ -7121,6 +7505,33 @@ class _MoreScreenState extends State<MoreScreen>
         onChanged: (val) => _updatePrefs(
           activePrefs.withShowTimetableHomework(val),
         ),
+      ),
+      const Divider(height: 20),
+      SwitchListTile.adaptive(
+        key: const ValueKey<String>('settings-scholarship-calculator-switch'),
+        contentPadding: EdgeInsets.zero,
+        title: Text(
+          uwuLabel(
+            'Ösztöndíj kalkulátor megjelenítése',
+            enabled: activePrefs.uwuModeEnabled,
+          ),
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          uwuLabel(
+            'Technikum és szakképző diákoknak. Kikapcsolva tiszta átlag- és jegyösszesítő jelenik meg helyette.',
+            enabled: activePrefs.uwuModeEnabled,
+          ),
+          style: TextStyle(
+            fontSize: 12,
+            color: scheme.onSurface.withValues(alpha: 0.65),
+          ),
+        ),
+        value: activePrefs.scholarshipCalculatorEnabled,
+        onChanged: (val) {
+          HapticFeedback.selectionClick();
+          _updatePrefs(activePrefs.withScholarshipCalculatorEnabled(val));
+        },
       ),
       const Divider(height: 20),
       Text(
@@ -8289,6 +8700,7 @@ class _MoreScreenState extends State<MoreScreen>
     final subjectGroups = groupOmissionsBySubject(
       filtered,
       prefs: _currentPrefs,
+      heldLessonsResult: _heldLessonsResult,
       referenceLessons: _effectiveReferenceLessons,
     );
 
@@ -8428,11 +8840,16 @@ class _MoreScreenState extends State<MoreScreen>
               padding: EdgeInsets.symmetric(vertical: min.enabled ? 10 : 18),
               decoration: BoxDecoration(
                 color: theme.cardTheme.color,
-                borderRadius: min.enabled ? min.largeRadius : OledTheme.largeRadius,
-                border: Border.all(
-                  color: theme.dividerColor,
-                  width: min.borderWidth,
-                ),
+                borderRadius: min.enabled ? min.largeRadius : OledTheme.cardRadius,
+                border: OledTheme.isOledBorderlessCardMode(
+                  _currentPrefs,
+                  theme.brightness,
+                )
+                    ? null
+                    : Border.all(
+                        color: theme.dividerColor,
+                        width: min.borderWidth,
+                      ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -8691,14 +9108,24 @@ class _MoreScreenState extends State<MoreScreen>
               child: Container(
                 padding: EdgeInsets.all(min.enabled ? 10 : 14),
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHigh,
+                  color: OledTheme.isOledBorderlessCardMode(
+                    _currentPrefs,
+                    theme.brightness,
+                  )
+                      ? scheme.surfaceContainer
+                      : scheme.surfaceContainerHigh,
                   borderRadius: min.enabled
                       ? min.cardRadius
                       : BorderRadius.circular(18),
-                  border: Border.all(
-                    color: theme.dividerColor,
-                    width: min.borderWidth,
-                  ),
+                  border: OledTheme.isOledBorderlessCardMode(
+                    _currentPrefs,
+                    theme.brightness,
+                  )
+                      ? null
+                      : Border.all(
+                          color: theme.dividerColor,
+                          width: min.borderWidth,
+                        ),
                 ),
                 child: Row(
                   children: [
@@ -8835,6 +9262,9 @@ class _MoreScreenState extends State<MoreScreen>
     final isRead = _isMessageRead(msg);
     final senderDisplay = _currentPrefs.resolveTeacherName(msg.sender);
 
+    final isOledBorderless =
+        OledTheme.isOledBorderlessCardMode(_currentPrefs, theme.brightness);
+
     return TactileBounce(
       onTap: () => _openMessageDetailModal(msg),
       child: Container(
@@ -8842,14 +9272,21 @@ class _MoreScreenState extends State<MoreScreen>
             ? const EdgeInsets.symmetric(horizontal: 10, vertical: 7)
             : const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerHigh,
+          color: isOledBorderless
+              ? scheme.surfaceContainer
+              : scheme.surfaceContainerHigh,
           borderRadius: min.enabled ? min.cardRadius : BorderRadius.circular(18),
-          border: Border.all(
-            color: !isRead
-                ? scheme.primary.withValues(alpha: 0.7)
-                : theme.dividerColor,
-            width: !isRead ? (min.enabled ? 1.15 : 1.4) : min.borderWidth,
-          ),
+          border: (!isRead)
+              ? Border.all(
+                  color: scheme.primary.withValues(alpha: 0.7),
+                  width: min.enabled ? 1.15 : 1.4,
+                )
+              : (isOledBorderless
+                  ? null
+                  : Border.all(
+                      color: theme.dividerColor,
+                      width: min.borderWidth,
+                    )),
         ),
         child: Row(
           children: [

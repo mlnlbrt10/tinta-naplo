@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
 import 'animated_backdrops.dart';
+import 'christmas_snow_overlay.dart';
 
 export '../theme/oled_theme.dart' show BackgroundPresetInfo, AdaptiveContrastTokens;
 export 'animated_backdrops.dart'
@@ -13,11 +14,20 @@ export 'animated_backdrops.dart'
         TopographicContourPainter,
         AnimatedBackdropLayer,
         BackdropMotionCoordinator;
+export 'christmas_snow_overlay.dart'
+    show
+        ChristmasSnowOverlay,
+        SnowAccumulatingCard,
+        SnowAccumulationController,
+        SnowTargetSurface;
 
 /// Visual App Icon theme presets selectable in Personalization.
 class AppIconPresetInfo {
   static const String defaultIconAsset = 'assets/images/tinta_icon.png';
   static const String classicIconAsset = 'assets/images/tinta_icon_classic.png';
+  static const String christmasIconAsset = 'assets/images/icon_christmas.png';
+  static const String christmasOledIconAsset =
+      'assets/images/icon_christmas_oled.png';
   static const String fitymaIconAsset = 'assets/images/fityma-icon.png';
 
   static const AppIconPresetInfo fitymaPreset = AppIconPresetInfo(
@@ -85,22 +95,22 @@ class AppIconPresetInfo {
     AppIconPresetInfo(
       id: 'icon_christmas',
       label: 'Karácsonyi',
-      subtitle: 'Ünnepi Normál',
-      assetPath: defaultIconAsset,
-      activityAlias: '.MainActivityChristmas',
+      subtitle: 'Ünnepi fenyőzöld',
+      assetPath: christmasIconAsset,
+      activityAlias: '.MainActivityIconChristmas',
       icon: Icons.ac_unit_rounded,
-      primaryColor: Color(0xFFFF5252),
-      backgroundColor: Color(0xFF143322),
+      primaryColor: OledTheme.christmasGreenDark,
+      backgroundColor: Color(0xFF122C1F),
     ),
     AppIconPresetInfo(
       id: 'icon_christmas_oled',
       label: 'Karácsonyi OLED',
-      subtitle: 'Ünnepi OLED',
-      assetPath: defaultIconAsset,
-      activityAlias: '.MainActivityChristmasOled',
+      subtitle: 'Ünnepi OLED fekete',
+      assetPath: christmasOledIconAsset,
+      activityAlias: '.MainActivityIconChristmasOled',
       icon: Icons.severe_cold_rounded,
-      primaryColor: Color(0xFFFFD54F),
-      backgroundColor: Color(0xFF060D09),
+      primaryColor: OledTheme.christmasRedDark,
+      backgroundColor: Color(0xFF000000),
     ),
   ];
 
@@ -123,11 +133,17 @@ class AppIconPresetInfo {
         return presets[2];
       case 'icon_christmas':
       case 'christmas':
+      case '.MainActivityIconChristmas':
+      case 'MainActivityIconChristmas':
       case '.MainActivityChristmas':
+      case 'MainActivityChristmas':
         return presets[3];
       case 'icon_christmas_oled':
       case 'christmas_oled':
+      case '.MainActivityIconChristmasOled':
+      case 'MainActivityIconChristmasOled':
       case '.MainActivityChristmasOled':
+      case 'MainActivityChristmasOled':
         return presets[4];
       case 'icon_normal':
       case 'normal':
@@ -395,67 +411,7 @@ class ChristmasAndBackgroundOverlay extends StatefulWidget {
 }
 
 class _ChristmasAndBackgroundOverlayState
-    extends State<ChristmasAndBackgroundOverlay>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final AnimationController _controller;
-  late final List<_SnowParticle> _particles;
-  final Random _rng = Random(42);
-  AppLifecycleState? _lifecycleState;
-
-  @override
-  void initState() {
-    super.initState();
-    _lifecycleState = WidgetsBinding.instance.lifecycleState;
-    WidgetsBinding.instance.addObserver(this);
-    _particles = List.generate(58, (_) => _SnowParticle.random(_rng));
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 12),
-    );
-  }
-
-  void _syncTicker() {
-    if (!mounted) return;
-    final tickerEnabled = TickerMode.valuesOf(context).enabled;
-    final routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
-    final appActive =
-        _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
-    final shouldAnimate = widget.prefs.christmasModeEnabled &&
-        tickerEnabled &&
-        routeIsCurrent &&
-        appActive;
-    if (shouldAnimate && !_controller.isAnimating) {
-      _controller.repeat();
-    } else if (!shouldAnimate && _controller.isAnimating) {
-      _controller.stop(canceled: false);
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncTicker();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _lifecycleState = state;
-    _syncTicker();
-  }
-
-  @override
-  void didUpdateWidget(covariant ChristmasAndBackgroundOverlay oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncTicker();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _controller.dispose();
-    super.dispose();
-  }
-
+    extends State<ChristmasAndBackgroundOverlay> {
   Widget _buildBackdropLayers(
     BuildContext context,
     UserProfilePrefs activePrefs,
@@ -712,7 +668,7 @@ class _ChristmasAndBackgroundOverlayState
 
     // Keep widget.child inside a stable Stack slot and Listener wrapper across
     // all backdrop/glass toggles so pushed routes never unmount mid-toggle.
-    return Stack(
+    final contentStack = Stack(
       fit: StackFit.expand,
       children: [
         if (showBackdrop)
@@ -745,26 +701,12 @@ class _ChristmasAndBackgroundOverlayState
               : null,
           child: widget.child,
         ),
-        if (activePrefs.christmasModeEnabled)
-          Positioned.fill(
-            child: RepaintBoundary(
-              child: IgnorePointer(
-                child: AnimatedBuilder(
-                  animation: _controller,
-                  builder: (context, _) {
-                    for (final p in _particles) {
-                      p.step();
-                    }
-                    return CustomPaint(
-                      painter: _SnowfallPhysicsPainter(particles: _particles),
-                      size: Size.infinite,
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
       ],
+    );
+
+    return ChristmasSnowOverlay(
+      enabled: activePrefs.christmasModeEnabled,
+      child: contentStack,
     );
   }
 }
@@ -1058,144 +1000,29 @@ class AdaptiveBackgroundScaffold extends StatelessWidget {
   }
 }
 
-/// Optional soft snow cap decoration for the top edge of cards when Christmas Mode is active.
+/// Dynamic snow cap decoration resting along the top border of cards when
+/// Christmas Mode is active. Delegates to [SnowAccumulatingCard] so falling
+/// snowflakes from the ancestor [ChristmasSnowOverlay] accumulate organically
+/// along the card edge.
 class ChristmasSnowCap extends StatelessWidget {
   final bool enabled;
   final Widget child;
+  final BorderRadius borderRadius;
 
   const ChristmasSnowCap({
     super.key,
     required this.enabled,
     required this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(20)),
   });
 
   @override
   Widget build(BuildContext context) {
     if (!enabled || UserProfilePrefs.activeMinimalistModeEnabled) return child;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        child,
-        Positioned(
-          top: 0,
-          left: 18,
-          right: 18,
-          height: 8,
-          child: RepaintBoundary(
-            child: IgnorePointer(
-              child: CustomPaint(
-                painter: _CardSnowDriftPainter(),
-              ),
-            ),
-          ),
-        ),
-      ],
+    return SnowAccumulatingCard(
+      enabled: enabled,
+      borderRadius: borderRadius,
+      child: child,
     );
   }
-}
-
-class _SnowParticle {
-  double x; // 0..1 normalized
-  double y; // 0..1 normalized
-  final double radius;
-  final double speedY;
-  final double driftAmplitude;
-  final double driftFrequency;
-  double phase;
-  final double opacity;
-
-  _SnowParticle({
-    required this.x,
-    required this.y,
-    required this.radius,
-    required this.speedY,
-    required this.driftAmplitude,
-    required this.driftFrequency,
-    required this.phase,
-    required this.opacity,
-  });
-
-  factory _SnowParticle.random(Random rng) {
-    return _SnowParticle(
-      x: rng.nextDouble(),
-      y: rng.nextDouble(),
-      radius: 1.4 + rng.nextDouble() * 2.8,
-      speedY: 0.0012 + rng.nextDouble() * 0.0022,
-      driftAmplitude: 0.0005 + rng.nextDouble() * 0.0014,
-      driftFrequency: 0.02 + rng.nextDouble() * 0.04,
-      phase: rng.nextDouble() * pi * 2,
-      opacity: 0.32 + rng.nextDouble() * 0.52,
-    );
-  }
-
-  void step() {
-    y += speedY;
-    phase += driftFrequency;
-    x += sin(phase) * driftAmplitude;
-    if (y > 1.04) {
-      y = -0.03;
-    }
-    if (x < -0.02) x = 1.02;
-    if (x > 1.02) x = -0.02;
-  }
-}
-
-class _SnowfallPhysicsPainter extends CustomPainter {
-  final List<_SnowParticle> particles;
-
-  const _SnowfallPhysicsPainter({required this.particles});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final paint = Paint()..style = PaintingStyle.fill;
-
-    // Draw falling snowflakes
-    for (final p in particles) {
-      paint.color = Colors.white.withValues(alpha: p.opacity);
-      canvas.drawCircle(
-        Offset(p.x * size.width, p.y * size.height),
-        p.radius,
-        paint,
-      );
-    }
-
-    // Soft snow accumulation ridge along the top-most card/header horizon
-    final driftPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.20)
-      ..style = PaintingStyle.fill;
-    final path = Path()
-      ..moveTo(0, 0)
-      ..quadraticBezierTo(size.width * 0.25, 6, size.width * 0.5, 2)
-      ..quadraticBezierTo(size.width * 0.75, 7, size.width, 0)
-      ..close();
-    canvas.drawPath(path, driftPaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _SnowfallPhysicsPainter oldDelegate) => true;
-}
-
-class _CardSnowDriftPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.width <= 0) return;
-    final paint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.72)
-      ..style = PaintingStyle.fill;
-
-    final path = Path()
-      ..moveTo(0, 2)
-      ..quadraticBezierTo(size.width * 0.18, 7, size.width * 0.36, 3.5)
-      ..quadraticBezierTo(size.width * 0.55, 8, size.width * 0.76, 3)
-      ..quadraticBezierTo(size.width * 0.90, 6.5, size.width, 1.5)
-      ..lineTo(size.width, 0)
-      ..lineTo(0, 0)
-      ..close();
-
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
