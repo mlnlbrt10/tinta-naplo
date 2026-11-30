@@ -363,7 +363,7 @@ class GradeImpactDeltaLabel extends StatelessWidget {
   }
 }
 
-/// Represents a hypothetical ("ghost") grade added in the Szellemjegy Számoló.
+/// Represents a hypothetical ("planned") grade added in the Átlagszámoló.
 class GhostGrade {
   final int value;
   final int weightPercentage;
@@ -1097,7 +1097,7 @@ class SubjectGradeSummary {
 }
 
 /// "Jegyek" tab: displays cumulative weighted average (tappable for Breakdown &
-/// Vocational Scholarship Optimizer Modal), Overall Szellemjegy Számoló,
+/// Vocational Scholarship Optimizer Modal), Overall Átlagszámoló,
 /// sorting controls (A-Z, Average Ascending, Average Descending), standing grade
 /// badges, and opens [SubjectGradesDetailScreen].
 class GradesScreen extends StatefulWidget {
@@ -1419,7 +1419,7 @@ class _GradesScreenState extends State<GradesScreen>
             heroTag: null,
             mini: min.enabled,
             tooltip: uwuLabel(
-              'Szellemjegy számoló',
+              'Átlagszámoló',
               enabled: widget.prefs.uwuModeEnabled,
             ),
             onPressed: null,
@@ -1461,6 +1461,10 @@ class _GradesScreenState extends State<GradesScreen>
         child: ElasticOverscrollStretchWrapper(
           child: HorizontalSubTabSwipeDetector(
             key: const ValueKey<String>('grades-subtab-swipe'),
+            enabled: (AppProvidersScope.maybeOf(context)?.settings.prefs ??
+                    widget.prefs)
+                .horizontalSwipeTarget ==
+                HorizontalSwipeTarget.subTabs,
             currentIndex: SubjectSortMode.values.indexOf(_sortMode).clamp(
               0,
               SubjectSortMode.values.length - 1,
@@ -1729,6 +1733,9 @@ class _GradesScreenState extends State<GradesScreen>
         ? (simulatedAverage - baseAverage)
         : null;
 
+    final isOledBorderless =
+        OledTheme.isOledBorderlessCardMode(widget.prefs, theme.brightness);
+
     return ChristmasSnowCap(
       enabled: widget.prefs.christmasModeEnabled,
       child: SoftGlassCard(
@@ -1736,11 +1743,13 @@ class _GradesScreenState extends State<GradesScreen>
         padding: min.enabled
             ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
             : const EdgeInsets.all(20),
-        borderRadius: min.enabled ? min.largeRadius : OledTheme.largeRadius,
-        border: Border.all(
-          color: avgColor.withValues(alpha: min.enabled ? 0.45 : 0.6),
-          width: min.enabled ? 1.0 : 1.5,
-        ),
+        borderRadius: min.enabled ? min.largeRadius : OledTheme.cardRadius,
+        border: isOledBorderless
+            ? null
+            : Border.all(
+                color: avgColor.withValues(alpha: min.enabled ? 0.45 : 0.6),
+                width: min.enabled ? 1.0 : 1.5,
+              ),
         child: Row(
           children: [
             AnimatedContainer(
@@ -1869,9 +1878,13 @@ class _GradesScreenState extends State<GradesScreen>
                   SizedBox(height: min.enabled ? 3 : 6),
                   Text(
                     uwu(
-                      min.enabled
-                          ? '$gradeCount jegy • $subjectCount tárgy • Ösztöndíj ›'
-                          : '$gradeCount db érdemjegy • $subjectCount tantárgy • Koppints az ösztöndíj kalkulátorért!',
+                      widget.prefs.scholarshipCalculatorEnabled
+                          ? (min.enabled
+                              ? '$gradeCount jegy • $subjectCount tárgy • Ösztöndíj ›'
+                              : '$gradeCount db érdemjegy • $subjectCount tantárgy • Koppints az ösztöndíj kalkulátorért!')
+                          : (min.enabled
+                              ? '$gradeCount jegy • $subjectCount tárgy • Összesítő ›'
+                              : '$gradeCount db érdemjegy • $subjectCount tantárgy • Koppints a jegyösszesítőért!'),
                       enabled: widget.prefs.uwuModeEnabled,
                     ),
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -1917,7 +1930,7 @@ class _GradesScreenState extends State<GradesScreen>
                     Expanded(
                       child: Text(
                         uwuLabel(
-                          'Szellemjegy Számoló (Összesített)',
+                          'Átlagszámoló (Összesített)',
                           enabled: widget.prefs.uwuModeEnabled,
                         ),
                         style: theme.textTheme.titleSmall?.copyWith(
@@ -2063,7 +2076,6 @@ class _GradesScreenState extends State<GradesScreen>
       prefs: widget.prefs,
       padding: const EdgeInsets.all(24),
       borderRadius: OledTheme.cardRadius,
-      border: Border.all(color: theme.dividerColor),
       child: Row(
         children: [
           Icon(
@@ -2160,12 +2172,20 @@ class _GradesScreenState extends State<GradesScreen>
                         ? const EdgeInsets.symmetric(horizontal: 10, vertical: 7)
                         : const EdgeInsets.all(16),
                     borderRadius: min.enabled ? min.cardRadius : OledTheme.cardRadius,
-                    border: Border.all(
-                      color: customColor != null
-                          ? customColor.withValues(alpha: 0.65)
-                          : theme.dividerColor,
-                      width: min.borderWidth,
-                    ),
+                    border: customColor != null
+                        ? Border.all(
+                            color: customColor.withValues(alpha: 0.65),
+                            width: min.borderWidth,
+                          )
+                        : (OledTheme.isOledBorderlessCardMode(
+                              settings?.prefs ?? widget.prefs,
+                              theme.brightness,
+                            )
+                            ? null
+                            : Border.all(
+                                color: theme.dividerColor,
+                                width: min.borderWidth,
+                              )),
                     child: SingleChildScrollView(
                       physics: const NeverScrollableScrollPhysics(),
                       child: Row(
@@ -2605,6 +2625,30 @@ class _ScholarshipAndBreakdownDialogState
     final goalAmountStr = '${ScholarshipTier.formatForint(goalForint)} Ft/hó';
 
       final closeMode = _prefs.modalCloseMode;
+      final scholarshipEnabled = _prefs.scholarshipCalculatorEnabled;
+      final numericGradeValues = widget.allGrades
+          .map((g) => g.numericValue)
+          .whereType<int>()
+          .where((v) => v >= 1 && v <= 5)
+          .toList(growable: false);
+      final double? arithmeticAvg = numericGradeValues.isEmpty
+          ? null
+          : numericGradeValues.reduce((a, b) => a + b) /
+              numericGradeValues.length;
+      double weightedSum = 0.0;
+      double weightTotal = 0.0;
+      for (final g in widget.allGrades) {
+        final v = g.numericValue;
+        if (v == null || v < 1 || v > 5) continue;
+        final w = (g.weightPercentage ?? 100) <= 0
+            ? 100.0
+            : (g.weightPercentage ?? 100).toDouble();
+        weightedSum += v * w;
+        weightTotal += w;
+      }
+      final double? weightedAllGradesAvg =
+          weightTotal > 0 ? (weightedSum / weightTotal) : currentAvg;
+
       return Align(
         alignment: Alignment.bottomCenter,
         heightFactor: 1.0,
@@ -2616,16 +2660,17 @@ class _ScholarshipAndBreakdownDialogState
                   math.max(12.0, MediaQuery.paddingOf(context).bottom);
               final maxAvailable =
                   math.max(320.0, constraints.maxHeight - bottomInset - 8.0);
-              final sheetHeight =
+              final maxSheetHeight =
                   (constraints.maxHeight * 0.85).clamp(320.0, maxAvailable);
               return FrostedBottomSheetSurface(
                 prefs: _prefs,
                 topRadius: 26,
                 showDragHandle: false,
                 includeSafeAreaBottom: true,
-                child: SizedBox(
-                  height: sheetHeight,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: maxSheetHeight),
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Padding(
@@ -2650,7 +2695,9 @@ class _ScholarshipAndBreakdownDialogState
                                 Expanded(
                                   child: Text(
                                     uwuLabel(
-                                      'Ösztöndíj kalkulátor',
+                                      scholarshipEnabled
+                                          ? 'Ösztöndíj kalkulátor'
+                                          : 'Átlag és jegyösszesítő',
                                       enabled: _prefs.uwuModeEnabled,
                                     ),
                                     style: theme.textTheme.titleMedium?.copyWith(
@@ -2672,46 +2719,65 @@ class _ScholarshipAndBreakdownDialogState
                         ),
                       ),
                       Divider(height: 1, thickness: 1, color: hairline),
-                      Expanded(
+                      Flexible(
+                        fit: FlexFit.loose,
                         child: SingleChildScrollView(
                           key: const ValueKey<String>('scholarship-scroll-view'),
                           controller: _scrollController,
                           physics: const FloatingSheetScrollPhysics(
                             parent: AlwaysScrollableScrollPhysics(),
                           ),
-                        padding: const EdgeInsets.fromLTRB(0, 14, 0, 28),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _buildModeSelector(theme, scheme),
-                            const SizedBox(height: 12),
-                            // 1. Minimal Hero Summary Card
-                            Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 20),
-                              child: AnimatedSize(
-                                duration: const Duration(milliseconds: 240),
-                                curve: Curves.easeOutCubic,
-                                alignment: Alignment.topCenter,
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 230),
-                                  switchInCurve: Curves.easeOutCubic,
-                                  switchOutCurve: Curves.easeInCubic,
-                                  child: _basic
-                                      ? KeyedSubtree(
-                                          key: ValueKey<String>(
-                                            'hero-basic-${_prefs.scholarshipSchoolType}',
-                                          ),
-                                          child: _buildBasicEducationCard(
-                                            theme,
-                                            scheme,
-                                          ),
-                                        )
-                                      : Container(
-                                          key: const ValueKey<String>(
-                                            'hero-vocational',
-                                          ),
-                                          padding: const EdgeInsets.all(16),
+                          padding: const EdgeInsets.fromLTRB(0, 14, 0, 20),
+                          child: !scholarshipEnabled
+                              ? _buildGradeSummaryFallbackBody(
+                                  theme: theme,
+                                  scheme: scheme,
+                                  isDark: isDark,
+                                  hairline: hairline,
+                                  weightedAverage:
+                                      currentAvg ?? weightedAllGradesAvg,
+                                  arithmeticAverage: arithmeticAvg,
+                                  counts: counts,
+                                  totalGrades: totalGrades,
+                                )
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    _buildModeSelector(theme, scheme),
+                                    const SizedBox(height: 12),
+                                    // 1. Minimal Hero Summary Card
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 20,
+                                      ),
+                                      child: AnimatedSize(
+                                        duration:
+                                            const Duration(milliseconds: 240),
+                                        curve: Curves.easeOutCubic,
+                                        alignment: Alignment.topCenter,
+                                        child: AnimatedSwitcher(
+                                          duration:
+                                              const Duration(milliseconds: 230),
+                                          switchInCurve: Curves.easeOutCubic,
+                                          switchOutCurve: Curves.easeInCubic,
+                                          child: _basic
+                                              ? KeyedSubtree(
+                                                  key: ValueKey<String>(
+                                                    'hero-basic-${_prefs.scholarshipSchoolType}',
+                                                  ),
+                                                  child:
+                                                      _buildBasicEducationCard(
+                                                    theme,
+                                                    scheme,
+                                                  ),
+                                                )
+                                              : Container(
+                                                  key: const ValueKey<String>(
+                                                    'hero-vocational',
+                                                  ),
+                                                  padding:
+                                                      const EdgeInsets.all(16),
                           decoration: BoxDecoration(
                             color: scheme.onSurface.withValues(
                               alpha: isDark ? 0.05 : 0.035,
@@ -3449,10 +3515,195 @@ class _ScholarshipAndBreakdownDialogState
       ),
     );
   }
+
+  static String _hungarianGradeSuffix(int grade) {
+    switch (grade) {
+      case 5:
+        return '5-ös';
+      case 4:
+        return '4-es';
+      case 3:
+        return '3-as';
+      case 2:
+        return '2-es';
+      case 1:
+      default:
+        return '1-es';
+    }
+  }
+
+  Widget _buildGradeSummaryFallbackBody({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required bool isDark,
+    required Color hairline,
+    required double? weightedAverage,
+    required double? arithmeticAverage,
+    required Map<int, int> counts,
+    required int totalGrades,
+  }) {
+    final surfaceBg = isDark
+        ? Colors.white.withValues(alpha: 0.04)
+        : Colors.black.withValues(alpha: 0.03);
+    final muted = OledTheme.mutedMetadataColor(scheme, theme.brightness);
+    final titleColor = OledTheme.cardTitleColor(scheme, theme.brightness);
+
+    Widget buildAvgTile(String label, double? value) {
+      final valueColor = value != null
+          ? OledTheme.averageColor(value, _prefs)
+          : scheme.onSurface;
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          decoration: BoxDecoration(
+            color: surfaceBg,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                uwuLabel(label, enabled: _prefs.uwuModeEnabled),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: muted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                value != null ? value.toStringAsFixed(2) : '-',
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w900,
+                  color: valueColor,
+                  letterSpacing: -0.4,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            key: const ValueKey<String>('grade-summary-averages-card'),
+            children: [
+              buildAvgTile('Súlyozott átlag', weightedAverage),
+              const SizedBox(width: 10),
+              buildAvgTile('Számtani átlag', arithmeticAverage),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            uwuLabel(
+              '$totalGrades db érdemjegy • ${widget.subjects.length} tantárgy',
+              enabled: _prefs.uwuModeEnabled,
+            ),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: muted,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            key: const ValueKey<String>('grade-summary-breakdown-card'),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: surfaceBg,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (int grade = 5; grade >= 1; grade--) ...[
+                  () {
+                    final c = counts[grade] ?? 0;
+                    final frac = totalGrades > 0 ? (c / totalGrades) : 0.0;
+                    final gradeColor = OledTheme.gradeColor(grade, _prefs);
+                    final label = '$c db ${_hungarianGradeSuffix(grade)}';
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 28,
+                            height: 28,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: gradeColor.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Text(
+                              '$grade',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: gradeColor,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: LinearProgressIndicator(
+                                value: c == 0 ? 0.0 : frac.clamp(0.04, 1.0),
+                                minHeight: 7,
+                                backgroundColor: scheme.onSurface
+                                    .withValues(alpha: isDark ? 0.08 : 0.07),
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(gradeColor),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          SizedBox(
+                            width: 82,
+                            child: Text(
+                              uwuLabel(label, enabled: _prefs.uwuModeEnabled),
+                              textAlign: TextAlign.right,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: c > 0 ? titleColor : muted,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }(),
+                  if (grade > 1)
+                    Divider(height: 1, thickness: 1, color: hairline),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Detailed view showing all grades for a single selected subject with matching
-/// Hero header, animated counter rollups, Subject-level Szellemjegy Számoló,
+/// Hero header, animated counter rollups, Subject-level Átlagszámoló,
 /// and per-subject customization (custom name, teacher rename, custom color,
 /// and custom rounding thresholds).
 class SubjectGradesDetailScreen extends StatefulWidget {
@@ -3572,7 +3823,7 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                             Expanded(
                               child: Text(
                                 uwuLabel(
-                                  'Szellemjegy szerkesztése',
+                                  'Átlagszámoló – Jegy szerkesztése',
                                   enabled: _prefs.uwuModeEnabled,
                                 ),
                                 style: theme.textTheme.titleMedium?.copyWith(
@@ -4234,7 +4485,7 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                         const SizedBox(height: 3),
                                         Text(
                                           uwuLabel(
-                                            'Eredeti átlag: ${baseAvg.toStringAsFixed(2)} • +${_ghostGrades.length} szellemjegy',
+                                            'Eredeti átlag: ${baseAvg.toStringAsFixed(2)} • +${_ghostGrades.length} tervezett jegy',
                                             enabled: _prefs.uwuModeEnabled,
                                           ),
                                           style: theme.textTheme.labelSmall
@@ -4596,8 +4847,8 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                 child: Text(
                                   uwuLabel(
                                     _ghostGrades.isEmpty
-                                        ? 'Szellemjegyek'
-                                        : 'Szellemjegyek (${_ghostGrades.length})',
+                                        ? 'Átlagszámoló'
+                                        : 'Átlagszámoló (${_ghostGrades.length})',
                                     enabled: _prefs.uwuModeEnabled,
                                   ),
                                   style: theme.textTheme.labelLarge?.copyWith(
@@ -4828,110 +5079,114 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                     ],
                                   ),
                                 ),
-                                const SizedBox(height: 10),
-                                TactileBounce(
-                                  onTap: () => _openScholarshipTargetPicker(
-                                      baseOverallAvg),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 200),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 10,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: scholarshipAccent.withValues(
-                                          alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: scholarshipAccent.withValues(
-                                            alpha: 0.45),
+                                if (_prefs.scholarshipCalculatorEnabled) ...[
+                                  const SizedBox(height: 10),
+                                  TactileBounce(
+                                    onTap: () => _openScholarshipTargetPicker(
+                                        baseOverallAvg),
+                                    child: AnimatedContainer(
+                                      duration: const Duration(milliseconds: 200),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 10,
                                       ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          isScholarshipReached
-                                              ? Icons.verified_rounded
-                                              : Icons.flag_rounded,
-                                          size: 18,
-                                          color: scholarshipAccent,
+                                      decoration: BoxDecoration(
+                                        color: scholarshipAccent.withValues(
+                                            alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: scholarshipAccent.withValues(
+                                              alpha: 0.45),
                                         ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  Text(
-                                                    uwuLabel(
-                                                      'Ösztöndíj cél',
-                                                      enabled:
-                                                          _prefs.uwuModeEnabled,
-                                                    ),
-                                                    style: theme
-                                                        .textTheme.labelSmall
-                                                        ?.copyWith(
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                      color: scholarshipAccent,
-                                                    ),
-                                                  ),
-                                                  if (scholarshipTarget.tier !=
-                                                      null) ...[
-                                                    const SizedBox(width: 6),
-                                                    Expanded(
-                                                      child: Text(
-                                                        uwuLabel(
-                                                          '• ${scholarshipTarget.tier!.rangeLabel} (${scholarshipTarget.tier!.title})',
-                                                          enabled: _prefs
-                                                              .uwuModeEnabled,
-                                                        ),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: theme.textTheme
-                                                            .labelSmall
-                                                            ?.copyWith(
-                                                          color: scheme
-                                                              .onSurface
-                                                              .withValues(
-                                                                  alpha: 0.68),
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            isScholarshipReached
+                                                ? Icons.verified_rounded
+                                                : Icons.flag_rounded,
+                                            size: 18,
+                                            color: scholarshipAccent,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Row(
+                                                  children: [
+                                                    Text(
+                                                      uwuLabel(
+                                                        'Ösztöndíj cél',
+                                                        enabled:
+                                                            _prefs.uwuModeEnabled,
+                                                      ),
+                                                      style: theme
+                                                          .textTheme.labelSmall
+                                                          ?.copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        color: scholarshipAccent,
                                                       ),
                                                     ),
+                                                    if (scholarshipTarget.tier !=
+                                                        null) ...[
+                                                      const SizedBox(width: 6),
+                                                      Expanded(
+                                                        child: Text(
+                                                          uwuLabel(
+                                                            '• ${scholarshipTarget.tier!.rangeLabel} (${scholarshipTarget.tier!.title})',
+                                                            enabled: _prefs
+                                                                .uwuModeEnabled,
+                                                          ),
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: theme.textTheme
+                                                              .labelSmall
+                                                              ?.copyWith(
+                                                            color: scheme
+                                                                .onSurface
+                                                                .withValues(
+                                                                    alpha: 0.68),
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ],
                                                   ],
-                                                ],
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                uwuLabel(
-                                                  scholarshipStatusText,
-                                                  enabled: _prefs.uwuModeEnabled,
                                                 ),
-                                                style: theme.textTheme.bodySmall
-                                                    ?.copyWith(
-                                                  fontWeight: FontWeight.w800,
-                                                  color: scholarshipAccent,
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  uwuLabel(
+                                                    scholarshipStatusText,
+                                                    enabled:
+                                                        _prefs.uwuModeEnabled,
+                                                  ),
+                                                  style: theme
+                                                      .textTheme.bodySmall
+                                                      ?.copyWith(
+                                                    fontWeight: FontWeight.w800,
+                                                    color: scholarshipAccent,
+                                                  ),
                                                 ),
-                                              ),
-                                            ],
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                        Icon(
-                                          Icons.tune_rounded,
-                                          size: 16,
-                                          color: scholarshipAccent.withValues(
-                                              alpha: 0.8),
-                                        ),
-                                      ],
+                                          Icon(
+                                            Icons.tune_rounded,
+                                            size: 16,
+                                            color: scholarshipAccent.withValues(
+                                                alpha: 0.8),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
+                                ],
                               ],
                             ),
                           ),
@@ -4955,7 +5210,7 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                 const SizedBox(height: 14),
                                 Text(
                                   uwuLabel(
-                                    'Szellemjegy súlya',
+                                    'Jegy súlya',
                                     enabled: _prefs.uwuModeEnabled,
                                   ),
                                   style: theme.textTheme.labelMedium?.copyWith(

@@ -49,7 +49,7 @@ class ProfileTopBarAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final avatarAccent = prefs.christmasModeEnabled
-        ? const Color(0xFFD32F2F)
+        ? OledTheme.christmasRedDark
         : scheme.primary;
     final photoFile = _resolveValidPhotoFile();
     final isDemo = prefs.demoModeEnabled;
@@ -115,7 +115,7 @@ class ProfileTopBarAvatar extends StatelessWidget {
                 child: Container(
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF2E7D32),
+                    color: OledTheme.christmasGreenPine,
                     shape: BoxShape.circle,
                     border: Border.all(color: Colors.white, width: 1.4),
                   ),
@@ -707,7 +707,7 @@ class _StreamlinedProfileModalSheetState
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     final avatarAccent = activePrefs.christmasModeEnabled
-        ? const Color(0xFFD32F2F)
+        ? OledTheme.christmasRedDark
         : scheme.primary;
     final isDemo = activePrefs.demoModeEnabled;
     final photoFile = _resolveValidPhotoFile(activePrefs);

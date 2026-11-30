@@ -518,7 +518,7 @@ class SoftGlassCard extends StatelessWidget {
     required this.prefs,
     required this.child,
     this.padding = EdgeInsets.zero,
-    this.borderRadius = const BorderRadius.all(Radius.circular(16)),
+    this.borderRadius = const BorderRadius.all(Radius.circular(18)),
     this.color,
     this.border,
     this.borderColor,
@@ -604,18 +604,30 @@ class SoftGlassCard extends StatelessWidget {
     }
 
     if (!activePrefs.liquidGlassEnabled) {
+      final isOledBorderless = OledTheme.isOledBorderlessCardMode(
+            activePrefs,
+            theme.brightness,
+          ) &&
+          !hasStudioOrCustomBackdrop &&
+          !skin.enabled;
       final baseSolid = (skin.enabled && skin.surface != null)
           ? (color ?? skin.surface!).withValues(alpha: skin.cardOpacity ?? 1.0)
           : (hasStudioOrCustomBackdrop
               ? (color ?? contrast.cardFill.withValues(alpha: 0.94))
               : (color ?? scheme.surfaceContainer).withValues(alpha: 1.0));
+      final effectiveFlatBorder = isOledBorderless
+          ? (border ??
+              (borderColor != null
+                  ? Border.all(color: borderColor!, width: effectiveBorderWidth)
+                  : null))
+          : borderSide;
       return RepaintBoundary(
         child: Container(
           padding: padding,
           decoration: BoxDecoration(
             color: baseSolid,
             borderRadius: effectiveRadius,
-            border: borderSide,
+            border: effectiveFlatBorder,
             boxShadow: !isDark
                 ? [
                     BoxShadow(

@@ -733,7 +733,7 @@ void main() {
     });
 
     testWidgets(
-      'Cél érdemjegy stays always visible with 100%-only text while Szellemjegyek expands/collapses on tap',
+      'Cél érdemjegy stays always visible with 100%-only text while Átlagszámoló expands/collapses on tap',
       (tester) async {
         final grades = [
           for (int i = 0; i < 3; i++)
@@ -774,16 +774,16 @@ void main() {
 
         // Ghost inputs hidden by default until toggle tapped
         expect(find.text('+5'), findsNothing);
-        expect(find.text('Szellemjegy súlya'), findsNothing);
+        expect(find.text('Jegy súlya'), findsNothing);
 
-        // Expand ghost simulator
-        await tester.tap(find.text('Szellemjegyek'));
+        // Expand Átlagszámoló simulator
+        await tester.tap(find.text('Átlagszámoló'));
         await tester.pumpAndSettle();
         expect(find.text('+5'), findsOneWidget);
-        expect(find.text('Szellemjegy súlya'), findsOneWidget);
+        expect(find.text('Jegy súlya'), findsOneWidget);
 
         // Collapse again
-        await tester.tap(find.text('Szellemjegyek'));
+        await tester.tap(find.text('Átlagszámoló'));
         await tester.pumpAndSettle();
         expect(find.text('Cél érdemjegy'), findsOneWidget);
       },

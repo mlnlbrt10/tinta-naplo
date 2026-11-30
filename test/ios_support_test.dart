@@ -209,34 +209,18 @@ void main() {
     await MenetrendService.openInMenetrendGo(prefs: const UserProfilePrefs());
   });
 
-  testWidgets('GitHubUpdaterService opens release URL instead of APK download on iOS',
+  testWidgets('GitHubUpdaterService strictly skips OTA update checks and dialogs on iOS',
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
       (tester) async {
-
-    const urlChannel = MethodChannel('plugins.flutter.io/url_launcher');
     const updaterChannel = MethodChannel('hu.mlnlbrt.tintanaplo/updater');
-    final launchedUrls = <String>[];
     var updaterInvoked = false;
 
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(urlChannel, (call) async {
-      if (call.method == 'canLaunch') return true;
-      if (call.method == 'launch') {
-        final args = call.arguments as Map<Object?, Object?>?;
-        final url = args?['url']?.toString();
-        if (url != null) launchedUrls.add(url);
-        return true;
-      }
-      return true;
-    });
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(updaterChannel, (call) async {
       updaterInvoked = true;
       return true;
     });
     addTearDown(() {
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(urlChannel, null);
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(updaterChannel, null);
     });
@@ -273,17 +257,10 @@ void main() {
     await tester.tap(find.text('Open Dialog'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Kiadás megnyitása'), findsOneWidget);
+    expect(find.text('Új verzió érhető el!'), findsNothing);
     expect(find.text('Frissítés most'), findsNothing);
-
-    await tester.tap(find.text('Kiadás megnyitása'));
-    await tester.pumpAndSettle();
-
+    expect(find.text('Kiadás megnyitása'), findsNothing);
     expect(updaterInvoked, isFalse);
-    expect(
-      launchedUrls,
-      contains('https://github.com/mlnlbrt10/tinta-naplo/releases/tag/v3.2.1'),
-    );
   });
 
   testWidgets(

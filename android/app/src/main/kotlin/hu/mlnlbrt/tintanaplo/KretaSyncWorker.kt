@@ -273,49 +273,56 @@ class KretaSyncWorker(
             currentTests.addAll(prevTests)
         }
 
-        // 3. Diff cancelled & substituted lessons
+        // 3. Diff cancelled & substituted upcoming lessons (today + next 7 days).
+        // Never fire substitution or cancellation alerts for lessons that already ended.
         if (lessonsArr != null) {
-            val cancelTitleTpl = catsJson.optJSONObject("cancelledLesson")?.optString("titleTemplate")
+            val nowMs = System.currentTimeMillis()
+            val cancelTitleTpl = catsJson.optJSONObject("cancelledLesson")?.optCleanString("titleTemplate")
                 ?.takeIf { it.isNotBlank() } ?: "Elmaradt óra: {subject}"
-            val cancelBodyTpl = catsJson.optJSONObject("cancelledLesson")?.optString("bodyTemplate")
+            val cancelBodyTpl = catsJson.optJSONObject("cancelledLesson")?.optCleanString("bodyTemplate")
                 ?.takeIf { it.isNotBlank() } ?: "{date} • {lesson_number}. óra • Terem: {room}"
-            val subTitleTpl = catsJson.optJSONObject("substitution")?.optString("titleTemplate")
+            val subTitleTpl = catsJson.optJSONObject("substitution")?.optCleanString("titleTemplate")
                 ?.takeIf { it.isNotBlank() } ?: "Helyettesítés: {subject}"
-            val subBodyTpl = catsJson.optJSONObject("substitution")?.optString("bodyTemplate")
+            val subBodyTpl = catsJson.optJSONObject("substitution")?.optCleanString("bodyTemplate")
                 ?.takeIf { it.isNotBlank() } ?: "{lesson_number}. óra • Helyettesítő: {substitute_teacher} • Terem: {room}"
 
             for (i in 0 until lessonsArr.length()) {
                 val l = lessonsArr.optJSONObject(i) ?: continue
-                val rawUid = l.optString("Uid").trim()
+                val rawUid = l.optCleanString("Uid")
                 if (rawUid.startsWith("inactive_period_")) continue
 
                 val subjObj = l.optJSONObject("Tantargy")
-                val subjectName = subjObj?.optString("Nev")?.trim().orEmpty()
-                    .ifEmpty { l.optString("Nev").trim() }
+                val subjectName = subjObj?.optCleanString("Nev").orEmpty()
+                    .ifEmpty { l.optCleanString("Nev") }
                     .ifEmpty { "Tanóra" }
-                val startRaw = l.optString("KezdetIdopont")
+                val startRaw = l.optCleanString("KezdetIdopont")
+                val endRaw = l.optCleanString("VegIdopont")
+                val startMs = parseIsoDate(startRaw)
+                val endMs = parseIsoDate(endRaw) ?: startMs?.let { it + 45L * 60_000L }
+                val isLessonEnded = endMs != null && endMs <= nowMs
+
                 val lessonNum = if (!l.isNull("Oraszam")) l.optInt("Oraszam", 0) else 0
                 val keyBase = rawUid.ifEmpty {
                     "${startRaw}_${if (lessonNum > 0) lessonNum else ""}_$subjectName"
                 }
 
                 val stateObj = l.optJSONObject("Allapot")
-                val stateName = stateObj?.optString("Nev")?.lowercase()?.trim().orEmpty()
-                val stateDesc = stateObj?.optString("Leiras")?.lowercase()?.trim().orEmpty()
+                val stateName = stateObj?.optCleanString("Nev")?.lowercase().orEmpty()
+                val stateDesc = stateObj?.optCleanString("Leiras")?.lowercase().orEmpty()
                 val isCancelled = stateName == "elmaradt" ||
                     stateName.contains("elmarad") ||
                     stateDesc.contains("elmarad")
 
-                val subTeacher = l.optString("HelyettesTanarNeve").trim()
-                val room = l.optString("TeremNeve").trim()
-                val teacher = l.optString("TanarNeve").trim()
-                val topic = l.optString("Tema").trim()
+                val subTeacher = l.optCleanString("HelyettesTanarNeve")
+                val room = l.optCleanString("TeremNeve")
+                val teacher = l.optCleanString("TanarNeve")
+                val topic = l.optCleanString("Tema")
                 val dateLabel = parseAndFormatDate(startRaw, shortDateFmt)
                 val lessonNumStr = if (lessonNum > 0) lessonNum.toString() else ""
 
                 if (isCancelled) {
                     currentCancelled.add(keyBase)
-                    if (initialized && cancelEnabled && !prevCancelled.contains(keyBase)) {
+                    if (!isLessonEnded && initialized && cancelEnabled && !prevCancelled.contains(keyBase)) {
                         val values = mapOf(
                             "{subject}" to subjectName,
                             "{grade}" to "",
@@ -341,7 +348,7 @@ class KretaSyncWorker(
                 } else if (subTeacher.isNotEmpty()) {
                     val subKey = "$keyBase::$subTeacher"
                     currentSubstituted.add(subKey)
-                    if (initialized && subEnabled && !prevSubstituted.contains(subKey)) {
+                    if (!isLessonEnded && initialized && subEnabled && !prevSubstituted.contains(subKey)) {
                         val values = mapOf(
                             "{subject}" to subjectName,
                             "{grade}" to "",
@@ -716,6 +723,12 @@ class KretaSyncWorker(
             .replace(Regex("\\s+"), " ")
             .trim()
         return if (cleaned.length <= maxLen) cleaned else cleaned.take(maxLen - 3).trim() + "..."
+    }
+
+    private fun JSONObject.optCleanString(key: String): String {
+        if (isNull(key)) return ""
+        val raw = optString(key, "").trim()
+        return if (raw.equals("null", ignoreCase = true)) "" else raw
     }
 
     private fun parseIsoDate(raw: String): Long? {

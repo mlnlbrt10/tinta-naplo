@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -8,6 +9,7 @@ import 'package:http/http.dart' as http;
 import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
+import 'ticket_service.dart';
 import 'token_storage_service.dart';
 
 /// Metadata describing an optional screenshot or screen recording attached to a
@@ -50,15 +52,17 @@ class BugReportSubmitResult {
   final bool success;
   final int? statusCode;
   final String? errorMessage;
+  final BugTicket? ticket;
 
   const BugReportSubmitResult._({
     required this.success,
     this.statusCode,
     this.errorMessage,
+    this.ticket,
   });
 
-  const BugReportSubmitResult.ok({int? statusCode})
-      : this._(success: true, statusCode: statusCode);
+  const BugReportSubmitResult.ok({int? statusCode, BugTicket? ticket})
+      : this._(success: true, statusCode: statusCode, ticket: ticket);
 
   const BugReportSubmitResult.failure(
     String message, {
@@ -104,7 +108,9 @@ class BugReportService {
   ];
 
   static const int maxImageBytes = 10 * 1024 * 1024;
-  static const int maxVideoBytes = 25 * 1024 * 1024;
+  static const int maxVideoBytes = 20 * 1024 * 1024;
+  static const int maxTotalAttachmentsBytes = 25 * 1024 * 1024;
+  static const int maxAttachmentCount = 8;
 
   /// Privacy-masks the KRÉTA full student name so full surname and student
   /// identifiers are never sent: `"Albert Milán"` -> `"A. Milán"`,
@@ -174,20 +180,29 @@ class BugReportService {
     return osVer.isNotEmpty ? '$osName ($osVer)' : osName;
   }
 
-  /// Validates client-side size caps (`10 MB` images / `25 MB` videos).
+  /// Validates client-side size caps (`10 MB` per image, `20 MB` per video,
+  /// and `25 MB` combined payload across all attachments).
   static AttachmentValidationResult validateAttachment({
     required String path,
     required String name,
     required int sizeBytes,
     required bool isVideo,
+    int currentTotalBytes = 0,
   }) {
     final limit = isVideo ? maxVideoBytes : maxImageBytes;
-    final limitMb = isVideo ? 25 : 10;
+    final limitMb = isVideo ? 20 : 10;
     if (sizeBytes > limit) {
       final actualMb = (sizeBytes / (1024 * 1024)).toStringAsFixed(1);
       final mediaWord = isVideo ? 'videó' : 'kép';
       return AttachmentValidationResult.error(
         'A kiválasztott $mediaWord túl nagy ($actualMb MB). Maximum $limitMb MB csatolható.',
+      );
+    }
+    final combinedBytes = currentTotalBytes + sizeBytes;
+    if (combinedBytes > maxTotalAttachmentsBytes) {
+      final combinedMb = (combinedBytes / (1024 * 1024)).toStringAsFixed(1);
+      return AttachmentValidationResult.error(
+        'A csatolmányok összmérete túl nagy ($combinedMb MB). Összesen maximum 25 MB csatolható.',
       );
     }
     return AttachmentValidationResult.ok(
@@ -200,6 +215,23 @@ class BugReportService {
     );
   }
 
+  static List<BugAttachment> _mergeAttachments(
+    BugAttachment? attachment,
+    List<BugAttachment> attachments,
+  ) {
+    final merged = <BugAttachment>[];
+    final seenPaths = <String>{};
+    if (attachment != null && seenPaths.add(attachment.path)) {
+      merged.add(attachment);
+    }
+    for (final item in attachments) {
+      if (seenPaths.add(item.path)) {
+        merged.add(item);
+      }
+    }
+    return merged;
+  }
+
   /// Builds a clipboard-ready fallback summary if the user is offline or upload fails.
   static String buildCopyableDetails({
     required String reporter,
@@ -209,7 +241,9 @@ class BugReportService {
     required String osVersion,
     required String themeMode,
     BugAttachment? attachment,
+    List<BugAttachment> attachments = const <BugAttachment>[],
   }) {
+    final mergedAttachments = _mergeAttachments(attachment, attachments);
     final buf = StringBuffer()
       ..writeln('${UwuHelper.brandName()} - Hibajelentés')
       ..writeln('Kategória: $category')
@@ -217,10 +251,14 @@ class BugReportService {
       ..writeln('Verzió: $appVersion')
       ..writeln('Rendszer: $osVersion')
       ..writeln('Téma: $themeMode');
-    if (attachment != null) {
-      buf.writeln(
-        'Csatolmány: ${attachment.name} (${attachment.formattedSizeMb})',
-      );
+    if (mergedAttachments.length == 1) {
+      final item = mergedAttachments.first;
+      buf.writeln('Csatolmány: ${item.name} (${item.formattedSizeMb})');
+    } else if (mergedAttachments.length > 1) {
+      final summary = mergedAttachments
+          .map((item) => '${item.name} (${item.formattedSizeMb})')
+          .join(', ');
+      buf.writeln('Csatolmányok (${mergedAttachments.length}): $summary');
     }
     buf
       ..writeln()
@@ -244,7 +282,9 @@ class BugReportService {
     required String appVersion,
     required String osVersion,
     required String themeMode,
+    String? reporterToken,
     BugAttachment? attachment,
+    List<BugAttachment> attachments = const <BugAttachment>[],
     void Function(double progress)? onProgress,
     http.Client? client,
     Duration timeout = const Duration(seconds: 25),
@@ -252,11 +292,32 @@ class BugReportService {
     Duration retryDelay = const Duration(milliseconds: 600),
     http.MultipartFile? attachmentFileOverride,
   }) async {
+    final mergedAttachments = _mergeAttachments(attachment, attachments);
+    if (attachmentFileOverride == null && mergedAttachments.isNotEmpty) {
+      var runningBytes = 0;
+      for (final item in mergedAttachments) {
+        final check = validateAttachment(
+          path: item.path,
+          name: item.name,
+          sizeBytes: item.sizeBytes,
+          isVideo: item.isVideo,
+          currentTotalBytes: runningBytes,
+        );
+        if (!check.isValid) {
+          return BugReportSubmitResult.failure(
+            check.errorMessage ?? 'A csatolmány mérete meghaladja a korlátot.',
+          );
+        }
+        runningBytes += item.sizeBytes;
+      }
+    }
+
     final ownClient = client == null;
     final httpClient = client ?? http.Client();
     final effectiveAttempts =
         attachmentFileOverride != null ? 1 : maxAttempts.clamp(1, 5);
     final endpointUri = Uri.parse(endpointUrl);
+    final cleanReporterToken = reporterToken?.trim() ?? '';
 
     try {
       for (int attempt = 1; attempt <= effectiveAttempts; attempt++) {
@@ -271,16 +332,36 @@ class BugReportService {
             ..fields['os_version'] = osVersion
             ..fields['theme_mode'] = themeMode;
 
+          if (cleanReporterToken.isNotEmpty) {
+            request.headers['X-Reporter-Token'] = cleanReporterToken;
+            request.fields['reporter_token'] = cleanReporterToken;
+          }
+
           if (attachmentFileOverride != null) {
             request.files.add(attachmentFileOverride);
-          } else if (attachment != null) {
-            request.files.add(
-              await http.MultipartFile.fromPath(
-                'attachment',
-                attachment.path,
-                filename: attachment.name,
-              ),
+          } else if (mergedAttachments.isNotEmpty) {
+            request.fields['attachment_count'] =
+                mergedAttachments.length.toString();
+            request.fields['attachment_metadata'] = jsonEncode(
+              mergedAttachments
+                  .map(
+                    (a) => <String, dynamic>{
+                      'name': a.name,
+                      'size_bytes': a.sizeBytes,
+                      'is_video': a.isVideo,
+                    },
+                  )
+                  .toList(),
             );
+            for (final item in mergedAttachments) {
+              request.files.add(
+                await http.MultipartFile.fromPath(
+                  'attachment',
+                  item.path,
+                  filename: item.name,
+                ),
+              );
+            }
           }
 
           final http.StreamedResponse streamed;
@@ -311,9 +392,29 @@ class BugReportService {
             streamed = await httpClient.send(request).timeout(timeout);
           }
 
-          await streamed.stream.drain<void>().timeout(timeout);
+          final responseBody =
+              await streamed.stream.bytesToString().timeout(timeout);
           if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
-            return BugReportSubmitResult.ok(statusCode: streamed.statusCode);
+            final localAttachments = mergedAttachments
+                .map(
+                  (a) => BugTicketAttachment(
+                    name: a.name,
+                    localPath: a.path,
+                    sizeBytes: a.sizeBytes,
+                    isVideo: a.isVideo,
+                  ),
+                )
+                .toList();
+            final createdTicket = BugTicket.fromSubmitResponse(
+              responseBody: responseBody,
+              category: category,
+              description: description,
+              localAttachments: localAttachments,
+            );
+            return BugReportSubmitResult.ok(
+              statusCode: streamed.statusCode,
+              ticket: createdTicket,
+            );
           }
           if (_isTransientGatewayStatus(streamed.statusCode) &&
               attempt < effectiveAttempts) {

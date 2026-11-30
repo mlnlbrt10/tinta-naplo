@@ -1,11 +1,14 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
 import '../utils/platform_support.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import 'token_storage_service.dart';
 
-/// Lightweight platform channel service that switches the active Android
-/// `<activity-alias>` launcher icon via `PackageManager.setComponentEnabledSetting`.
+/// Lightweight platform channel service that switches the active launcher icon:
+/// - Android: `<activity-alias>` via `PackageManager.setComponentEnabledSetting`.
+/// - iOS: `UIApplication.shared.setAlternateIconName(...)` for registered
+///   `CFBundleAlternateIcons` (`icon_christmas`, `icon_christmas_oled`, `default`).
 class DynamicIconService {
   static const MethodChannel _channel = MethodChannel(
     'hu.mlnlbrt.tintanaplo/dynamic_icon',
@@ -15,48 +18,68 @@ class DynamicIconService {
   static String? _pendingIconId;
   static int _requestEpoch = 0;
 
-  /// Resolves the active icon preset for [prefs] and updates the Android
-  /// launcher `<activity-alias>` if running on Android.
+  @visibleForTesting
+  static void resetCacheForTest() {
+    _lastSyncedIconId = null;
+    _pendingIconId = null;
+    _requestEpoch = 0;
+  }
+
+  /// Resolves the active icon preset for [prefs] and updates the native
+  /// launcher icon when supported by the current platform.
   static Future<void> syncIconWithPrefs(UserProfilePrefs prefs) async {
     final preset = AppIconPresetInfo.resolve(prefs);
     await setAppIcon(preset.id);
   }
 
-  /// Switches the active Android launcher icon to [iconId]
+  static bool _isSupportedOnIOS(String normalizedId) =>
+      normalizedId == 'icon_normal' ||
+      normalizedId == 'default' ||
+      normalizedId == 'icon_christmas' ||
+      normalizedId == 'icon_christmas_oled';
+
+  /// Switches the active launcher icon to [iconId]
   /// (`default` / `icon_normal`, `classic`, `icon_oled`, `icon_christmas`,
   /// `icon_christmas_oled`, or `icon_fityma`).
   static Future<String?> setAppIcon(String iconId) async {
-    if (!isAndroidPlatform) {
-      _lastSyncedIconId = iconId;
+    final preset = AppIconPresetInfo.fromId(iconId);
+    final isFityma =
+        iconId == 'icon_fityma' || iconId == '.MainActivityFityma';
+    final isClassic = iconId == 'classic' ||
+        iconId == 'icon_classic' ||
+        iconId == '.MainActivityClassic';
+    final normalizedName = isFityma
+        ? 'icon_fityma'
+        : (isClassic ? 'classic' : preset.id);
+
+    if (isIOSPlatform) {
+      if (!_isSupportedOnIOS(normalizedName)) {
+        _lastSyncedIconId = normalizedName;
+        return null;
+      }
+    } else if (!isAndroidPlatform) {
+      _lastSyncedIconId = normalizedName;
       return null;
     }
-    if (_lastSyncedIconId == iconId || _pendingIconId == iconId) {
+
+    if (_lastSyncedIconId == normalizedName ||
+        _pendingIconId == normalizedName) {
       return null;
     }
     final epoch = ++_requestEpoch;
-    _pendingIconId = iconId;
+    _pendingIconId = normalizedName;
     try {
-      final preset = AppIconPresetInfo.fromId(iconId);
-      final isFityma =
-          iconId == 'icon_fityma' || iconId == '.MainActivityFityma';
-      final isClassic = iconId == 'classic' ||
-          iconId == 'icon_classic' ||
-          iconId == '.MainActivityClassic';
       final appliedAlias = await _channel.invokeMethod<String>(
         'setAppIcon',
         <String, dynamic>{
-          'iconName': isFityma
-              ? 'icon_fityma'
-              : (isClassic ? 'classic' : preset.id),
+          'iconName': normalizedName,
           'alias': isFityma
               ? '.MainActivityFityma'
               : (isClassic ? '.MainActivityClassic' : preset.activityAlias),
         },
       );
       if (epoch == _requestEpoch) {
-        _lastSyncedIconId = isFityma
-            ? 'icon_fityma'
-            : (isClassic ? 'classic' : preset.id);
+        _lastSyncedIconId = normalizedName;
         _pendingIconId = null;
       }
       return appliedAlias;
@@ -64,14 +87,14 @@ class DynamicIconService {
       if (epoch == _requestEpoch) {
         _pendingIconId = null;
       }
-      // Ignore MissingPluginException in widget tests or non-Android hosts.
+      // Ignore MissingPluginException in widget tests or unsupported hosts.
       return null;
     }
   }
 
-  /// Queries the currently enabled `<activity-alias>` from the Android PackageManager.
+  /// Queries the currently enabled launcher alias / alternate icon from native.
   static Future<String?> getActiveAlias() async {
-    if (!isAndroidPlatform) {
+    if (!isAndroidPlatform && !isIOSPlatform) {
       return null;
     }
     try {

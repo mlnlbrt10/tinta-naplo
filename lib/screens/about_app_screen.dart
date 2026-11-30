@@ -8,6 +8,7 @@ import '../providers/app_providers.dart';
 import '../services/github_updater_service.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
+import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
@@ -222,6 +223,7 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
   }
 
   Future<void> _triggerManualUpdateCheck() async {
+    if (isIOSPlatform) return;
     if (_isCheckingUpdates) return;
     setState(() => _isCheckingUpdates = true);
     try {
@@ -379,10 +381,14 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
         children: [
           Row(
             children: [
-              Icon(Icons.system_update_rounded, size: 20, color: scheme.primary),
+              Icon(
+                isIOSPlatform ? Icons.code_rounded : Icons.system_update_rounded,
+                size: 20,
+                color: scheme.primary,
+              ),
               const SizedBox(width: 8),
               Text(
-                uwu('Frissítések és Forráskód'),
+                uwu(isIOSPlatform ? 'Forráskód' : 'Frissítések és Forráskód'),
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w800,
                 ),
@@ -390,49 +396,51 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
             ],
           ),
           const SizedBox(height: 14),
-          TactileBounce(
-            onTap: _isCheckingUpdates ? null : _triggerManualUpdateCheck,
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-              decoration: BoxDecoration(
-                color: scheme.primary,
-                borderRadius: BorderRadius.circular(22),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (_isCheckingUpdates)
-                    SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.2,
+          if (!isIOSPlatform) ...[
+            TactileBounce(
+              onTap: _isCheckingUpdates ? null : _triggerManualUpdateCheck,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                decoration: BoxDecoration(
+                  color: scheme.primary,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (_isCheckingUpdates)
+                      SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: scheme.onPrimary,
+                        ),
+                      )
+                    else
+                      Icon(
+                        Icons.cloud_sync_rounded,
+                        size: 20,
                         color: scheme.onPrimary,
                       ),
-                    )
-                  else
-                    Icon(
-                      Icons.cloud_sync_rounded,
-                      size: 20,
-                      color: scheme.onPrimary,
+                    const SizedBox(width: 10),
+                    Text(
+                      uwu(
+                        _isCheckingUpdates
+                            ? 'Frissítések keresése...'
+                            : 'Frissítések keresése',
+                      ),
+                      style: TextStyle(
+                        color: scheme.onPrimary,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
-                  const SizedBox(width: 10),
-                  Text(
-                    uwu(
-                      _isCheckingUpdates
-                          ? 'Frissítések keresése...'
-                          : 'Frissítések keresése',
-                    ),
-                    style: TextStyle(
-                      color: scheme.onPrimary,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
+            const SizedBox(height: 12),
+          ],
           TactileBounce(
             onTap: _openGitHubRepo,
             child: Container(

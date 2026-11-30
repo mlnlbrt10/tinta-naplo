@@ -123,9 +123,6 @@ class BackgroundPresetInfo {
   bool get isLightPreset => perceptualLuminance >= 0.45;
 
   static BackgroundPresetInfo resolve(UserProfilePrefs prefs) {
-    if (prefs.christmasModeEnabled && prefs.backgroundPreset == 'pure_oled') {
-      return _legacyAliases.firstWhere((p) => p.id == 'winter_frost');
-    }
     for (final p in presets) {
       if (p.id == prefs.backgroundPreset) return p;
     }
@@ -251,21 +248,89 @@ class OledTheme {
   }
 
   static const Color pureBlack = Colors.black;
-  static const Color surfaceDark = Color(0xFF121212);
-  static const Color surfaceElevated = Color(0xFF181818);
+  static const Color surfaceDark = Color(0xFF151619);
+  static const Color surfaceElevated = Color(0xFF18191C);
   static const Color borderSubtle = Color(0xFF262626);
-  static const Color textSecondary = Color(0xFFB0B0B0);
+  static const Color textSecondary = Color(0xFF9EA3AC);
+  static const Color crispTitleDark = Color(0xFFF8F9FA);
+  static const Color readableSubtitleDark = Color(0xFF9EA3AC);
+  static const Color mutedMetadataDark = Color(0xFF8E939C);
+  static const Color neutralBadgeSurfaceDark = Color(0xFF222429);
+  static const Color neutralBadgeGlyphDark = Color(0xFFF1F3F5);
   static const Color accentPrimary = Color(0xFF4DA3FF);
   static const Color uwuPastelPink = Color(0xFFFF94C2);
   static const Color uwuPastelLavender = Color(0xFFCE93D8);
 
-  static const double cardRadiusVal = 24.0;
-  static const double largeRadiusVal = 28.0;
-  static const double badgeRadiusVal = 22.0;
+  // Tasteful Christmas / Winter Mode festive tokens (deep pine green + muted cranberry)
+  static const Color christmasGreenDark = Color(0xFF34A86B);
+  static const Color christmasGreenPine = Color(0xFF2E8B57);
+  static const Color christmasGreenLight = Color(0xFF1F6E43);
+  static const Color christmasRedDark = Color(0xFFD95353);
+  static const Color christmasRedMuted = Color(0xFFC94A4A);
+  // ~5% subtle pine-tinted OLED/dark surfaces preserving #000000 canvas calm
+  static const Color christmasSurfaceOled = Color(0xFF161C1A);
+  static const Color christmasSurfaceElevatedOled = Color(0xFF1B2320);
+  static const Color christmasSurfaceDark = Color(0xFF1C2421);
+  static const Color christmasSurfaceElevatedDark = Color(0xFF232D29);
+
+  static const double cardRadiusVal = 20.0;
+  static const double largeRadiusVal = 24.0;
+  static const double badgeRadiusVal = 18.0;
 
   static final BorderRadius cardRadius = BorderRadius.circular(cardRadiusVal);
   static final BorderRadius largeRadius = BorderRadius.circular(largeRadiusVal);
   static final BorderRadius badgeRadius = BorderRadius.circular(badgeRadiusVal);
+
+  /// Returns `true` when rendering flat OLED dark cards without wireframe 1px
+  /// borders (OLED Pure Black theme with Liquid Glass inactive and no custom
+  /// backdrop/skin/UwU outline override).
+  static bool isOledBorderlessCardMode(
+    UserProfilePrefs prefs,
+    Brightness brightness,
+  ) {
+    final effective = prefs.effectiveForPlatform();
+    if (brightness != Brightness.dark) return false;
+    if (effective.themeStyle != AppThemeStyle.oledPureBlack) return false;
+    if (effective.liquidGlassEnabled || effective.realLiquidGlassEnabled) {
+      return false;
+    }
+    if (effective.uwuModeEnabled || effective.customSkinConfig.enabled) {
+      return false;
+    }
+    final activePreset = BackgroundPresetInfo.resolve(effective);
+    final hasStudioOrCustomBackdrop = effective.hasAnimatedBackdrop ||
+        effective.hasCustomBackdrop ||
+        activePreset.id != 'pure_oled';
+    return !hasStudioOrCustomBackdrop;
+  }
+
+  /// Crisp title ink for dark OLED cards (`#F8F9FA`) or scheme `onSurface` in light mode.
+  static Color cardTitleColor(ColorScheme scheme, Brightness brightness) =>
+      brightness == Brightness.dark ? crispTitleDark : scheme.onSurface;
+
+  /// Readable secondary subtitle ink (`#9EA3AC` on dark, muted ink on light).
+  static Color cardSubtitleColor(ColorScheme scheme, Brightness brightness) =>
+      brightness == Brightness.dark
+          ? readableSubtitleDark
+          : scheme.onSurface.withValues(alpha: 0.68);
+
+  /// Calm low-distraction right-side metadata ink (`#8E939C` on dark).
+  static Color mutedMetadataColor(ColorScheme scheme, Brightness brightness) =>
+      brightness == Brightness.dark
+          ? mutedMetadataDark
+          : scheme.onSurface.withValues(alpha: 0.56);
+
+  /// Unified soft neutral badge background (`#222429` on dark).
+  static Color neutralBadgeSurface(ColorScheme scheme, Brightness brightness) =>
+      brightness == Brightness.dark
+          ? neutralBadgeSurfaceDark
+          : scheme.surfaceContainerHighest.withValues(alpha: 0.78);
+
+  /// Crisp monochrome glyph ink inside neutral badges (`#F1F3F5` on dark).
+  static Color neutralBadgeGlyph(ColorScheme scheme, Brightness brightness) =>
+      brightness == Brightness.dark
+          ? neutralBadgeGlyphDark
+          : scheme.onSurface.withValues(alpha: 0.86);
 
   /// Selectable 2D Material vector icons for the student profile avatar.
   static const List<IconData> avatarIcons = [
@@ -498,14 +563,24 @@ class OledTheme {
         !isLight && effectivePrefs.themeStyle == AppThemeStyle.oledPureBlack;
     final brightness = isLight ? Brightness.light : Brightness.dark;
     final skin = effectivePrefs.customSkinConfig;
+    final isChristmas = effectivePrefs.christmasModeEnabled &&
+        !effectivePrefs.uwuModeEnabled &&
+        !skin.enabled;
+    final christmasPrimary =
+        isLight ? christmasGreenLight : christmasGreenDark;
+    final christmasSecondary =
+        isLight ? christmasRedMuted : christmasRedDark;
     final seedColor = skin.enabled && skin.accent != null
         ? skin.accent!
         : (effectivePrefs.uwuModeEnabled
             ? uwuPastelPink
-            : Color(effectivePrefs.seedColorValue));
+            : (isChristmas
+                ? christmasPrimary
+                : Color(effectivePrefs.seedColorValue)));
 
     ColorScheme baseScheme;
     if (!effectivePrefs.uwuModeEnabled &&
+        !isChristmas &&
         effectivePrefs.useDynamicColor &&
         dynamicScheme != null &&
         dynamicScheme.brightness == brightness) {
@@ -540,10 +615,11 @@ class OledTheme {
         outlineVariant: contrast.cardBorder,
         primary: effectivePrefs.uwuModeEnabled
             ? (isLight ? const Color(0xFFD81B60) : uwuPastelPink)
-            : baseScheme.primary,
+            : (isChristmas ? christmasPrimary : baseScheme.primary),
         secondary: effectivePrefs.uwuModeEnabled
             ? uwuPastelLavender
-            : baseScheme.secondary,
+            : (isChristmas ? christmasSecondary : baseScheme.secondary),
+        tertiary: isChristmas ? christmasSecondary : baseScheme.tertiary,
         surfaceContainerLowest: scaffoldBg,
         surfaceContainerLow: cardBg,
         surfaceContainer: cardBg,
@@ -554,19 +630,36 @@ class OledTheme {
       scaffoldBg = isNavy ? const Color(0xFF0B1E28) : pureBlack;
       cardBg = effectivePrefs.uwuModeEnabled
           ? const Color(0xFF19121B)
-          : (isNavy ? const Color(0xFF112A37) : surfaceDark);
+          : (isNavy
+              ? const Color(0xFF112A37)
+              : (isChristmas ? christmasSurfaceOled : surfaceDark));
       elevatedBg = effectivePrefs.uwuModeEnabled
           ? const Color(0xFF241928)
-          : (isNavy ? const Color(0xFF173545) : surfaceElevated);
+          : (isNavy
+              ? const Color(0xFF173545)
+              : (isChristmas ? christmasSurfaceElevatedOled : surfaceElevated));
       borderColor = effectivePrefs.uwuModeEnabled
           ? uwuPastelPink.withValues(alpha: 0.42)
           : borderSubtle;
       baseScheme = baseScheme.copyWith(
         surface: scaffoldBg,
         onSurface: Colors.white,
-        primary: effectivePrefs.uwuModeEnabled ? uwuPastelPink : baseScheme.primary,
-        secondary:
-            effectivePrefs.uwuModeEnabled ? uwuPastelLavender : baseScheme.secondary,
+        primary: effectivePrefs.uwuModeEnabled
+            ? uwuPastelPink
+            : (isChristmas ? christmasPrimary : baseScheme.primary),
+        secondary: effectivePrefs.uwuModeEnabled
+            ? uwuPastelLavender
+            : (isChristmas ? christmasSecondary : baseScheme.secondary),
+        tertiary: isChristmas ? christmasSecondary : baseScheme.tertiary,
+        secondaryContainer: isChristmas
+            ? Color.alphaBlend(
+                christmasGreenPine.withValues(alpha: 0.24),
+                elevatedBg,
+              )
+            : baseScheme.secondaryContainer,
+        onSecondaryContainer: isChristmas
+            ? const Color(0xFFD9F3E5)
+            : baseScheme.onSecondaryContainer,
         surfaceContainerLowest: scaffoldBg,
         surfaceContainerLow: cardBg,
         surfaceContainer: cardBg,
@@ -577,21 +670,36 @@ class OledTheme {
       // Standard Material 3 Dark
       scaffoldBg = effectivePrefs.uwuModeEnabled
           ? const Color(0xFF1A141F)
-          : const Color(0xFF14161A);
+          : (isChristmas ? const Color(0xFF121614) : const Color(0xFF14161A));
       cardBg = effectivePrefs.uwuModeEnabled
           ? const Color(0xFF251C2C)
-          : const Color(0xFF1E2128);
+          : (isChristmas ? christmasSurfaceDark : const Color(0xFF1E2128));
       elevatedBg = effectivePrefs.uwuModeEnabled
           ? const Color(0xFF31253B)
-          : const Color(0xFF282C35);
+          : (isChristmas
+              ? christmasSurfaceElevatedDark
+              : const Color(0xFF282C35));
       borderColor = effectivePrefs.uwuModeEnabled
           ? uwuPastelPink.withValues(alpha: 0.45)
           : const Color(0xFF363B47);
       baseScheme = baseScheme.copyWith(
         surface: scaffoldBg,
-        primary: effectivePrefs.uwuModeEnabled ? uwuPastelPink : baseScheme.primary,
-        secondary:
-            effectivePrefs.uwuModeEnabled ? uwuPastelLavender : baseScheme.secondary,
+        primary: effectivePrefs.uwuModeEnabled
+            ? uwuPastelPink
+            : (isChristmas ? christmasPrimary : baseScheme.primary),
+        secondary: effectivePrefs.uwuModeEnabled
+            ? uwuPastelLavender
+            : (isChristmas ? christmasSecondary : baseScheme.secondary),
+        tertiary: isChristmas ? christmasSecondary : baseScheme.tertiary,
+        secondaryContainer: isChristmas
+            ? Color.alphaBlend(
+                christmasGreenPine.withValues(alpha: 0.24),
+                elevatedBg,
+              )
+            : baseScheme.secondaryContainer,
+        onSecondaryContainer: isChristmas
+            ? const Color(0xFFD9F3E5)
+            : baseScheme.onSecondaryContainer,
         surfaceContainerLow: cardBg,
         surfaceContainer: cardBg,
         surfaceContainerHigh: elevatedBg,
@@ -601,18 +709,19 @@ class OledTheme {
       // Material 3 Light
       scaffoldBg = effectivePrefs.uwuModeEnabled
           ? const Color(0xFFFFF5FA)
-          : const Color(0xFFF4F6F8);
+          : (isChristmas ? const Color(0xFFF3F6F4) : const Color(0xFFF4F6F8));
       cardBg = Colors.white;
       elevatedBg = effectivePrefs.uwuModeEnabled
           ? const Color(0xFFFCE8F3)
-          : const Color(0xFFEFF2F6);
+          : (isChristmas ? const Color(0xFFECF2EE) : const Color(0xFFEFF2F6));
       borderColor = effectivePrefs.uwuModeEnabled
           ? uwuPastelPink.withValues(alpha: 0.45)
           : Colors.black.withValues(alpha: 0.06);
       const lightInk = Color(0xFF0F172A);
       const lightSlate = Color(0xFF64748B);
-      final effectivePrimary =
-          effectivePrefs.uwuModeEnabled ? const Color(0xFFD81B60) : baseScheme.primary;
+      final effectivePrimary = effectivePrefs.uwuModeEnabled
+          ? const Color(0xFFD81B60)
+          : (isChristmas ? christmasPrimary : baseScheme.primary);
       final lightSecondaryContainer = Color.alphaBlend(
         effectivePrimary.withValues(alpha: 0.14),
         Colors.white,
@@ -629,15 +738,19 @@ class OledTheme {
         outlineVariant: borderColor,
         outline: Colors.black.withValues(alpha: 0.14),
         primary: effectivePrimary,
-        secondary:
-            effectivePrefs.uwuModeEnabled ? uwuPastelLavender : baseScheme.secondary,
+        secondary: effectivePrefs.uwuModeEnabled
+            ? uwuPastelLavender
+            : (isChristmas ? christmasSecondary : baseScheme.secondary),
+        tertiary: isChristmas ? christmasSecondary : baseScheme.tertiary,
         secondaryContainer: lightSecondaryContainer,
         onSecondaryContainer: lightOnSecondaryContainer,
         surfaceContainerLowest: scaffoldBg,
         surfaceContainerLow: cardBg,
         surfaceContainer: cardBg,
         surfaceContainerHigh: elevatedBg,
-        surfaceContainerHighest: const Color(0xFFE5EAF0),
+        surfaceContainerHighest: isChristmas
+            ? const Color(0xFFE3ECE6)
+            : const Color(0xFFE5EAF0),
       );
     }
 
@@ -719,10 +832,12 @@ class OledTheme {
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: effectiveCardRadius,
-          side: BorderSide(
-            color: resolvedBorderColor,
-            width: effectiveBorderWidth,
-          ),
+          side: isOledBorderlessCardMode(effectivePrefs, brightness)
+              ? BorderSide.none
+              : BorderSide(
+                  color: resolvedBorderColor,
+                  width: effectiveBorderWidth,
+                ),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(

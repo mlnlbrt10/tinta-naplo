@@ -303,10 +303,10 @@ void main() {
         expect(find.text('Cél érdemjegy'), findsOneWidget);
         expect(find.textContaining('200%'), findsNothing);
         expect(find.text('+5'), findsNothing);
-        expect(find.text('Szellemjegyek'), findsOneWidget);
+        expect(find.text('Átlagszámoló'), findsOneWidget);
 
-        // Expand ghost simulator via toggle button
-        await tester.tap(find.text('Szellemjegyek'));
+        // Expand Átlagszámoló simulator via toggle button
+        await tester.tap(find.text('Átlagszámoló'));
         await tester.pumpAndSettle();
 
         // Both labels side-by-side and initial target gap & 0.00 delta
@@ -335,7 +335,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('5 · 100%'));
         await tester.pumpAndSettle();
-        expect(find.text('Szellemjegy szerkesztése'), findsOneWidget);
+        expect(find.text('Átlagszámoló – Jegy szerkesztése'), findsOneWidget);
         await tester.tap(find.text('1').last);
         await tester.pump();
         await tester.tap(find.text('200%').last);

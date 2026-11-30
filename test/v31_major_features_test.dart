@@ -350,8 +350,13 @@ void main() {
         activeSession: session,
       );
 
+      final testNow = DateTime(2026, 11, 23, 7, 30);
+
       // Baseline sync: 0 alerts
-      final initialAlerts = await service.processDashboardDiff(dashboard: baseDash);
+      final initialAlerts = await service.processDashboardDiff(
+        dashboard: baseDash,
+        nowOverride: testNow,
+      );
       expect(initialAlerts, isEmpty);
 
       // Next sync: +1 grade, +1 exam, 1 cancelled lesson, 1 substitution
@@ -391,7 +396,10 @@ void main() {
         activeSession: session,
       );
 
-      final alerts = await service.processDashboardDiff(dashboard: diffDash);
+      final alerts = await service.processDashboardDiff(
+        dashboard: diffDash,
+        nowOverride: testNow,
+      );
       expect(alerts.length, 4);
       final gradeAlert = alerts.firstWhere(
         (a) => a.category == KretaNotificationCategory.newGrade,
@@ -413,7 +421,10 @@ void main() {
       );
 
       // Immediate repeat sync with same snapshot produces ZERO duplicate alerts
-      final repeat = await service.processDashboardDiff(dashboard: diffDash);
+      final repeat = await service.processDashboardDiff(
+        dashboard: diffDash,
+        nowOverride: testNow,
+      );
       expect(repeat, isEmpty);
     });
 

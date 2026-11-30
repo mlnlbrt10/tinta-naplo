@@ -536,6 +536,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _selectedIndex = 0;
   late final PageController _tabPageController =
       PageController(initialPage: _selectedIndex);
+  bool _isAnimatingMainTab = false;
+  int _mainTabAnimEpoch = 0;
   final int _tabSwitchEpoch = 0;
   bool _homeInitialEntrancePlayed = false;
   bool _homeEntranceActive = false;
@@ -660,7 +662,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        GitHubUpdaterService.checkForUpdates(context, manual: false);
+        if (!isIOSPlatform) {
+          GitHubUpdaterService.checkForUpdates(context, manual: false);
+        }
         unawaited(_checkPendingOpenTimetableTab());
       }
     });
@@ -1413,12 +1417,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       }
       unawaited(
-        KretaNotificationService.instance
-            .processDashboardDiff(
-              dashboard: result,
-              profilePrefs: _activePrefs,
-            )
-            .then<void>((_) {}, onError: (_, _) {}),
+        _processUpcomingNotifications(result).then<void>((_) {}, onError: (_, _) {}),
       );
       _syncHomeWidgetsFromDashboard(result);
     } on VerifiedInvalidGrantException catch (e) {
@@ -1495,6 +1494,36 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   List<KretaMessage>? _messagesOverride;
 
+  /// Proactively scans remaining lessons today plus the next 6 days so
+  /// upcoming substitution and cancellation notifications trigger immediately
+  /// BEFORE the lesson starts rather than after it ends.
+  Future<void> _processUpcomingNotifications(DashboardData result) async {
+    final now = _now();
+    List<Lesson> upcomingLessons = const <Lesson>[];
+    if (!DemoDataService.isDemoSession(result.activeSession)) {
+      final today = DateUtils.dateOnly(now);
+      final horizonEnd = today.add(const Duration(days: 6));
+      try {
+        upcomingLessons = await widget.kretaClient
+            .fetchTimetableForRange(
+              result.activeSession,
+              from: today,
+              to: horizonEnd,
+            )
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {
+        upcomingLessons = const <Lesson>[];
+      }
+    }
+    if (!mounted) return;
+    await KretaNotificationService.instance.processDashboardDiff(
+      dashboard: result,
+      extraLessons: upcomingLessons,
+      profilePrefs: _activePrefs,
+      nowOverride: now,
+    );
+  }
+
   int get _unreadMessagesCount {
     final list = _messagesOverride ?? _data?.messages ?? const <KretaMessage>[];
     return list.where((m) => !m.isRead && !m.isSent).length;
@@ -1510,11 +1539,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _selectedIndex = idx;
     });
     if (_tabPageController.hasClients) {
-      _tabPageController.animateToPage(
-        idx,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      );
+      final epoch = ++_mainTabAnimEpoch;
+      _isAnimatingMainTab = true;
+      _tabPageController
+          .animateToPage(
+            idx,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (!mounted || epoch != _mainTabAnimEpoch) return;
+        _isAnimatingMainTab = false;
+      });
     }
   }
 
@@ -1888,10 +1924,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     ];
 
-    return PageView(
-      controller: _tabPageController,
-      physics: const NeverScrollableScrollPhysics(),
-      children: tabs,
+    final swipeMainTabs =
+        activePrefs.horizontalSwipeTarget == HorizontalSwipeTarget.mainTabs;
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
+      child: NotificationListener<ScrollStartNotification>(
+        onNotification: (n) {
+          if (n.depth == 0 &&
+              n.metrics.axis == Axis.horizontal &&
+              n.dragDetails != null &&
+              _isAnimatingMainTab) {
+            _isAnimatingMainTab = false;
+          }
+          return false;
+        },
+        child: PageView(
+          key: const ValueKey<String>('main-tabs-pageview'),
+          controller: _tabPageController,
+          physics: swipeMainTabs
+              ? const PageScrollPhysics(
+                  parent: BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
+                )
+              : const NeverScrollableScrollPhysics(),
+          onPageChanged: (idx) {
+            if (!swipeMainTabs || _isAnimatingMainTab || _selectedIndex == idx) {
+              return;
+            }
+            HapticFeedback.selectionClick();
+            setState(() {
+              if (_selectedIndex == _timetableTabIndex &&
+                  idx != _timetableTabIndex) {
+                _isImmersiveWeeklyMode = false;
+              }
+              _selectedIndex = idx;
+            });
+          },
+          children: tabs,
+        ),
+      ),
     );
   }
 
@@ -2145,36 +2217,77 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required List<Lesson> lessons,
   }) {
     final now = _now();
+    final min = MinimalistTokens.of(prefs);
     final eval = MenetrendService.filterVisibleEvaluation(
       evaluation: rawEval,
       todaysLessons: lessons,
       prefs: prefs,
       now: now,
     );
-    if (eval == null) {
-      return const SizedBox.shrink();
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _maybeHomeEntrance(
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: MenetrendHomeCard(
-              evaluation: eval,
-              isLoading: isLoading,
-              prefs: prefs,
-              todaysLessons: lessons,
-              now: now,
-              onOpenSettings: _openProfileAndSettingsModal,
-              onRetry: () => _refreshCommute(),
-            ),
-          ),
+    final activeWindow = (prefs.transitCardEnabled && prefs.transitConfigured)
+        ? MenetrendService.commuteWindowForLessons(
+            now: now,
+            lessons: lessons,
+          )
+        : null;
+    final showLaunchPlaceholder = eval == null &&
+        activeWindow != null &&
+        (isLoading || !_hasInitialCommuteSynced);
+
+    final Widget slotChild;
+    if (eval != null) {
+      slotChild = Padding(
+        key: const ValueKey<String>('home-transit-ready'),
+        padding: EdgeInsets.fromLTRB(
+          min.horizontalPagePadding,
           0,
-          key: const ValueKey('home-transit'),
+          min.horizontalPagePadding,
+          min.enabled ? 8 : 16,
         ),
-        const SizedBox(height: 16),
-      ],
+        child: MenetrendHomeCard(
+          evaluation: eval,
+          isLoading: isLoading,
+          prefs: prefs,
+          todaysLessons: lessons,
+          now: now,
+          onOpenSettings: _openProfileAndSettingsModal,
+          onRetry: () => _refreshCommute(),
+        ),
+      );
+    } else if (showLaunchPlaceholder) {
+      slotChild = Padding(
+        key: const ValueKey<String>('home-transit-loading'),
+        padding: EdgeInsets.fromLTRB(
+          min.horizontalPagePadding,
+          0,
+          min.horizontalPagePadding,
+          min.enabled ? 8 : 16,
+        ),
+        child: MenetrendLoadingPlaceholderCard(prefs: prefs),
+      );
+    } else {
+      slotChild = const SizedBox.shrink(
+        key: ValueKey<String>('home-transit-hidden'),
+      );
+    }
+
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 200),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeOutCubic,
+        layoutBuilder: (currentChild, previousChildren) => Stack(
+          alignment: Alignment.topCenter,
+          children: [
+            ...previousChildren,
+            if (currentChild != null) currentChild,
+          ],
+        ),
+        child: slotChild,
+      ),
     );
   }
 
@@ -2468,6 +2581,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           SliverToBoxAdapter(
             child: HorizontalSubTabSwipeDetector(
               key: const ValueKey<String>('home-subtab-swipe'),
+              enabled:
+                  _activePrefs.horizontalSwipeTarget == HorizontalSwipeTarget.subTabs,
               autoHeight: true,
               minAutoHeight: minPageHeight,
               currentIndex: ActivityFeedFilter.values.indexOf(_feedFilter).clamp(
@@ -2766,11 +2881,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }) {
     final min = MinimalistTokens.of(_activePrefs);
     final effectiveTop = min.enabled && topSpacing > 0 ? 8.0 : topSpacing;
+    final titleColor = OledTheme.cardTitleColor(scheme, theme.brightness);
+    final mutedMeta = OledTheme.mutedMetadataColor(scheme, theme.brightness);
     if (isUpcomingExamsHeader) {
-      final subtleAmber = OledTheme.semanticForeground(
-        const Color(0xFFF59E0B),
-        theme.brightness,
-      );
       return Padding(
         padding: EdgeInsets.fromLTRB(
           4,
@@ -2783,7 +2896,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             Icon(
               Icons.event_note_rounded,
               size: min.enabled ? 13 : 16,
-              color: subtleAmber,
+              color: mutedMeta,
             ),
             const SizedBox(width: 6),
             Text(
@@ -2791,48 +2904,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               style: theme.textTheme.titleSmall?.copyWith(
                 fontSize: min.enabled ? 12 : 14.5,
                 fontWeight: FontWeight.w800,
-                color: scheme.onSurface,
+                color: titleColor,
                 letterSpacing: 0.1,
               ),
             ),
-            const Spacer(),
-            if (min.enabled)
-              Text(
-                '$matchingCount',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: subtleAmber,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 11,
-                ),
-              )
-            else
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(
-                  color: OledTheme.semanticBadgeBg(
-                    const Color(0xFFF59E0B),
-                    theme.brightness,
-                  ),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '$matchingCount',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: subtleAmber,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
           ],
         ),
       );
     }
 
     final isUpcomingDay = day.isAfter(today);
-    final upcomingAmber = OledTheme.semanticForeground(
-      const Color(0xFFF59E0B),
-      theme.brightness,
-    );
     final isTomorrow = day == today.add(const Duration(days: 1));
     final title = customTitle ?? _formatDaySectionTitle(day, today);
     final weekday = _weekdayNamesHu[day.weekday.clamp(1, 7)];
@@ -2853,7 +2934,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             Icon(
               Icons.upcoming_rounded,
               size: min.enabled ? 13 : 16,
-              color: upcomingAmber,
+              color: mutedMeta,
             ),
             const SizedBox(width: 6),
           ],
@@ -2861,9 +2942,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             uwuLabel(title, enabled: _activePrefs.uwuModeEnabled),
             style: theme.textTheme.titleSmall?.copyWith(
               fontSize: min.enabled ? 12 : 15,
-              fontWeight: FontWeight.w900,
-              color: isUpcomingDay ? upcomingAmber : scheme.onSurface,
-              letterSpacing: 0.2,
+              fontWeight: FontWeight.w800,
+              color: titleColor,
+              letterSpacing: 0.15,
             ),
           ),
           if (showSecondaryWeekday) ...[
@@ -2872,45 +2953,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               uwuLabel(weekday, enabled: _activePrefs.uwuModeEnabled),
               style: theme.textTheme.labelMedium?.copyWith(
                 fontSize: min.enabled ? 11 : null,
-                color: scheme.onSurface.withValues(alpha: 0.52),
+                color: mutedMeta,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ],
-          const Spacer(),
-          if (min.enabled)
-            Text(
-              '$matchingCount',
-              style: theme.textTheme.labelSmall?.copyWith(
-                fontSize: 11,
-                color: isUpcomingDay
-                    ? upcomingAmber
-                    : scheme.onSurface.withValues(alpha: 0.65),
-                fontWeight: FontWeight.w800,
-              ),
-            )
-          else
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-              decoration: BoxDecoration(
-                color: isUpcomingDay
-                    ? OledTheme.semanticBadgeBg(
-                        const Color(0xFFF59E0B),
-                        theme.brightness,
-                      )
-                    : scheme.surfaceContainerHigh.withValues(alpha: 0.65),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                '$matchingCount',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: isUpcomingDay
-                      ? upcomingAmber
-                      : scheme.onSurface.withValues(alpha: 0.72),
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -3028,6 +3075,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 homework: KretaClient.findHomeworkForLesson(
                   currentOrNext,
                   _data?.homeworks ?? const <Homework>[],
+                ),
+                tests: KretaClient.findTestsForLesson(
+                  currentOrNext,
+                  _data?.tests ?? const <Test>[],
                 ),
               )
           : () => _selectBottomTab(_timetableTabIndex),
@@ -3663,7 +3714,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     List<MissingEquipmentItem> recentItems,
   ) {
     final min = MinimalistTokens.of(_activePrefs);
-    final orange = OledTheme.omissionPendingOrangeColor(theme.brightness);
+    final badgeBg = OledTheme.neutralBadgeSurface(scheme, theme.brightness);
+    final badgeGlyph = OledTheme.neutralBadgeGlyph(scheme, theme.brightness);
+    final titleColor = OledTheme.cardTitleColor(scheme, theme.brightness);
+    final subtitleColor = OledTheme.cardSubtitleColor(scheme, theme.brightness);
+    final mutedMeta = OledTheme.mutedMetadataColor(scheme, theme.brightness);
     final latest = recentItems.first;
     final dayStr = _formatFeedCardDate(latest.date);
     final noteClean = latest.note.trim();
@@ -3682,10 +3737,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         prefs: _activePrefs,
         padding: min.tilePadding,
         borderRadius: min.cardRadius,
-        border: Border.all(
-          color: orange.withValues(alpha: 0.42),
-          width: min.borderWidth,
-        ),
         child: Row(
           children: [
             Container(
@@ -3693,13 +3744,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               height: min.enabled ? 28 : 38,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: orange.withValues(alpha: 0.14),
-                shape: BoxShape.circle,
-                border: Border.all(color: orange.withValues(alpha: 0.34)),
+                color: badgeBg,
+                borderRadius: min.badgeRadius,
               ),
               child: Icon(
                 Icons.backpack_outlined,
-                color: orange,
+                color: badgeGlyph,
                 size: min.enabled ? 15 : 19,
               ),
             ),
@@ -3720,8 +3770,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         style: TextStyle(
                           fontSize: min.enabled ? 12 : 13,
-                          fontWeight: FontWeight.w800,
-                          color: orange,
+                          fontWeight: FontWeight.w700,
+                          color: titleColor,
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -3735,7 +3785,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: min.enabled ? 10.5 : 11.5,
-                            color: scheme.onSurface.withValues(alpha: 0.68),
+                            color: mutedMeta,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -3750,7 +3800,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: min.enabled ? 10.5 : 12,
-                        color: scheme.onSurface.withValues(alpha: 0.78),
+                        color: subtitleColor,
                       ),
                     ),
                   ],
@@ -3760,7 +3810,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             Icon(
               Icons.chevron_right_rounded,
               size: min.enabled ? 15 : 18,
-              color: scheme.onSurface.withValues(alpha: 0.45),
+              color: mutedMeta,
             ),
           ],
         ),
@@ -3774,7 +3824,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     MissingEquipmentItem item,
   ) {
     final min = MinimalistTokens.of(_activePrefs);
-    final orange = OledTheme.omissionPendingOrangeColor(theme.brightness);
+    final badgeBg = OledTheme.neutralBadgeSurface(scheme, theme.brightness);
+    final badgeGlyph = OledTheme.neutralBadgeGlyph(scheme, theme.brightness);
+    final titleColor = OledTheme.cardTitleColor(scheme, theme.brightness);
+    final subtitleColor = OledTheme.cardSubtitleColor(scheme, theme.brightness);
+    final mutedMeta = OledTheme.mutedMetadataColor(scheme, theme.brightness);
     final dayStr = _formatFeedCardDate(item.date);
     final teacherClean = _activePrefs.resolveTeacherName(item.teacher).trim();
     final noteClean = item.note.trim();
@@ -3796,27 +3850,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             prefs: _activePrefs,
             padding: min.tilePadding,
             borderRadius: min.cardRadius,
-            border: Border.all(
-              color: orange.withValues(alpha: 0.34),
-              width: min.borderWidth,
-            ),
             child: Row(
               children: [
                 Container(
-                  width: min.enabled ? 28 : 42,
-                  height: min.enabled ? 28 : 42,
+                  width: min.enabled ? 28 : 40,
+                  height: min.enabled ? 28 : 40,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: OledTheme.semanticBadgeBg(orange, theme.brightness),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: orange.withValues(alpha: 0.38),
-                      width: 1.2,
-                    ),
+                    color: badgeBg,
+                    borderRadius: min.badgeRadius,
                   ),
                   child: Icon(
                     Icons.backpack_outlined,
-                    color: orange,
+                    color: badgeGlyph,
                     size: min.enabled ? 15 : 20,
                   ),
                 ),
@@ -3833,6 +3879,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         style: TextStyle(
                           fontSize: min.enabled ? 12.5 : 13.5,
                           fontWeight: FontWeight.w700,
+                          color: titleColor,
                         ),
                       ),
                       SizedBox(height: min.enabled ? 1 : 2),
@@ -3845,7 +3892,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: min.enabled ? 10.5 : 11.5,
-                          color: scheme.onSurface.withValues(alpha: 0.68),
+                          color: subtitleColor,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -3857,8 +3904,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   uwuLabel(dayStr, enabled: _activePrefs.uwuModeEnabled),
                   style: TextStyle(
                     fontSize: min.enabled ? 10.5 : 11.5,
-                    color: orange,
-                    fontWeight: FontWeight.w700,
+                    color: mutedMeta,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
@@ -3997,6 +4045,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             style: TextStyle(
                               fontSize: min.enabled ? 12.5 : 13.5,
                               fontWeight: FontWeight.w700,
+                              color: OledTheme.cardTitleColor(
+                                scheme,
+                                theme.brightness,
+                              ),
                             ),
                           ),
                           SizedBox(height: min.enabled ? 1 : 2),
@@ -4008,7 +4060,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             style: TextStyle(
                               fontSize: min.enabled ? 10.5 : 11.5,
                               fontWeight: FontWeight.w500,
-                              color: scheme.onSurface.withValues(alpha: 0.68),
+                              color: OledTheme.cardSubtitleColor(
+                                scheme,
+                                theme.brightness,
+                              ),
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -4048,11 +4103,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ColorScheme scheme,
     Homework homework,
   ) {
-    final hwColor = OledTheme.semanticForeground(
-      const Color(0xFF00BFA5),
-      theme.brightness,
-    );
-    const hwBase = Color(0xFF00BFA5);
+    final badgeBg = OledTheme.neutralBadgeSurface(scheme, theme.brightness);
+    final badgeGlyph = OledTheme.neutralBadgeGlyph(scheme, theme.brightness);
+    final titleColor = OledTheme.cardTitleColor(scheme, theme.brightness);
+    final subtitleColor = OledTheme.cardSubtitleColor(scheme, theme.brightness);
+    final mutedMeta = OledTheme.mutedMetadataColor(scheme, theme.brightness);
     final rawSubjectTitle = homework.subject.name.isNotEmpty
         ? homework.subject.name
         : homework.subjectName;
@@ -4097,25 +4152,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     child: Material(
                       type: MaterialType.transparency,
                       child: Container(
-                        width: min.enabled ? 28 : 38,
-                        height: min.enabled ? 28 : 38,
+                        width: min.enabled ? 28 : 40,
+                        height: min.enabled ? 28 : 40,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: hwBase.withValues(
-                            alpha: isCompleted ? 0.11 : 0.14,
-                          ),
+                          color: badgeBg,
                           borderRadius: min.badgeRadius,
-                          border: Border.all(
-                            color: hwColor.withValues(
-                              alpha: isCompleted ? 0.28 : 0.42,
-                            ),
-                          ),
                         ),
                         child: Icon(
                           isCompleted
                               ? Icons.task_alt_rounded
                               : Icons.menu_book_rounded,
-                          color: hwColor,
+                          color: badgeGlyph,
                           size: min.enabled ? 15 : 19,
                         ),
                       ),
@@ -4140,7 +4188,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 style: TextStyle(
                                   fontSize: min.enabled ? 12.5 : 13.5,
                                   fontWeight: FontWeight.w700,
-                                  color: scheme.onSurface,
+                                  color: titleColor,
                                   decoration: isCompleted
                                       ? TextDecoration.lineThrough
                                       : null,
@@ -4157,8 +4205,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ),
                               style: TextStyle(
                                 fontSize: min.enabled ? 10 : 11,
-                                color: hwColor,
-                                fontWeight: FontWeight.w700,
+                                color: mutedMeta,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                                 decoration: isCompleted
                                     ? TextDecoration.lineThrough
                                     : null,
@@ -4180,7 +4231,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           style: TextStyle(
                             fontSize: min.enabled ? 10.5 : 11.5,
                             fontWeight: FontWeight.w500,
-                            color: scheme.onSurface.withValues(alpha: 0.68),
+                            color: subtitleColor,
                             decoration: isCompleted
                                 ? TextDecoration.lineThrough
                                 : null,
@@ -4211,8 +4262,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             key: ValueKey<bool>(isCompleted),
                             size: 22,
                             color: isCompleted
-                                ? hwColor
-                                : scheme.onSurface.withValues(alpha: 0.45),
+                                ? badgeGlyph
+                                : mutedMeta.withValues(alpha: 0.72),
                           ),
                         ),
                       ),
@@ -4227,19 +4278,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  /// Announced exam / test card redesigned to match the refined grade cards:
-  /// circular translucent badge, clean 2-line auto-capitalized hierarchy, and
-  /// subtle right-side date without heavy pill clutter.
+  /// Announced exam / test card with clean unified monochrome iconography,
+  /// crisp typography, and calm muted right-side metadata.
   Widget _buildTestFeedCard(
     ThemeData theme,
     ColorScheme scheme,
     Test test,
   ) {
-    const testBase = Color(0xFFF59E0B);
-    final testColor = OledTheme.semanticForeground(
-      testBase,
-      theme.brightness,
-    );
+    final badgeBg = OledTheme.neutralBadgeSurface(scheme, theme.brightness);
+    final badgeGlyph = OledTheme.neutralBadgeGlyph(scheme, theme.brightness);
+    final titleColor = OledTheme.cardTitleColor(scheme, theme.brightness);
+    final subtitleColor = OledTheme.cardSubtitleColor(scheme, theme.brightness);
+    final mutedMeta = OledTheme.mutedMetadataColor(scheme, theme.brightness);
     const shortWeekdaysHu = ['', 'H', 'K', 'Sze', 'Cs', 'P', 'Szo', 'V'];
     final testLocal = test.date.toLocal();
     final monthStr = _shortMonthsHu[(testLocal.month - 1).clamp(0, 11)];
@@ -4265,7 +4315,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ? ' • $cleanMethod'
             : '');
     final secondarySub = '$subjectTitle$lessonPart';
-    final isDark = theme.brightness == Brightness.dark;
     final min = MinimalistTokens.of(_activePrefs);
 
     return Padding(
@@ -4294,26 +4343,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   child: Material(
                     type: MaterialType.transparency,
                     child: Container(
-                      width: min.enabled ? 28 : 42,
-                      height: min.enabled ? 28 : 42,
+                      width: min.enabled ? 28 : 40,
+                      height: min.enabled ? 28 : 40,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: OledTheme.semanticBadgeBg(
-                          testBase,
-                          theme.brightness,
-                        ),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: OledTheme.semanticBadgeBorder(
-                            testBase,
-                            theme.brightness,
-                          ),
-                          width: 1.2,
-                        ),
+                        color: badgeBg,
+                        borderRadius: min.badgeRadius,
                       ),
                       child: Icon(
                         Icons.assignment_outlined,
-                        color: testColor,
+                        color: badgeGlyph,
                         size: min.enabled ? 15 : 20,
                       ),
                     ),
@@ -4335,6 +4374,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         style: TextStyle(
                           fontSize: min.enabled ? 12.5 : 13.5,
                           fontWeight: FontWeight.w700,
+                          color: titleColor,
                         ),
                       ),
                       SizedBox(height: min.enabled ? 1 : 2),
@@ -4347,7 +4387,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: min.enabled ? 10.5 : 11.5,
-                          color: scheme.onSurface.withValues(alpha: 0.68),
+                          color: subtitleColor,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -4362,9 +4402,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                   style: TextStyle(
                     fontSize: min.enabled ? 10.5 : 11.5,
-                    color: isDark
-                        ? testColor.withValues(alpha: 0.9)
-                        : const Color(0xFFB45309),
+                    color: mutedMeta,
                     fontWeight: FontWeight.w600,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),

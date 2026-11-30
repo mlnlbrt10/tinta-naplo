@@ -45,6 +45,7 @@ class SettingsProvider extends ChangeNotifier {
   bool get minimalistModeEnabled => prefs.minimalistModeEnabled;
   bool get realLiquidGlassEnabled => prefs.realLiquidGlassEnabled;
   bool get funGreetingsEnabled => prefs.funGreetingsEnabled;
+  bool get christmasModeEnabled => prefs.christmasModeEnabled;
   String get activeAppIconAsset => prefs.activeAppIconAsset;
   Set<String> get completedHomeworkIds =>
       Set<String>.unmodifiable(_completedHomeworkIds);
@@ -223,13 +224,16 @@ class SettingsProvider extends ChangeNotifier {
   }
 
   /// Loads persisted preferences from [TokenStorageService] (`SharedPreferences`
-  /// primary mirror with `FlutterSecureStorage` migration fallback).
-  Future<UserProfilePrefs> load() async {
+  /// primary mirror with `FlutterSecureStorage` migration fallback), applying
+  /// December seasonal Christmas Mode defaults unless the user explicitly opted
+  /// out.
+  Future<UserProfilePrefs> load({DateTime? now}) async {
     final loaded = await _storage.loadProfilePrefs();
     final completed = await loadCompletedHomeworkIdsFromPrefs();
     await (_gradePrefsLoadFuture ??= _loadGradeGlowStateFromPrefs());
     if (_disposed) return loaded;
-    final normalizedLoaded = loaded.effectiveForPlatform();
+    final seasonal = loaded.applySeasonalChristmasDefault(now: now);
+    final normalizedLoaded = seasonal.effectiveForPlatform();
     _prefs = normalizedLoaded;
     if (completed.isNotEmpty) {
       _completedHomeworkIds = completed;
@@ -237,6 +241,12 @@ class SettingsProvider extends ChangeNotifier {
     UserProfilePrefs.syncActiveGlobals(normalizedLoaded);
     _safeNotifyListeners();
     return normalizedLoaded;
+  }
+
+  /// Toggles Christmas Mode on or off and persists the explicit user choice so
+  /// seasonal December auto-enable never overrides an explicit opt-out.
+  Future<void> setChristmasMode(bool enabled) async {
+    await update(prefs.withChristmasMode(enabled, userExplicit: true));
   }
 
   @override

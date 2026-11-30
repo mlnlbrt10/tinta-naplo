@@ -66,6 +66,134 @@ class MenetrendHomeCard extends StatelessWidget {
   }
 }
 
+/// Dimension-matched loading placeholder rendered while MenetrendGO hydrates
+/// inside an active commute window on launch, preventing layout jumps and
+/// uninitialized state flashes.
+class MenetrendLoadingPlaceholderCard extends StatelessWidget {
+  final UserProfilePrefs prefs;
+
+  const MenetrendLoadingPlaceholderCard({
+    super.key,
+    required this.prefs,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final activePrefs =
+        AppProvidersScope.maybeOf(context)?.settings.prefs ?? prefs;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final boneColor = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.07);
+    final softBoneColor = isDark
+        ? Colors.white.withValues(alpha: 0.05)
+        : Colors.black.withValues(alpha: 0.045);
+
+    return RepaintBoundary(
+      child: SoftGlassCard(
+        key: const ValueKey<String>('menetrend-loading-placeholder'),
+        prefs: activePrefs,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        borderRadius: OledTheme.cardRadius,
+        child: SizedBox(
+          height: 86,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 112,
+                    height: 11,
+                    decoration: BoxDecoration(
+                      color: softBoneColor,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  const Spacer(),
+                  Container(
+                    width: 54,
+                    height: 11,
+                    decoration: BoxDecoration(
+                      color: softBoneColor,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 68,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: boneColor,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 130,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            color: boneColor,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          width: 96,
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: softBoneColor,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 20,
+                        decoration: BoxDecoration(
+                          color: boneColor,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        width: 64,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: softBoneColor,
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 Widget _buildMenetrendHeroShuttle(
   BuildContext flightContext,
   Animation<double> animation,
@@ -595,6 +723,8 @@ class MenetrendHeroCard extends StatelessWidget {
       ],
     );
 
+    final isOledBorderless =
+        OledTheme.isOledBorderlessCardMode(activePrefs, theme.brightness);
     return TactileBounce(
       onTap: () => showMenetrendDetailsModal(
         context,
@@ -606,8 +736,9 @@ class MenetrendHeroCard extends StatelessWidget {
         child: SoftGlassCard(
           prefs: activePrefs,
           padding: const EdgeInsets.symmetric(vertical: 14),
-          borderRadius: OledTheme.largeRadius,
-          borderColor: primary.withValues(alpha: 0.35),
+          borderRadius: OledTheme.cardRadius,
+          borderColor:
+              isOledBorderless ? null : primary.withValues(alpha: 0.35),
           child: cardContent,
         ),
       ),
