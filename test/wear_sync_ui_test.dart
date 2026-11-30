@@ -321,7 +321,9 @@ void main() {
     await tester.pumpWidget(
       TintaNaploApp(tokenStorage: storage, kretaClient: client),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(cachedSnapshotArgs, isNotNull);
     expect(cachedSnapshotArgs!['refreshToken'], 'refresh_tok_456');

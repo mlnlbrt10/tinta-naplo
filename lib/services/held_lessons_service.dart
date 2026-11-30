@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'demo_data_service.dart';
 import 'kreta_client.dart';
 import 'school_year_schedule_service.dart';
+import 'subject_lesson_counter.dart';
 import 'token_storage_service.dart';
 import '../widgets/period_countdown_badge.dart'
     show isInactivePlaceholderLesson, isLessonCancelled;
@@ -115,7 +116,8 @@ class HeldLessonsResult {
   }) {
     final cleanUid = subjectUid?.trim() ?? '';
     if (cleanUid.isNotEmpty) {
-      final byUidVal = bySubjectUid[cleanUid];
+      final byUidVal =
+          bySubjectUid[cleanUid] ?? bySubjectUid[cleanUid.toLowerCase()];
       if (byUidVal != null && byUidVal > 0) return byUidVal;
     }
     final normRaw = HeldLessonsService.normalizeSubjectName(rawSubjectName);
@@ -227,38 +229,35 @@ class HeldLessonsService {
   }
 
   /// Returns `true` when [lesson] is a genuine, non-cancelled, non-placeholder
-  /// lesson whose start time is `<= now` and on or after [academicStart].
+  /// lesson whose end time is `<= now`, on or after [academicStart], and on a
+  /// teaching day according to [schedule] (when supplied).
   static bool isCountableHeldLesson(
     Lesson lesson, {
     required DateTime academicStart,
     required DateTime now,
+    SchoolYearSchedule? schedule,
   }) {
-    if (isInactivePlaceholderLesson(lesson)) return false;
-    if (isLessonCancelled(lesson)) return false;
-    final startLocal = lesson.start.toLocal();
-    if (startLocal.isAfter(now.toLocal())) return false;
-    final lessonDay = DateUtils.dateOnly(startLocal);
-    if (lessonDay.isBefore(DateUtils.dateOnly(academicStart.toLocal()))) {
-      return false;
-    }
-    return true;
+    return SubjectLessonCounter.isLessonActuallyHeld(
+      lesson,
+      firstSchoolDay: academicStart,
+      now: now,
+      schedule: schedule,
+      enforceCalendarSchoolDay: schedule != null,
+    );
   }
 
-  static String _lessonDedupeKey(Lesson lesson) {
-    final cleanUid = lesson.uid.trim();
-    if (cleanUid.isNotEmpty) return 'uid:$cleanUid';
-    final subj = normalizeSubjectName(lesson.subject?.name ?? lesson.name);
-    return 'slot:${lesson.start.toUtc().toIso8601String()}|${lesson.lessonNumber ?? ''}|$subj';
-  }
+  static String _lessonDedupeKey(Lesson lesson) =>
+      SubjectLessonCounter.deduplicationKey(lesson);
 
-  /// Counts actual non-cancelled lessons in [lessons] with `start <= now`
-  /// grouped strictly by `Tantargy.Uid` and normalized `Tantargy.Nev`.
-  /// NEVER subtracts absences.
+  /// Counts actual non-cancelled, deduplicated lessons in [lessons] with
+  /// `end <= now` grouped strictly by `Tantargy.Uid` (lowercased) and
+  /// normalized `Tantargy.Nev`. NEVER subtracts absences.
   static HeldLessonsWeekSummary summarizeWeekLessons({
     required DateTime weekMonday,
     required List<Lesson> lessons,
     required DateTime academicStart,
     required DateTime now,
+    SchoolYearSchedule? schedule,
   }) {
     final weekStart = DateUtils.dateOnly(weekMonday);
     final weekEnd = weekStart.add(const Duration(days: 6));
@@ -273,6 +272,7 @@ class HeldLessonsService {
         lesson,
         academicStart: academicStart,
         now: now,
+        schedule: schedule,
       )) {
         continue;
       }
@@ -282,7 +282,7 @@ class HeldLessonsService {
       if (!seenKeys.add(_lessonDedupeKey(lesson))) continue;
 
       final weekday = startLocal.weekday;
-      final uid = lesson.subject?.uid.trim() ?? '';
+      final uid = lesson.subject?.uid.trim().toLowerCase() ?? '';
       if (uid.isNotEmpty) {
         byUid[uid] = (byUid[uid] ?? 0) + 1;
         final dayMap = byWeekdayUid.putIfAbsent(weekday, () => <String, int>{});
@@ -333,6 +333,19 @@ class HeldLessonsService {
   static String _cachePrefsKey(StoredSession session, DateTime academicStart) {
     final accountKey = TokenStorageService.accountKeyForSession(session);
     return '$kHeldLessonsWeekCachePrefix${accountKey}_${academicStart.year}';
+  }
+
+  /// Clears all persisted completed-week held-lesson caches for [session].
+  Future<void> clearCacheForSession(StoredSession session) async {
+    try {
+      final sp = await _prefsProvider();
+      final accountKey = TokenStorageService.accountKeyForSession(session);
+      final prefix = '$kHeldLessonsWeekCachePrefix${accountKey}_';
+      final keys = sp.getKeys().where((k) => k.startsWith(prefix)).toList();
+      for (final k in keys) {
+        await sp.remove(k);
+      }
+    } catch (_) {}
   }
 
   Future<Map<String, HeldLessonsWeekSummary>> _loadCachedWeeks(
@@ -508,8 +521,9 @@ class HeldLessonsService {
           final pCount = paritySampleCounts[parity]?[lookupWd] ?? 0;
           final aCount = allSampleCounts[lookupWd] ?? 0;
 
+          final pUidByDay = parityUidTotals[parity];
           final uidMap = pCount > 0
-              ? parityUidTotals[parity]?[lookupWd]
+              ? (pUidByDay == null ? null : pUidByDay[lookupWd])
               : allUidTotals[lookupWd];
           final denomUid = pCount > 0 ? pCount : aCount;
           if (uidMap != null && denomUid > 0) {
@@ -518,8 +532,9 @@ class HeldLessonsService {
             });
           }
 
+          final pNameByDay = parityNameTotals[parity];
           final nameMap = pCount > 0
-              ? parityNameTotals[parity]?[lookupWd]
+              ? (pNameByDay == null ? null : pNameByDay[lookupWd])
               : allNameTotals[lookupWd];
           final denomName = pCount > 0 ? pCount : aCount;
           if (nameMap != null && denomName > 0) {
@@ -613,15 +628,19 @@ class HeldLessonsService {
       }
     }
 
-    // Emit immediate cached snapshot if we already have completed weeks cached.
+    // Emit immediate snapshot combining cached completed weeks + exact
+    // calendar-day A/B-parity estimates for pending weeks so UI denominators
+    // never jump up from partial totals while background batches fetch.
     if (knownWeeks.isNotEmpty && onUpdate != null && weeksToFetch.isNotEmpty) {
+      final pendingIsos =
+          weeksToFetch.map((w) => _formatDateIso(w.monday)).toSet();
       onUpdate(
         _aggregateWeeks(
           academicStart: academicStart,
           now: now,
           allWeeks: allWeeks,
           knownWeeks: knownWeeks,
-          failedWeekIsos: const <String>{},
+          failedWeekIsos: pendingIsos,
           schedule: schedule,
           fallbackReferenceLessons: inMemoryLessons,
         ),
@@ -650,9 +669,22 @@ class HeldLessonsService {
               lessons: lessons,
               academicStart: academicStart,
               now: now,
+              schedule: schedule,
+            );
+            // If a completed week had expected school days yet returned zero
+            // lessons (e.g. transient empty KRÉTA response), only persist it
+            // permanently when the entire week had no teaching days (break).
+            final weekHasSchoolDays = _weekHasTeachingDay(
+              w.monday,
+              w.sunday,
+              academicStart: academicStart,
+              today: today,
+              schedule: schedule,
             );
             knownWeeks[iso] = summary;
-            if (w.isCompleted && !isDemo) {
+            if (w.isCompleted &&
+                !isDemo &&
+                (!summary.isEmpty || !weekHasSchoolDays)) {
               persistedCompleted[iso] = summary;
               persistedDirty = true;
             }
@@ -667,13 +699,18 @@ class HeldLessonsService {
       }
 
       if (onUpdate != null && i + batchSize < weeksToFetch.length) {
+        final remainingPendingIsos = <String>{
+          ...failedWeekIsos,
+          for (var j = i + batchSize; j < weeksToFetch.length; j++)
+            _formatDateIso(weeksToFetch[j].monday),
+        };
         onUpdate(
           _aggregateWeeks(
             academicStart: academicStart,
             now: now,
             allWeeks: allWeeks,
             knownWeeks: knownWeeks,
-            failedWeekIsos: failedWeekIsos,
+            failedWeekIsos: remainingPendingIsos,
             schedule: schedule,
             fallbackReferenceLessons: inMemoryLessons,
           ),
@@ -690,5 +727,21 @@ class HeldLessonsService {
       schedule: schedule,
       fallbackReferenceLessons: inMemoryLessons,
     );
+  }
+
+  static bool _weekHasTeachingDay(
+    DateTime monday,
+    DateTime sunday, {
+    required DateTime academicStart,
+    required DateTime today,
+    SchoolYearSchedule? schedule,
+  }) {
+    var cursor = monday.isBefore(academicStart) ? academicStart : monday;
+    final limit = sunday.isAfter(today) ? today : sunday;
+    while (!cursor.isAfter(limit)) {
+      if (isSchoolDay(cursor, schedule: schedule)) return true;
+      cursor = cursor.add(const Duration(days: 1));
+    }
+    return false;
   }
 }

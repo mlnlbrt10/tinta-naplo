@@ -1177,11 +1177,34 @@ class KretaClient {
     return _dayTimetableCache[_dayCacheKey(session, date)];
   }
 
+  /// Returns all local calendar dates currently cached (including explicitly
+  /// fetched empty days) in the timetable cache for [session].
+  Set<DateTime> getCachedTimetableDates(StoredSession session) {
+    final acct = _isDemoActive(session)
+        ? 'demo'
+        : TokenStorageService.accountKeyForSession(session);
+    final prefix = '$acct|';
+    final dates = <DateTime>{};
+    for (final key in _dayTimetableCache.keys) {
+      if (!key.startsWith(prefix)) continue;
+      final datePart = key.substring(prefix.length);
+      final parts = datePart.split('-');
+      if (parts.length == 3) {
+        final y = int.tryParse(parts[0]);
+        final m = int.tryParse(parts[1]);
+        final d = int.tryParse(parts[2]);
+        if (y != null && m != null && d != null) {
+          dates.add(DateTime(y, m, d));
+        }
+      }
+    }
+    return dates;
+  }
+
   /// Returns all cached timetable lessons currently stored across dates for [session].
   List<Lesson> getAllCachedTimetableLessons(StoredSession session) {
-    final userName = (session.userName ?? '').trim();
-    final acct = userName.isNotEmpty
-        ? userName
+    final acct = _isDemoActive(session)
+        ? 'demo'
         : TokenStorageService.accountKeyForSession(session);
     final prefix = '$acct|';
     final seen = <String>{};
@@ -1234,6 +1257,26 @@ class KretaClient {
       if (!byDay.containsKey(norm)) {
         _dayTimetableCache[_dayCacheKey(session, norm)] = const <Lesson>[];
       }
+    }
+  }
+
+  /// Marks every date in `[from .. to]` as explicitly queried in the in-memory
+  /// timetable cache (leaving already-populated days untouched and marking
+  /// unpopulated days as empty `const <Lesson>[]`), so held-lesson counting
+  /// distinguishes a truly empty/cancelled day from an unfetched date.
+  void recordQueriedTimetableDateRange(
+    StoredSession session, {
+    required DateTime from,
+    required DateTime to,
+  }) {
+    final startDay = DateTime(from.year, from.month, from.day);
+    final endDay = DateTime(to.year, to.month, to.day);
+    if (endDay.isBefore(startDay)) return;
+    var cursor = startDay;
+    while (!cursor.isAfter(endDay)) {
+      final key = _dayCacheKey(session, cursor);
+      _dayTimetableCache.putIfAbsent(key, () => const <Lesson>[]);
+      cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
     }
   }
 
@@ -1563,49 +1606,85 @@ class KretaClient {
     return exactMatches.isNotEmpty ? exactMatches : periodOnlyMatches;
   }
 
+  static String _calendarDateYmd(DateTime dt) {
+    final local = dt.toLocal();
+    final y = local.year.toString().padLeft(4, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  static bool _isUnknownOmissionSubject(Omission o) {
+    final uid = o.subject.uid.trim();
+    final name = o.subject.name.trim();
+    if (uid.isNotEmpty && uid.toLowerCase() != 'null') return false;
+    final lower = name.toLowerCase();
+    return lower.isEmpty ||
+        lower == 'null' ||
+        lower == 'undefined' ||
+        lower == 'tanóra' ||
+        lower == 'ismeretlen tantárgy' ||
+        lower == 'egyéb / ismeretlen tantárgy';
+  }
+
   /// Matches a timetable [lesson] with an absence or late arrival [Omission]
-  /// on the same calendar date by period number, start time, or subject.
+  /// strictly on the exact calendar date (`yyyy-MM-dd`) and `Oraszam` (period
+  /// number), never misattributing an omission with a conflicting explicit
+  /// subject onto an unrelated lesson card.
   static Omission? findOmissionForLesson(
     Lesson lesson,
     Iterable<Omission> omissions,
   ) {
-    final lessonDay = DateUtils.dateOnly(lesson.start.toLocal());
+    final lessonDateKey = _calendarDateYmd(lesson.start);
     final lessonStartLocal = lesson.start.toLocal();
     final lessonNum = lesson.lessonNumber;
     final lessonSubjUid = lesson.subject?.uid.trim() ?? '';
     final lessonSubjName =
         (lesson.subject?.name ?? lesson.name).trim().toLowerCase();
+    final lessonHasSubject =
+        lessonSubjUid.isNotEmpty || lessonSubjName.isNotEmpty;
 
     bool subjectMatches(Omission o) {
+      final omUid = o.subject.uid.trim();
       if (lessonSubjUid.isNotEmpty &&
-          o.subject.uid.trim().isNotEmpty &&
-          o.subject.uid.trim() == lessonSubjUid) {
+          omUid.isNotEmpty &&
+          omUid.toLowerCase() == lessonSubjUid.toLowerCase()) {
         return true;
       }
       final omSubj = o.subject.name.trim().toLowerCase();
       return lessonSubjName.isNotEmpty && omSubj == lessonSubjName;
     }
 
+    bool subjectConflicts(Omission o) {
+      if (!lessonHasSubject || _isUnknownOmissionSubject(o)) return false;
+      return !subjectMatches(o);
+    }
+
     Omission? periodSubjectMatch;
-    Omission? periodOnlyMatch;
-    Omission? timeMatch;
+    Omission? periodUnknownSubjectMatch;
+    Omission? timeSubjectMatch;
+    Omission? timeUnknownSubjectMatch;
     Omission? subjectOnlyMatch;
 
     for (final o in omissions) {
-      if (DateUtils.dateOnly(o.date.toLocal()) != lessonDay) continue;
+      if (_calendarDateYmd(o.date) != lessonDateKey) continue;
       final omClassNo = o.lesson?.classNo;
       if (lessonNum != null && omClassNo != null && omClassNo == lessonNum) {
         if (subjectMatches(o)) {
           periodSubjectMatch ??= o;
-        } else {
-          periodOnlyMatch ??= o;
+        } else if (!subjectConflicts(o)) {
+          periodUnknownSubjectMatch ??= o;
         }
         continue;
       }
-      if (o.lesson != null) {
+      if (o.lesson != null && _calendarDateYmd(o.lesson!.start) == lessonDateKey) {
         final omStart = o.lesson!.start.toLocal();
         if (omStart.difference(lessonStartLocal).inMinutes.abs() <= 5) {
-          timeMatch ??= o;
+          if (subjectMatches(o)) {
+            timeSubjectMatch ??= o;
+          } else if (!subjectConflicts(o)) {
+            timeUnknownSubjectMatch ??= o;
+          }
           continue;
         }
       }
@@ -1615,8 +1694,9 @@ class KretaClient {
     }
 
     return periodSubjectMatch ??
-        periodOnlyMatch ??
-        timeMatch ??
+        periodUnknownSubjectMatch ??
+        timeSubjectMatch ??
+        timeUnknownSubjectMatch ??
         subjectOnlyMatch;
   }
 

@@ -140,25 +140,37 @@ class BugTicketAttachment {
         lower.contains('video/');
   }
 
+  static String? _resolveAttachmentUrl(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    if (trimmed.startsWith('/')) {
+      return '${TicketService.baseUrl}$trimmed';
+    }
+    return null;
+  }
+
   factory BugTicketAttachment.fromDynamic(dynamic raw) {
     if (raw is String) {
       final trimmed = raw.trim();
-      final isUrl = trimmed.startsWith('http://') ||
-          trimmed.startsWith('https://');
+      final resolvedUrl = _resolveAttachmentUrl(trimmed);
       final fileName = trimmed.split('/').last.split('?').first;
       return BugTicketAttachment(
         name: fileName.isNotEmpty ? fileName : 'csatolmany',
-        url: isUrl ? trimmed : null,
-        localPath: isUrl ? null : trimmed,
+        url: resolvedUrl,
+        localPath: resolvedUrl == null ? trimmed : null,
         isVideo: _looksLikeVideo(trimmed),
       );
     }
     if (raw is Map) {
       final map = Map<String, dynamic>.from(raw);
-      final url = (map['url'] ?? map['download_url'] ?? map['href'])?.toString().trim();
+      final rawUrl = (map['url'] ?? map['download_url'] ?? map['href'])?.toString().trim();
+      final resolvedUrl = _resolveAttachmentUrl(rawUrl);
       final localPath = (map['localPath'] ?? map['local_path'] ?? map['path'])?.toString().trim();
       final rawName = (map['name'] ?? map['filename'] ?? map['file_name'])?.toString().trim();
-      final fallbackName = (url ?? localPath ?? 'csatolmany').split('/').last.split('?').first;
+      final fallbackName = (resolvedUrl ?? rawUrl ?? localPath ?? 'csatolmany').split('/').last.split('?').first;
       final name = (rawName != null && rawName.isNotEmpty)
           ? rawName
           : (fallbackName.isNotEmpty ? fallbackName : 'csatolmany');
@@ -171,10 +183,10 @@ class BugTicketAttachment {
           map['is_video'] == true ||
           _looksLikeVideo(mime) ||
           _looksLikeVideo(name) ||
-          (url != null && _looksLikeVideo(url));
+          (resolvedUrl != null && _looksLikeVideo(resolvedUrl));
       return BugTicketAttachment(
         name: name,
-        url: (url != null && url.isNotEmpty) ? url : null,
+        url: resolvedUrl,
         localPath: (localPath != null && localPath.isNotEmpty) ? localPath : null,
         sizeBytes: sizeBytes,
         isVideo: isVideo,
@@ -462,11 +474,13 @@ class BugTicket {
 class TicketSyncResult {
   final List<BugTicket> tickets;
   final bool fromServer;
+  final bool endpointUnsupported;
   final String? errorMessage;
 
   const TicketSyncResult({
     required this.tickets,
     required this.fromServer,
+    this.endpointUnsupported = false,
     this.errorMessage,
   });
 }
@@ -490,6 +504,14 @@ class TicketService {
   static const String baseUrl = 'https://ticket.tintanaplo.hu';
   static const String ticketsEndpoint = '$baseUrl/api/tickets';
 
+  /// Ordered fallback routes attempted if the primary `/api/tickets` route
+  /// returns HTTP 404/405.
+  static const List<String> listEndpointCandidates = <String>[
+    '$baseUrl/api/tickets',
+    '$baseUrl/api/tickets/',
+    '$baseUrl/tickets',
+  ];
+
   final TokenStorageService _storage;
   final http.Client? _injectedClient;
 
@@ -498,6 +520,67 @@ class TicketService {
     http.Client? client,
   })  : _storage = storage ?? const TokenStorageService(),
         _injectedClient = client;
+
+  /// Decodes HTTP response bytes cleanly as UTF-8 with Latin-1 fallback so
+  /// accented Hungarian characters never produce mojibake or throw.
+  static String decodeResponseBytes(List<int> bytes) {
+    try {
+      return utf8.decode(bytes);
+    } on FormatException {
+      return latin1.decode(bytes);
+    }
+  }
+
+  /// Extracts a human-readable error message from a JSON server payload when
+  /// available, ignoring HTML error pages.
+  static String? extractServerErrorDetail(String body) {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty ||
+        trimmed.startsWith('<!DOCTYPE') ||
+        trimmed.startsWith('<html')) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) {
+        final raw = decoded['message'] ?? decoded['error'] ?? decoded['detail'];
+        if (raw is String && raw.trim().isNotEmpty) {
+          return raw.trim();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Formats a clear, user-friendly Hungarian diagnostic for unexpected HTTP
+  /// status codes instead of exposing raw `HTTP 404` exceptions.
+  static String describeHttpStatusError(
+    int statusCode, {
+    required String actionLabel,
+    String? serverDetail,
+  }) {
+    final detailSuffix =
+        (serverDetail != null && serverDetail.isNotEmpty) ? ' ($serverDetail)' : '';
+    switch (statusCode) {
+      case 400:
+        return 'Hibás kérés $actionLabel közben$detailSuffix.';
+      case 401:
+      case 403:
+        return 'Nincs jogosultság $actionLabel művelethez$detailSuffix.';
+      case 404:
+      case 405:
+        return 'A hibajegy-szinkronizációs végpont jelenleg nem elérhető a szerveren.';
+      case 413:
+        return 'A csatolt fájlok túl nagyok a szerver számára.';
+      case 429:
+        return 'Túl sok kérés rövid idő alatt — próbáld újra kicsit később.';
+      default:
+        if (statusCode >= 500) {
+          return 'A hibajelentő szerver átmenetileg nem elérhető ($statusCode). Próbáld meg később.';
+        }
+        return 'Váratlan szerverválasz $actionLabel közben ($statusCode)$detailSuffix.';
+    }
+  }
 
   /// Returns or creates the anonymous device reporter token persisted in
   /// `SharedPreferences`.
@@ -550,9 +633,11 @@ class TicketService {
     return updated;
   }
 
-  /// Queries `GET /api/tickets` filtered by `reporter_token` (and stored `ids`
-  /// when available), merging live statuses with the local cache and falling
-  /// back gracefully to cached tickets when offline.
+  /// Queries `GET /api/tickets` (with resilient fallback to trailing-slash /
+  /// `/tickets` routes if the server returns 404/405) filtered by
+  /// `reporter_token` and stored `ids`, merging live statuses with the local
+  /// cache and falling back gracefully when offline or when live listing is
+  /// not exposed by the server.
   Future<TicketSyncResult> fetchMyTickets({
     Duration timeout = const Duration(seconds: 15),
   }) async {
@@ -568,33 +653,78 @@ class TicketService {
       'reporter_token': reporterToken,
       if (remoteIds.isNotEmpty) 'ids': remoteIds.join(','),
     };
-    final uri = Uri.parse(ticketsEndpoint).replace(queryParameters: queryParams);
+
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+      'X-Client': 'Tinta-Naplo',
+      'X-Reporter-Token': reporterToken,
+    };
 
     final ownClient = _injectedClient == null;
     final client = _injectedClient ?? http.Client();
     try {
-      final response = await client.get(
-        uri,
-        headers: <String, String>{
-          'Accept': 'application/json',
-          'X-Client': 'Tinta-Naplo',
-          'X-Reporter-Token': reporterToken,
-        },
-      ).timeout(timeout);
+      http.Response? lastResponse;
+      var allNotFoundOrNotAllowed = true;
 
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      for (final endpoint in listEndpointCandidates) {
+        final uri = Uri.parse(endpoint).replace(queryParameters: queryParams);
+        final response = await client
+            .get(uri, headers: headers)
+            .timeout(timeout);
+        lastResponse = response;
+
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          final decodedBody = decodeResponseBytes(response.bodyBytes);
+          final bodyTrim = decodedBody.trim();
+          final looksLikeHtml = bodyTrim.startsWith('<!DOCTYPE') ||
+              bodyTrim.startsWith('<html') ||
+              bodyTrim.startsWith('<HTML');
+          if (looksLikeHtml) {
+            // Some proxies redirect unknown GET routes to an HTML login page.
+            continue;
+          }
+          final serverTickets = _parseTicketList(decodedBody);
+          final merged = _mergeServerAndLocal(serverTickets, cached);
+          await _persistTickets(merged);
+          return TicketSyncResult(tickets: merged, fromServer: true);
+        }
+
+        if (response.statusCode == 404 || response.statusCode == 405) {
+          // Try next resilient candidate route before concluding listing is unavailable.
+          continue;
+        }
+
+        allNotFoundOrNotAllowed = false;
+        break;
+      }
+
+      if (allNotFoundOrNotAllowed) {
+        // The server currently supports POST /api/tickets & DELETE /api/tickets/:id
+        // without exposing a public GET listing endpoint yet — preserve local
+        // submitted tickets cleanly without showing a raw HTTP 404 error.
         return TicketSyncResult(
           tickets: cached,
           fromServer: false,
-          errorMessage:
-              'Nem sikerült frissíteni a hibajegyeket (HTTP ${response.statusCode}).',
+          endpointUnsupported: true,
+          errorMessage: cached.isEmpty
+              ? null
+              : 'A helyben mentett beküldött hibajegyeid láthatók (az élő állapot-szinkronizálás jelenleg nem elérhető a szerveren).',
         );
       }
 
-      final serverTickets = _parseTicketList(response.body);
-      final merged = _mergeServerAndLocal(serverTickets, cached);
-      await _persistTickets(merged);
-      return TicketSyncResult(tickets: merged, fromServer: true);
+      final code = lastResponse?.statusCode ?? 500;
+      final detail =
+          lastResponse != null ? extractServerErrorDetail(lastResponse.body) : null;
+      return TicketSyncResult(
+        tickets: cached,
+        fromServer: false,
+        errorMessage: describeHttpStatusError(
+          code,
+          actionLabel: 'a hibajegyek frissítése',
+          serverDetail: detail,
+        ),
+      );
     } on TimeoutException {
       return TicketSyncResult(
         tickets: cached,
@@ -617,7 +747,7 @@ class TicketService {
       return TicketSyncResult(
         tickets: cached,
         fromServer: false,
-        errorMessage: 'Nem sikerült szinkronizálni a hibajegyeket.',
+        errorMessage: 'Nem sikerült szinkronizálni a hibajegyeket — a mentett hibajegyek láthatók.',
       );
     } finally {
       if (ownClient) {
@@ -683,11 +813,15 @@ class TicketService {
         );
       }
 
+      final detail = extractServerErrorDetail(response.body);
       return TicketDeleteResult(
         success: false,
         syncedWithServer: false,
-        errorMessage:
-            'A szerver elutasította a törlést (HTTP ${response.statusCode}).',
+        errorMessage: describeHttpStatusError(
+          response.statusCode,
+          actionLabel: 'a hibajegy törlése',
+          serverDetail: detail,
+        ),
       );
     } on TimeoutException {
       await _removeLocally(cleanId);

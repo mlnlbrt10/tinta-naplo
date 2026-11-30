@@ -4,9 +4,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import '../services/token_storage_service.dart';
-import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
-import 'real_liquid_glass_surface.dart';
 
 enum TintaToastType {
   info,
@@ -228,8 +226,6 @@ class _TintaToastOverlayState extends State<_TintaToastOverlay>
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final liquidGlass = UserProfilePrefs.activeLiquidGlassEnabled;
-    final realLiquidGlass =
-        !isIOSPlatform && UserProfilePrefs.activeRealLiquidGlassEnabled;
 
     final Color accent;
     final IconData badgeIcon;
@@ -349,33 +345,17 @@ class _TintaToastOverlayState extends State<_TintaToastOverlay>
           ),
         ],
       ),
-      child: realLiquidGlass
-          ? RealLiquidGlassSurface(
-              borderRadius: BorderRadius.circular(22),
-              tintColor: surfaceFill,
-              compactOptics: true,
-              highContrast: true,
-              border: Border.all(
-                color: accent.withValues(alpha: isDark ? 0.44 : 0.38),
-                width: 1.0,
-              ),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: pillContentRow,
+      child: liquidGlass
+          ? RepaintBoundary(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 10.0, sigmaY: 10.0),
+                  child: pillContent,
+                ),
               ),
             )
-          : (liquidGlass
-              ? RepaintBoundary(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(22),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 10.0, sigmaY: 10.0),
-                      child: pillContent,
-                    ),
-                  ),
-                )
-              : pillContent),
+          : pillContent,
     );
 
     return Positioned(

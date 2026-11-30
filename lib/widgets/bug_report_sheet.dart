@@ -215,7 +215,10 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
               'Maximum ${BugReportService.maxAttachmentCount} csatolmány adható hozzá.';
           break;
         }
-        final sizeBytes = await picked.length();
+        final pickedFile = File(picked.path);
+        final sizeBytes = pickedFile.existsSync()
+            ? pickedFile.lengthSync()
+            : await picked.length();
         final rawName = picked.name.trim().isNotEmpty
             ? picked.name.trim()
             : picked.path.split(Platform.pathSeparator).last;
@@ -745,7 +748,12 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
       canPop: !_isSubmitting,
       child: Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
-        child: FrostedBottomSheetSurface(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 560,
+            maxHeight: (MediaQuery.sizeOf(context).height - bottomInset) * 0.90,
+          ),
+          child: FrostedBottomSheetSurface(
           prefs: widget.prefs,
           topRadius: 26,
           showDragHandle: false,
@@ -837,6 +845,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

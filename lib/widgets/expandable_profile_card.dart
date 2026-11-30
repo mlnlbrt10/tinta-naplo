@@ -22,6 +22,7 @@ import 'animation_helpers.dart';
 import 'bug_report_sheet.dart';
 import 'frosted_inspection_modal.dart';
 import 'glass_card.dart';
+import 'liquid_glass_lens.dart';
 import 'tinta_toast.dart';
 
 /// Sleek top-right CircleAvatar icon for the HomeScreen AppBar.
@@ -57,6 +58,50 @@ class ProfileTopBarAvatar extends StatelessWidget {
     final avatarRadius = isMinimalist ? 14.0 : 19.0;
 
     final avatarDiameter = (avatarRadius + (isMinimalist ? 1.5 : 2.0)) * 2;
+    final isRealGlass = LiquidGlassShaderManager.isRealGlassActive(prefs);
+
+    final Widget avatarCore = Hero(
+      tag: 'profile_avatar_hero',
+      createRectTween: createLinearHeroRectTween,
+      flightShuttleBuilder: buildBoomerangBadgeHeroShuttle,
+      child: Material(
+        type: MaterialType.transparency,
+        child: SizedBox.square(
+          dimension: avatarDiameter,
+          child: FittedBox(
+            fit: BoxFit.contain,
+            child: Container(
+              padding: EdgeInsets.all(isMinimalist ? 1.5 : 2),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: avatarAccent.withValues(alpha: 0.9),
+                  width: isMinimalist ? 1.5 : 2,
+                ),
+              ),
+              child: isDemo
+                  ? DemoStudentAvatar(
+                      size: avatarRadius * 2,
+                      accentColor: avatarAccent,
+                    )
+                  : CircleAvatar(
+                      radius: avatarRadius,
+                      backgroundColor: avatarAccent.withValues(alpha: 0.2),
+                      backgroundImage:
+                          photoFile != null ? FileImage(photoFile) : null,
+                      child: photoFile == null
+                          ? Icon(
+                              Icons.person_rounded,
+                              color: avatarAccent,
+                              size: isMinimalist ? 16 : 20,
+                            )
+                          : null,
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
 
     return Padding(
       padding: EdgeInsets.only(right: isMinimalist ? 10 : 14),
@@ -65,49 +110,27 @@ class ProfileTopBarAvatar extends StatelessWidget {
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            Hero(
-              tag: 'profile_avatar_hero',
-              createRectTween: createLinearHeroRectTween,
-              flightShuttleBuilder: buildBoomerangBadgeHeroShuttle,
-              child: Material(
-                type: MaterialType.transparency,
-                child: SizedBox.square(
-                  dimension: avatarDiameter,
-                  child: FittedBox(
-                    fit: BoxFit.contain,
-                    child: Container(
-                      padding: EdgeInsets.all(isMinimalist ? 1.5 : 2),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: avatarAccent.withValues(alpha: 0.9),
-                          width: isMinimalist ? 1.5 : 2,
-                        ),
-                      ),
-                      child: isDemo
-                          ? DemoStudentAvatar(
-                              size: avatarRadius * 2,
-                              accentColor: avatarAccent,
-                            )
-                          : CircleAvatar(
-                              radius: avatarRadius,
-                              backgroundColor:
-                                  avatarAccent.withValues(alpha: 0.2),
-                              backgroundImage:
-                                  photoFile != null ? FileImage(photoFile) : null,
-                              child: photoFile == null
-                                  ? Icon(
-                                      Icons.person_rounded,
-                                      color: avatarAccent,
-                                      size: isMinimalist ? 16 : 20,
-                                    )
-                                  : null,
-                            ),
-                    ),
-                  ),
+            if (isRealGlass)
+              SizedBox.square(
+                dimension: avatarDiameter,
+                child: LiquidGlassLens(
+                  borderRadius: BorderRadius.circular(999),
+                  refractionHeight: 9.0,
+                  refractionStrength: 9.0,
+                  dispersion: 1.0,
+                  zoom: 1.0,
+                  vibrancy: 1.12,
+                  blurSigma: 4.5,
+                  fallbackBlurSigma: 8.0,
+                  highlightIntensity: 0.58,
+                  tintColor: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF141822).withValues(alpha: 0.14)
+                      : Colors.white.withValues(alpha: 0.26),
+                  child: Center(child: avatarCore),
                 ),
-              ),
-            ),
+              )
+            else
+              avatarCore,
             if (prefs.christmasModeEnabled)
               Positioned(
                 top: -3,

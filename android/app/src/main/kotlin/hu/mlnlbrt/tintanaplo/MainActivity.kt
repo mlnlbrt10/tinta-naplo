@@ -53,6 +53,9 @@ open class MainActivity : FlutterActivity() {
         const val TRANSIT_NOTIFICATION_CHANNEL_ID = "tinta_menetrendgo_alerts"
         const val TRANSIT_NOTIFICATION_CHANNEL_NAME = "MenetrendGO Indulási & Késési riasztások"
         const val PREFS_NAME = "tinta_transit_alarms"
+        private const val ICON_PREFS_NAME = "tinta_icon_prefs"
+        private const val KEY_ACTIVE_ICON_ALIAS = "active_icon_alias"
+        private const val KEY_ACTIVE_ICON_MODE = "active_icon_mode"
         const val MENETRENDGO_PACKAGE = "hu.matepazy.menetrendgo"
         const val MENETRENDGO_RELEASES_URL = "https://github.com/matepazy/menetrend-go/releases"
 
@@ -83,6 +86,18 @@ open class MainActivity : FlutterActivity() {
             "MainActivityIconChristmasOled" to ".MainActivityIconChristmasOled",
             ".MainActivityChristmasOled" to ".MainActivityIconChristmasOled",
             "MainActivityChristmasOled" to ".MainActivityIconChristmasOled",
+            "icon_christmas_cookies_oled" to ".MainActivityIconChristmasCookiesOled",
+            "christmas_cookies_oled" to ".MainActivityIconChristmasCookiesOled",
+            ".MainActivityIconChristmasCookiesOled" to ".MainActivityIconChristmasCookiesOled",
+            "MainActivityIconChristmasCookiesOled" to ".MainActivityIconChristmasCookiesOled",
+            "icon_christmas_cookies_red" to ".MainActivityIconChristmasCookiesRed",
+            "christmas_cookies_red" to ".MainActivityIconChristmasCookiesRed",
+            ".MainActivityIconChristmasCookiesRed" to ".MainActivityIconChristmasCookiesRed",
+            "MainActivityIconChristmasCookiesRed" to ".MainActivityIconChristmasCookiesRed",
+            "icon_christmas_lights" to ".MainActivityIconChristmasLights",
+            "christmas_lights" to ".MainActivityIconChristmasLights",
+            ".MainActivityIconChristmasLights" to ".MainActivityIconChristmasLights",
+            "MainActivityIconChristmasLights" to ".MainActivityIconChristmasLights",
             "icon_fityma" to ".MainActivityFityma",
             "fityma" to ".MainActivityFityma",
             ".MainActivityFityma" to ".MainActivityFityma",
@@ -95,6 +110,9 @@ open class MainActivity : FlutterActivity() {
             ".MainActivityOled",
             ".MainActivityIconChristmas",
             ".MainActivityIconChristmasOled",
+            ".MainActivityIconChristmasCookiesOled",
+            ".MainActivityIconChristmasCookiesRed",
+            ".MainActivityIconChristmasLights",
             ".MainActivityFityma"
         )
 
@@ -285,11 +303,25 @@ open class MainActivity : FlutterActivity() {
         WearSessionBridge.notifyActiveFlutterAuthRequest()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (TintaLiveLessonResolver.isLiveActivityEnabled(applicationContext) ||
+            TintaWidgetRenderer.hasAnyActiveWidgets(applicationContext)
+        ) {
+            TintaLiveTickReceiver.refreshAndSchedule(applicationContext)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ensureNotificationChannel(applicationContext)
         KretaNotificationDispatcher.ensureChannel(applicationContext)
         TintaLiveActivityManager.ensureChannel(applicationContext)
+        if (TintaLiveLessonResolver.isLiveActivityEnabled(applicationContext) ||
+            TintaWidgetRenderer.hasAnyActiveWidgets(applicationContext)
+        ) {
+            TintaLiveTickReceiver.refreshAndSchedule(applicationContext)
+        }
 
         val iconHandler = MethodChannel.MethodCallHandler { call, result ->
             handleIconMethodCall(call, result)
@@ -440,14 +472,16 @@ open class MainActivity : FlutterActivity() {
                 val accent = (args["accentColorArgb"] as? Number)?.toInt()
                 val liveEnabled = args["liveActivityEnabled"] as? Boolean
                 val updatedAt = (args["updatedAtMs"] as? Number)?.toLong()
+                val preserveIfEmpty = args["preserveExistingLessonsIfEmpty"] as? Boolean ?: true
                 TintaLiveLessonResolver.saveTimetableData(
                     context = applicationContext,
                     timetableJson = json,
                     accentColorArgb = accent,
                     liveActivityEnabled = liveEnabled,
                     updatedAtMs = updatedAt,
+                    preserveExistingLessonsIfEmpty = preserveIfEmpty,
                 )
-                TintaLiveTickReceiver.triggerBroadcastUpdate(applicationContext)
+                TintaLiveTickReceiver.refreshAndSchedule(applicationContext)
                 result.success(true)
             }
             "setLiveActivityEnabled" -> {
@@ -457,7 +491,7 @@ open class MainActivity : FlutterActivity() {
                 if (!enabled) {
                     TintaLiveLessonResolver.setLiveActivityEnabled(applicationContext, false)
                     TintaLiveActivityManager.dismiss(applicationContext)
-                    TintaLiveTickReceiver.triggerBroadcastUpdate(applicationContext)
+                    TintaLiveTickReceiver.refreshAndSchedule(applicationContext)
                     result.success(true)
                     return
                 }
@@ -471,7 +505,7 @@ open class MainActivity : FlutterActivity() {
                 }
                 if (granted) {
                     TintaLiveLessonResolver.setLiveActivityEnabled(applicationContext, true)
-                    TintaLiveTickReceiver.triggerBroadcastUpdate(applicationContext)
+                    TintaLiveTickReceiver.refreshAndSchedule(applicationContext)
                     result.success(true)
                 } else if (!requestPermission) {
                     result.success(false)
@@ -489,7 +523,7 @@ open class MainActivity : FlutterActivity() {
                 }
             }
             "refreshLiveUpdateNow" -> {
-                TintaLiveTickReceiver.triggerBroadcastUpdate(applicationContext)
+                TintaLiveTickReceiver.refreshAndSchedule(applicationContext)
                 result.success(true)
             }
             "canPostPromotedNotifications" -> {
@@ -712,9 +746,10 @@ open class MainActivity : FlutterActivity() {
                     is String -> args
                     else -> null
                 } ?: "icon_normal"
+                val mode = (call.arguments as? Map<*, *>)?.get("mode")?.toString()
 
                 try {
-                    val appliedAlias = applyLauncherAlias(rawName)
+                    val appliedAlias = applyLauncherAlias(rawName, mode)
                     result.success(appliedAlias)
                 } catch (e: Exception) {
                     result.error("ICON_SWITCH_FAILED", e.message, null)
@@ -722,6 +757,12 @@ open class MainActivity : FlutterActivity() {
             }
             "getAlternateIconName", "getAppIcon" -> {
                 result.success(getCurrentEnabledAlias())
+            }
+            "getAppIconState" -> {
+                val prefs = applicationContext.getSharedPreferences(ICON_PREFS_NAME, Context.MODE_PRIVATE)
+                val activeAlias = getCurrentEnabledAlias()
+                val storedMode = prefs.getString(KEY_ACTIVE_ICON_MODE, "manual") ?: "manual"
+                result.success(mapOf("alias" to activeAlias, "mode" to storedMode))
             }
             "supportsAlternateIcons" -> {
                 result.success(true)
@@ -895,22 +936,55 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun applyLauncherAlias(requestedKey: String): String {
+    private fun isAliasEffectivelyEnabled(pm: PackageManager, pkg: String, alias: String): Boolean {
+        val state = pm.getComponentEnabledSetting(ComponentName(pkg, "$pkg$alias"))
+        return when (state) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED -> false
+            else -> alias == ".MainActivityNormal"
+        }
+    }
+
+    private fun applyLauncherAlias(requestedKey: String, mode: String? = null): String {
         val targetAlias = ALIAS_MAP[requestedKey] ?: ".MainActivityNormal"
         val pm = applicationContext.packageManager
         val pkg = applicationContext.packageName
+        val prefs = applicationContext.getSharedPreferences(ICON_PREFS_NAME, Context.MODE_PRIVATE)
+        val resolvedMode = when (mode) {
+            "christmas_auto", "manual" -> mode
+            else -> prefs.getString(KEY_ACTIVE_ICON_MODE, "manual") ?: "manual"
+        }
 
-        // First enable the target alias so the app always has an active launcher entry
-        val targetComponent = ComponentName(pkg, "$pkg$targetAlias")
-        pm.setComponentEnabledSetting(
-            targetComponent,
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-            PackageManager.DONT_KILL_APP
-        )
+        val targetAlreadyEnabled = isAliasEffectivelyEnabled(pm, pkg, targetAlias)
+        val otherEnabledAliases = ALL_ALIASES.filter { alias ->
+            alias != targetAlias && isAliasEffectivelyEnabled(pm, pkg, alias)
+        }
 
-        // Then disable all other aliases unconditionally
-        for (alias in ALL_ALIASES) {
-            if (alias == targetAlias) continue
+        // Persist desired alias/mode state without mutating PackageManager when already in sync.
+        // Avoiding redundant setComponentEnabledSetting calls eliminates cold-start launcher flicker.
+        prefs.edit()
+            .putString(KEY_ACTIVE_ICON_ALIAS, targetAlias)
+            .putString(KEY_ACTIVE_ICON_MODE, resolvedMode)
+            .apply()
+
+        if (targetAlreadyEnabled && otherEnabledAliases.isEmpty()) {
+            return targetAlias
+        }
+
+        // First enable the target alias so the app always has an active launcher entry.
+        if (!targetAlreadyEnabled) {
+            val targetComponent = ComponentName(pkg, "$pkg$targetAlias")
+            pm.setComponentEnabledSetting(
+                targetComponent,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }
+
+        // Only disable aliases that are currently enabled to minimize PackageManager churn.
+        for (alias in otherEnabledAliases) {
             val component = ComponentName(pkg, "$pkg$alias")
             pm.setComponentEnabledSetting(
                 component,
@@ -925,13 +999,12 @@ open class MainActivity : FlutterActivity() {
         val pm = applicationContext.packageManager
         val pkg = applicationContext.packageName
         for (alias in ALL_ALIASES) {
-            val component = ComponentName(pkg, "$pkg$alias")
-            val state = pm.getComponentEnabledSetting(component)
-            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+            if (isAliasEffectivelyEnabled(pm, pkg, alias)) {
                 return alias
             }
         }
-        return ".MainActivityNormal"
+        val prefs = applicationContext.getSharedPreferences(ICON_PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_ACTIVE_ICON_ALIAS, ".MainActivityNormal") ?: ".MainActivityNormal"
     }
 
     private val calendarExecutor = Executors.newSingleThreadExecutor()
@@ -974,7 +1047,7 @@ open class MainActivity : FlutterActivity() {
             }
             TintaLiveLessonResolver.setLiveActivityEnabled(applicationContext, granted)
             if (granted) {
-                TintaLiveTickReceiver.triggerBroadcastUpdate(applicationContext)
+                TintaLiveTickReceiver.refreshAndSchedule(applicationContext)
             } else {
                 TintaLiveActivityManager.dismiss(applicationContext)
             }

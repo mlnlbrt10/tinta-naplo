@@ -7,29 +7,56 @@ import 'package:flutter/scheduler.dart';
 import '../services/token_storage_service.dart';
 
 /// Tracks visible [SnowAccumulatingCard] surfaces inside a [ChristmasSnowOverlay]
-/// and drives hit-based snow accumulation + gentle off-screen melting without
-/// triggering widget tree rebuilds during 60/120fps animation frames.
+/// and drives dual-layer parallax snowfall, scroll-velocity wind response,
+/// gentle popup-scrim slowdown, and hit-based organic card snow accumulation
+/// without triggering widget tree rebuilds during 60/120fps frames.
 class SnowAccumulationController {
-  static const int defaultBinCount = 12;
+  static const int defaultBinCount = 16;
 
   final Map<Object, SnowTargetSurface> _targets = <Object, SnowTargetSurface>{};
-  final List<_SnowflakeParticle> particles;
+  final List<SnowflakeParticle> particles;
   final Random _rng;
   final ValueNotifier<int> frameNotifier = ValueNotifier<int>(0);
 
   Size _viewportSize = Size.zero;
   int _tickCounter = 0;
 
-  SnowAccumulationController({int particleCount = 56, int seed = 42})
+  /// Speed multiplier (`1.0` normal, reduced to ~`0.36` when behind a popup scrim
+  /// so snowflakes drift gently instead of freezing mid-air).
+  double speedScale = 1.0;
+
+  /// Opacity multiplier (`1.0` normal, reduced to ~`0.55` behind a popup scrim).
+  double opacityScale = 1.0;
+
+  /// Damped vertical scroll-velocity impulse (pixels/sec) driving subtle
+  /// foreground vs background parallax during scrolling.
+  double _scrollVelocityY = 0.0;
+
+  /// Subtle time-varying ambient wind wave.
+  double _windPhase = 0.0;
+
+  SnowAccumulationController({int particleCount = 64, int seed = 42})
       : _rng = Random(seed),
-        particles = <_SnowflakeParticle>[] {
+        particles = <SnowflakeParticle>[] {
+    final bgCount = (particleCount * 0.42).round();
     for (int i = 0; i < particleCount; i++) {
-      particles.add(_SnowflakeParticle.random(_rng));
+      particles.add(
+        SnowflakeParticle.random(_rng, isBackground: i < bgCount),
+      );
     }
   }
 
   /// Exposes registered snow-collecting cards for testing & diagnostics.
   Iterable<SnowTargetSurface> get targets => _targets.values;
+
+  /// Injects a vertical scroll delta (in logical pixels) to impart gentle
+  /// depth-differentiated parallax to background and foreground snowflakes.
+  void applyScrollDelta(double deltaPixels) {
+    if (!deltaPixels.isFinite || deltaPixels == 0.0) return;
+    // Clamp impulse so fast flings feel atmospheric rather than chaotic.
+    _scrollVelocityY =
+        (_scrollVelocityY + deltaPixels * 3.4).clamp(-900.0, 900.0);
+  }
 
   /// Registers a card surface so falling snowflakes can collide with its top edge.
   SnowTargetSurface registerTarget(
@@ -81,7 +108,17 @@ class SnowAccumulationController {
     _tickCounter++;
 
     final clampedDt = dtSeconds.clamp(0.004, 0.05);
-    final refreshBounds = _tickCounter == 1 || _tickCounter % 6 == 0;
+    final effectiveDt = clampedDt * speedScale.clamp(0.1, 1.0);
+    _windPhase += effectiveDt * 0.45;
+    final globalWindX = sin(_windPhase) * 0.008 + sin(_windPhase * 2.3) * 0.004;
+
+    // Exponentially damp scroll parallax velocity smoothly back to 0.
+    final parallaxShiftPx = _scrollVelocityY * clampedDt;
+    _scrollVelocityY *= pow(0.03, clampedDt).toDouble();
+    if (_scrollVelocityY.abs() < 1.0) _scrollVelocityY = 0.0;
+
+    final refreshBounds =
+        _tickCounter == 1 || _tickCounter % 5 == 0 || parallaxShiftPx.abs() > 0.5;
 
     if (refreshBounds && overlayBox != null && overlayBox.attached) {
       for (final target in _targets.values) {
@@ -91,8 +128,8 @@ class SnowAccumulationController {
           target.isVisible = false;
           continue;
         }
-        final visible = rect.top >= -12.0 &&
-            rect.top <= viewportSize.height + 12.0 &&
+        final visible = rect.top >= -14.0 &&
+            rect.top <= viewportSize.height + 14.0 &&
             rect.right > 0 &&
             rect.left < viewportSize.width;
         target.lastOverlayRect = rect;
@@ -102,41 +139,59 @@ class SnowAccumulationController {
 
     final width = viewportSize.width;
     final height = viewportSize.height;
+    final parallaxNormY = height > 0 ? (parallaxShiftPx / height) : 0.0;
 
     for (final p in particles) {
       final prevYpx = p.y * height;
-      p.step(clampedDt);
+      final parallaxFactor = p.isBackground ? 0.14 : 0.36;
+      p.step(
+        effectiveDt,
+        globalWindX: globalWindX,
+        parallaxDeltaY: -parallaxNormY * parallaxFactor,
+      );
       final curXpx = p.x * width;
       final curYpx = p.y * height;
 
       var landed = false;
-      for (final target in _targets.values) {
-        if (!target.isVisible) continue;
-        final rect = target.lastOverlayRect;
-        if (rect == null) continue;
+      // Only crisp foreground flakes physically land & accumulate on cards
+      // while background flakes drift behind the UI for depth parallax.
+      if (!p.isBackground && speedScale > 0.5) {
+        for (final target in _targets.values) {
+          if (!target.isVisible) continue;
+          final rect = target.lastOverlayRect;
+          if (rect == null) continue;
 
-        final horizontalInset = (target.borderRadius * 0.35).clamp(4.0, 12.0);
-        final hitLeft = rect.left + horizontalInset;
-        final hitRight = rect.right - horizontalInset;
-        if (curXpx < hitLeft || curXpx > hitRight) continue;
+          final horizontalInset = (target.borderRadius * 0.48).clamp(6.0, 14.0);
+          final hitLeft = rect.left + horizontalInset;
+          final hitRight = rect.right - horizontalInset;
+          if (hitRight <= hitLeft || curXpx < hitLeft || curXpx > hitRight) {
+            continue;
+          }
 
-        final topY = rect.top;
-        // Detect top-edge crossing within the card's landing band.
-        if (prevYpx <= topY + 4.5 && curYpx >= topY - 1.5 && curYpx <= topY + 14.0) {
-          final normalizedX = ((curXpx - hitLeft) / (hitRight - hitLeft))
-              .clamp(0.0, 1.0);
-          target.depositAt(
-            normalizedX,
-            amount: 0.45 + p.radius * 0.28,
-          );
-          p.respawnAtTop(_rng);
-          landed = true;
-          break;
+          final topY = rect.top;
+          if (prevYpx <= topY + 4.5 &&
+              curYpx >= topY - 1.5 &&
+              curYpx <= topY + 14.0) {
+            final normalizedX =
+                ((curXpx - hitLeft) / (hitRight - hitLeft)).clamp(0.0, 1.0);
+            target.depositAt(
+              normalizedX,
+              amount: 0.48 + p.radius * 0.32,
+            );
+            p.respawnAtTop(_rng);
+            landed = true;
+            break;
+          }
         }
       }
 
-      if (!landed && p.y > 1.04) {
-        p.respawnAtTop(_rng);
+      if (!landed) {
+        if (p.y > 1.05) {
+          p.respawnAtTop(_rng);
+        } else if (p.y < -0.08) {
+          p.y = 1.03;
+          p.x = _rng.nextDouble();
+        }
       }
     }
 
@@ -214,22 +269,24 @@ class SnowTargetSurface {
   }
 
   /// Deposits snow at [normalizedX] (`0..1`), feathering smoothly across neighbors
-  /// to form organic, curved snow drifts rather than sharp spikes.
+  /// to form organic, rounded snow drifts that taper cleanly into card corners.
   void depositAt(double normalizedX, {required double amount}) {
     final centerIndex =
         (normalizedX.clamp(0.0, 1.0) * (binCount - 1)).round();
     const neighborWeights = <int, double>{
-      -2: 0.12,
-      -1: 0.34,
-      0: 0.62,
-      1: 0.34,
-      2: 0.12,
+      -2: 0.14,
+      -1: 0.38,
+      0: 0.64,
+      1: 0.38,
+      2: 0.14,
     };
     for (final entry in neighborWeights.entries) {
       final idx = centerIndex + entry.key;
       if (idx < 0 || idx >= binCount) continue;
-      // Taper slightly near the rounded card corners for a natural silhouette.
-      final edgeTaper = (idx == 0 || idx == binCount - 1) ? 0.62 : 1.0;
+      final t = binCount > 1 ? idx / (binCount - 1) : 0.5;
+      // Smooth sine envelope so outer corners taper organically toward 0
+      // with zero rectangular/square overhang.
+      final edgeTaper = pow(sin(pi * t).clamp(0.0, 1.0), 0.55).toDouble();
       final cap = maxCapHeight * edgeTaper;
       final next = (targetBins[idx] + amount * entry.value).clamp(0.0, cap);
       targetBins[idx] = next;
@@ -281,10 +338,11 @@ class SnowTargetSurface {
   }
 }
 
-class _SnowflakeParticle {
+class SnowflakeParticle {
   double x; // 0..1 normalized
   double y; // 0..1 normalized
-  final double depth; // 0.35 (far) .. 1.0 (near)
+  final double depth; // 0.30 (far background) .. 1.0 (near foreground)
+  final bool isBackground;
   final double radius;
   final double speedY; // normalized screen heights per second
   final double swayAmplitude; // normalized screen widths per second
@@ -292,10 +350,11 @@ class _SnowflakeParticle {
   double phase;
   final double opacity;
 
-  _SnowflakeParticle({
+  SnowflakeParticle({
     required this.x,
     required this.y,
     required this.depth,
+    required this.isBackground,
     required this.radius,
     required this.speedY,
     required this.swayAmplitude,
@@ -304,40 +363,58 @@ class _SnowflakeParticle {
     required this.opacity,
   });
 
-  factory _SnowflakeParticle.random(Random rng) {
-    // Three subtle depth planes for gentle atmospheric parallax
-    final depthRoll = rng.nextDouble();
-    final double depth;
-    if (depthRoll < 0.35) {
-      depth = 0.38 + rng.nextDouble() * 0.18; // far
-    } else if (depthRoll < 0.78) {
-      depth = 0.58 + rng.nextDouble() * 0.22; // mid
-    } else {
-      depth = 0.82 + rng.nextDouble() * 0.18; // near
+  factory SnowflakeParticle.random(Random rng, {bool? isBackground}) {
+    final bg = isBackground ?? (rng.nextDouble() < 0.42);
+    if (bg) {
+      // Background layer: larger, slower, softly blurred, low-opacity flakes
+      // drifting behind the UI cards for atmospheric parallax depth.
+      final depth = 0.30 + rng.nextDouble() * 0.28;
+      return SnowflakeParticle(
+        x: rng.nextDouble(),
+        y: rng.nextDouble(),
+        depth: depth,
+        isBackground: true,
+        radius: 2.3 + rng.nextDouble() * 1.7,
+        speedY: 0.036 + rng.nextDouble() * 0.030,
+        swayAmplitude: 0.008 + rng.nextDouble() * 0.012,
+        swayFrequency: 0.65 + rng.nextDouble() * 0.85,
+        phase: rng.nextDouble() * pi * 2,
+        opacity: 0.16 + rng.nextDouble() * 0.16,
+      );
     }
-    return _SnowflakeParticle(
+
+    // Foreground layer: smaller, sharper, faster flakes drifting in front of
+    // cards with sinusoidal wind sway and card-top landing physics.
+    final depth = 0.66 + rng.nextDouble() * 0.34;
+    return SnowflakeParticle(
       x: rng.nextDouble(),
       y: rng.nextDouble(),
       depth: depth,
-      radius: 1.05 + depth * 2.15,
-      speedY: 0.055 + depth * 0.095,
-      swayAmplitude: 0.010 + depth * 0.022,
-      swayFrequency: 0.9 + rng.nextDouble() * 1.4,
+      isBackground: false,
+      radius: 1.0 + (depth - 0.66) * 3.2,
+      speedY: 0.072 + (depth - 0.66) * 0.21,
+      swayAmplitude: 0.014 + (depth - 0.66) * 0.045,
+      swayFrequency: 1.0 + rng.nextDouble() * 1.4,
       phase: rng.nextDouble() * pi * 2,
-      opacity: 0.24 + depth * 0.56,
+      opacity: 0.38 + (depth - 0.66) * 1.15,
     );
   }
 
-  void step(double dtSeconds) {
-    y += speedY * dtSeconds;
+  void step(
+    double dtSeconds, {
+    double globalWindX = 0.0,
+    double parallaxDeltaY = 0.0,
+  }) {
+    y += speedY * dtSeconds + parallaxDeltaY;
     phase += swayFrequency * dtSeconds;
-    x += sin(phase) * swayAmplitude * dtSeconds;
-    if (x < -0.02) x = 1.02;
-    if (x > 1.02) x = -0.02;
+    x += (sin(phase) * swayAmplitude + globalWindX * (isBackground ? 0.6 : 1.15)) *
+        dtSeconds;
+    if (x < -0.03) x = 1.03;
+    if (x > 1.03) x = -0.03;
   }
 
   void respawnAtTop(Random rng) {
-    y = -0.02 - rng.nextDouble() * 0.05;
+    y = -0.03 - rng.nextDouble() * 0.05;
     x = rng.nextDouble();
     phase = rng.nextDouble() * pi * 2;
   }
@@ -361,25 +438,42 @@ class _SnowAccumulationScope extends InheritedWidget {
       oldWidget.controller != controller;
 }
 
-/// 60/120fps-optimized snowfall and card-accumulation overlay.
+class _SnowCardAncestorScope extends InheritedWidget {
+  const _SnowCardAncestorScope({required super.child});
+
+  static bool isInside(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SnowCardAncestorScope>() !=
+      null;
+
+  @override
+  bool updateShouldNotify(covariant _SnowCardAncestorScope oldWidget) => false;
+}
+
+enum _SnowDepthLayer { background, foreground }
+
+/// Dual-layer 60/120fps-optimized snowfall and card-accumulation overlay.
 ///
-/// - When [enabled] is `false`, renders [child] directly with zero ticker or
-///   paint overhead.
-/// - When [enabled] is `true`, drives a `RepaintBoundary`-isolated, non-blocking
-///   `IgnorePointer` snowfall layer that detects collisions against descendant
-///   [SnowAccumulatingCard] widgets and dynamically builds smooth snow caps on
-///   their top edges.
-/// - Automatically pauses its ticker when `TickerMode` is disabled, the route is
-///   covered, or the app enters the background.
+/// - When [enabled] is `false`, renders [backdrop] (if any) + [child] directly
+///   with zero ticker or paint overhead.
+/// - When [enabled] is `true`, renders:
+///   1. Optional [backdrop] at the very bottom.
+///   2. A softly blurred **background snow layer** behind [child] (cards).
+///   3. [child] wrapped in a scroll-parallax [NotificationListener].
+///   4. A crisp **foreground snow layer** in front of [child] whose flakes
+///      physically land on descendant [SnowAccumulatingCard] surfaces.
+/// - When a non-opaque modal/popup opens above this route, smoothly reduces
+///   speed & opacity behind the scrim instead of freezing snowflakes mid-air.
 class ChristmasSnowOverlay extends StatefulWidget {
   final bool enabled;
   final Widget child;
+  final Widget? backdrop;
   final SnowAccumulationController? controller;
 
   const ChristmasSnowOverlay({
     super.key,
     required this.enabled,
     required this.child,
+    this.backdrop,
     this.controller,
   });
 
@@ -427,14 +521,36 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
     );
   }
 
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification is ScrollUpdateNotification &&
+        notification.metrics.axis == Axis.vertical) {
+      final delta = notification.scrollDelta;
+      if (delta != null && delta != 0.0) {
+        _controller.applyScrollDelta(delta);
+      }
+    }
+    return false;
+  }
+
   void _syncTicker() {
     if (!mounted) return;
     final tickerEnabled = TickerMode.valuesOf(context).enabled;
     final routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     final appActive =
         _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
-    final shouldRun =
-        widget.enabled && tickerEnabled && routeIsCurrent && appActive;
+
+    // Keep snow gently drifting behind non-opaque popups/dialogs/sheets instead
+    // of freezing mid-air! Flutter automatically disables TickerMode when a
+    // full-screen opaque route covers this screen.
+    if (!routeIsCurrent && tickerEnabled) {
+      _controller.speedScale = 0.36;
+      _controller.opacityScale = 0.52;
+    } else {
+      _controller.speedScale = 1.0;
+      _controller.opacityScale = 1.0;
+    }
+
+    final shouldRun = widget.enabled && tickerEnabled && appActive;
 
     final ticker = _ticker;
     if (ticker == null) return;
@@ -487,7 +603,14 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
   @override
   Widget build(BuildContext context) {
     if (!widget.enabled) {
-      return widget.child;
+      if (widget.backdrop == null) return widget.child;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(child: widget.backdrop!),
+          widget.child,
+        ],
+      );
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -497,14 +620,39 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
         key: _overlayKey,
         fit: StackFit.expand,
         children: [
-          widget.child,
+          if (widget.backdrop != null) Positioned.fill(child: widget.backdrop!),
           Positioned.fill(
             child: RepaintBoundary(
               child: IgnorePointer(
                 child: CustomPaint(
+                  key: const ValueKey<String>(
+                    'christmas-snow-background-layer',
+                  ),
                   painter: _ChristmasSnowfallPainter(
                     controller: _controller,
                     isDark: isDark,
+                    layer: _SnowDepthLayer.background,
+                  ),
+                  size: Size.infinite,
+                ),
+              ),
+            ),
+          ),
+          NotificationListener<ScrollNotification>(
+            onNotification: _handleScrollNotification,
+            child: widget.child,
+          ),
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  key: const ValueKey<String>(
+                    'christmas-snow-foreground-layer',
+                  ),
+                  painter: _ChristmasSnowfallPainter(
+                    controller: _controller,
+                    isDark: isDark,
+                    layer: _SnowDepthLayer.foreground,
                   ),
                   size: Size.infinite,
                 ),
@@ -520,27 +668,40 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
 class _ChristmasSnowfallPainter extends CustomPainter {
   final SnowAccumulationController controller;
   final bool isDark;
+  final _SnowDepthLayer layer;
 
   _ChristmasSnowfallPainter({
     required this.controller,
     required this.isDark,
+    required this.layer,
   }) : super(repaint: controller.frameNotifier);
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
 
-    final baseColor = isDark ? Colors.white : const Color(0xFFD8E9F8);
+    final isBg = layer == _SnowDepthLayer.background;
+    final baseColor = isDark
+        ? (isBg ? const Color(0xFFE3F0FF) : Colors.white)
+        : (isBg ? const Color(0xFFC8DFF4) : const Color(0xFFDCECF9));
+    final opScale = controller.opacityScale.clamp(0.15, 1.0);
+
     final flakePaint = Paint()..style = PaintingStyle.fill;
+    if (isBg) {
+      flakePaint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.65);
+    }
     final glowPaint = Paint()..style = PaintingStyle.fill;
 
     for (final p in controller.particles) {
+      if (p.isBackground != isBg) continue;
       final center = Offset(p.x * size.width, p.y * size.height);
-      final alpha = isDark ? p.opacity : (p.opacity * 0.85).clamp(0.0, 0.9);
-      // Soft ambient halo on larger foreground flakes
-      if (p.depth > 0.72) {
-        glowPaint.color = baseColor.withValues(alpha: alpha * 0.24);
-        canvas.drawCircle(center, p.radius * 1.85, glowPaint);
+      final rawAlpha = isDark ? p.opacity : (p.opacity * 0.85);
+      final alpha = (rawAlpha * opScale).clamp(0.0, 0.92);
+      if (alpha <= 0.01) continue;
+
+      if (!isBg && p.depth > 0.80) {
+        glowPaint.color = baseColor.withValues(alpha: alpha * 0.22);
+        canvas.drawCircle(center, p.radius * 1.9, glowPaint);
       }
       flakePaint.color = baseColor.withValues(alpha: alpha);
       canvas.drawCircle(center, p.radius, flakePaint);
@@ -549,12 +710,14 @@ class _ChristmasSnowfallPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ChristmasSnowfallPainter oldDelegate) =>
-      oldDelegate.controller != controller || oldDelegate.isDark != isDark;
+      oldDelegate.controller != controller ||
+      oldDelegate.isDark != isDark ||
+      oldDelegate.layer != layer;
 }
 
 /// Wraps any card surface so falling snowflakes from an ancestor
-/// [ChristmasSnowOverlay] physically accumulate into an organic snow cap
-/// resting along the card's top border.
+/// [ChristmasSnowOverlay] physically accumulate into a seamlessly clipped,
+/// organic cubic-Bezier snow drift resting along the card's rounded top edge.
 ///
 /// Zero overhead when [enabled] is `false` or minimalist mode is active.
 class SnowAccumulatingCard extends StatefulWidget {
@@ -570,6 +733,11 @@ class SnowAccumulatingCard extends StatefulWidget {
     this.borderRadius = const BorderRadius.all(Radius.circular(20)),
     this.maxCapHeight = 8.5,
   });
+
+  /// Returns `true` when [context] already has an ancestor [SnowAccumulatingCard]
+  /// so nested `GlassCard` surfaces don't render duplicate overlapping snow caps.
+  static bool isInsideSnowCard(BuildContext context) =>
+      _SnowCardAncestorScope.isInside(context);
 
   @override
   State<SnowAccumulatingCard> createState() => _SnowAccumulatingCardState();
@@ -648,54 +816,61 @@ class _SnowAccumulatingCardState extends State<SnowAccumulatingCard> {
     if (!_isEffectivelyEnabled) return widget.child;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final horizontalInset = max(
-      widget.borderRadius.topLeft.x,
-      widget.borderRadius.topRight.x,
-    ).clamp(8.0, 18.0) * 0.62;
-    final capBoxHeight = widget.maxCapHeight + 6.0;
+    final capBoxHeight = widget.maxCapHeight + 10.0;
 
-    return Stack(
-      key: _cardKey,
-      clipBehavior: Clip.none,
-      children: [
-        widget.child,
-        Positioned(
-          top: -1.5,
-          left: horizontalInset,
-          right: horizontalInset,
-          height: capBoxHeight,
-          child: RepaintBoundary(
-            child: IgnorePointer(
-              child: CustomPaint(
-                key: const ValueKey<String>('snow-accumulating-cap-paint'),
-                painter: _DynamicSnowCapPainter(
-                  surface: _surface,
-                  maxCapHeight: widget.maxCapHeight,
-                  isDark: isDark,
+    return _SnowCardAncestorScope(
+      child: Stack(
+        key: _cardKey,
+        clipBehavior: Clip.none,
+        children: [
+          widget.child,
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: capBoxHeight,
+            child: ClipRRect(
+              borderRadius: BorderRadius.only(
+                topLeft: widget.borderRadius.topLeft,
+                topRight: widget.borderRadius.topRight,
+              ),
+              child: RepaintBoundary(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    key: const ValueKey<String>('snow-accumulating-cap-paint'),
+                    painter: _DynamicSnowCapPainter(
+                      surface: _surface,
+                      borderRadius: widget.borderRadius,
+                      maxCapHeight: widget.maxCapHeight,
+                      isDark: isDark,
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
 
 class _DynamicSnowCapPainter extends CustomPainter {
   final SnowTargetSurface? surface;
+  final BorderRadius borderRadius;
   final double maxCapHeight;
   final bool isDark;
 
   _DynamicSnowCapPainter({
     required this.surface,
+    required this.borderRadius,
     required this.maxCapHeight,
     required this.isDark,
   }) : super(repaint: surface?.repaintTick);
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.width <= 4 || size.height <= 0) return;
+    if (size.width <= 8 || size.height <= 0) return;
 
     final List<double> depths;
     if (surface != null) {
@@ -707,121 +882,138 @@ class _DynamicSnowCapPainter extends CustomPainter {
       if (peak < 0.15) return;
       depths = bins;
     } else {
-      // Gentle fallback silhouette when rendered standalone without an ancestor overlay.
+      // Gentle organic fallback silhouette when rendered standalone without an overlay.
       depths = const <double>[
-        1.6,
-        3.4,
-        4.8,
-        4.1,
-        5.4,
-        6.0,
-        5.1,
+        0.0,
+        1.8,
+        3.5,
         4.6,
-        5.5,
-        4.2,
-        3.0,
-        1.5,
+        5.2,
+        4.5,
+        5.6,
+        6.1,
+        5.8,
+        4.9,
+        5.4,
+        4.8,
+        3.8,
+        2.5,
+        1.3,
+        0.0,
       ];
     }
 
     final n = depths.length;
-    if (n < 2) return;
+    if (n < 3) return;
+
+    final topLeftR = borderRadius.topLeft.x.clamp(0.0, size.width * 0.45);
+    final topRightR = borderRadius.topRight.x.clamp(0.0, size.width * 0.45);
+    final cardRRect = RRect.fromRectAndCorners(
+      Rect.fromLTWH(0, 0, size.width, max(size.height * 2.5, max(topLeftR, topRightR) * 2.2)),
+      topLeft: Radius.circular(topLeftR),
+      topRight: Radius.circular(topRightR),
+    );
+
+    canvas.save();
+    canvas.clipRRect(cardRRect);
 
     final stepX = size.width / (n - 1);
-    const baselineY = 2.0;
 
-    // Build smooth organic snow drift resting on top of the card edge:
-    // top crest swells slightly upward as snow thickens, bottom skirt drapes
-    // softly over the card's upper rim.
-    final path = Path()..moveTo(0, baselineY);
+    // Build organic cubic-Bezier snow mound anchored flush to the card's top
+    // clipped RRect edge (y = 0) with smoothly draped lower skirt.
+    Path buildDriftPath(double scaleY, double offsetY) {
+      final pts = List<Offset>.generate(n, (i) {
+        final x = i * stepX;
+        final t = i / (n - 1);
+        // Smooth edge taper so snow feathers naturally along the rounded corners.
+        final cornerEase = pow(sin(pi * t).clamp(0.0, 1.0), 0.38).toDouble();
+        final d = (depths[i] * scaleY * cornerEase).clamp(0.0, maxCapHeight);
+        return Offset(x, offsetY + d);
+      });
 
-    // Upper crest curve (left -> right)
-    for (int i = 0; i < n; i++) {
-      final x = i * stepX;
-      final lift = (depths[i] * 0.24).clamp(0.0, 2.0);
-      final y = (baselineY - lift).clamp(0.0, baselineY);
-      if (i == 0) {
-        path.lineTo(x, y);
-      } else {
-        final prevX = (i - 1) * stepX;
-        final prevLift = (depths[i - 1] * 0.24).clamp(0.0, 2.0);
-        final prevY = (baselineY - prevLift).clamp(0.0, baselineY);
-        final midX = (prevX + x) * 0.5;
-        final midY = (prevY + y) * 0.5;
-        path.quadraticBezierTo(prevX, prevY, midX, midY);
-        if (i == n - 1) {
-          path.lineTo(x, y);
-        }
+      final path = Path()
+        ..moveTo(0, 0)
+        ..lineTo(size.width, 0)
+        ..lineTo(pts.last.dx, pts.last.dy);
+
+      // Smooth Catmull-Rom -> cubic Bezier lower organic snow drift (right -> left)
+      for (int i = n - 1; i > 0; i--) {
+        final p0 = pts[min(n - 1, i + 1)];
+        final p1 = pts[i];
+        final p2 = pts[i - 1];
+        final p3 = pts[max(0, i - 2)];
+        final cp1 = Offset(
+          p1.dx + (p2.dx - p0.dx) / 6.0,
+          (p1.dy + (p2.dy - p0.dy) / 6.0).clamp(0.0, size.height),
+        );
+        final cp2 = Offset(
+          p2.dx - (p3.dx - p1.dx) / 6.0,
+          (p2.dy - (p3.dy - p1.dy) / 6.0).clamp(0.0, size.height),
+        );
+        path.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, p2.dx, p2.dy);
       }
+      path.close();
+      return path;
     }
 
-    // Lower soft organic snow drape (right -> left)
-    for (int i = n - 1; i >= 0; i--) {
-      final x = i * stepX;
-      final d = depths[i].clamp(0.0, maxCapHeight);
-      final y = baselineY + d;
-      if (i == n - 1) {
-        path.lineTo(x, y);
-      } else {
-        final nextX = (i + 1) * stepX;
-        final nextY = baselineY + depths[i + 1].clamp(0.0, maxCapHeight);
-        final midX = (nextX + x) * 0.5;
-        final midY = (nextY + y) * 0.5;
-        path.quadraticBezierTo(nextX, nextY, midX, midY);
-        if (i == 0) {
-          path.lineTo(x, y);
-        }
-      }
-    }
-    path.close();
+    final mainPath = buildDriftPath(1.0, 0.8);
+    final innerHighlightPath = buildDriftPath(0.56, 0.2);
 
-    // Subtle depth shadow underneath the snow drift
+    // 1. Soft depth shadow beneath the snow drift
     final shadowPaint = Paint()
-      ..color = Colors.black.withValues(alpha: isDark ? 0.26 : 0.10)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2)
+      ..color = Colors.black.withValues(alpha: isDark ? 0.28 : 0.10)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4)
       ..style = PaintingStyle.fill;
     canvas.save();
-    canvas.translate(0, 1.3);
-    canvas.drawPath(path, shadowPaint);
+    canvas.translate(0, 1.4);
+    canvas.drawPath(mainPath, shadowPaint);
     canvas.restore();
 
-    // Soft white-to-ice-blue gradient fill
-    final fillRect = Rect.fromLTWH(0, 0, size.width, baselineY + maxCapHeight);
+    // 2. Primary multi-stop snow-white to soft ice-blue gradient fill
+    final fillRect = Rect.fromLTWH(0, 0, size.width, maxCapHeight + 2.0);
     final fillPaint = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
+        stops: const [0.0, 0.52, 1.0],
         colors: isDark
             ? const <Color>[
-                Color(0xF2FFFFFF),
-                Color(0xE6EEF7FF),
-                Color(0xD4D4E6F6),
+                Color(0xF7FFFFFF),
+                Color(0xECEBF5FF),
+                Color(0xD6C9E0F7),
               ]
             : const <Color>[
                 Color(0xFAFFFFFF),
-                Color(0xF0E6F2FC),
-                Color(0xD8CCE1F4),
+                Color(0xF0EFF7FF),
+                Color(0xDED4E6F8),
               ],
       ).createShader(fillRect)
       ..style = PaintingStyle.fill;
-    canvas.drawPath(path, fillPaint);
+    canvas.drawPath(mainPath, fillPaint);
 
-    // Subtle top frost highlight rim
-    final highlightPaint = Paint()
+    // 3. Soft secondary upper snow crest for layered organic volume
+    final crestPaint = Paint()
+      ..color = Colors.white.withValues(alpha: isDark ? 0.42 : 0.55)
+      ..style = PaintingStyle.fill;
+    canvas.drawPath(innerHighlightPath, crestPaint);
+
+    // 4. Subtle 1px curved top frost highlight strictly following the card's RRect
+    final frostHighlightPaint = Paint()
       ..color = Colors.white.withValues(alpha: isDark ? 0.72 : 0.90)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.85
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(
-      Offset(stepX * 0.5, baselineY - 0.3),
-      Offset(size.width - stepX * 0.5, baselineY - 0.3),
-      highlightPaint,
-    );
+      ..strokeWidth = 1.0
+      ..style = PaintingStyle.stroke;
+    canvas.save();
+    canvas.clipPath(mainPath);
+    canvas.drawRRect(cardRRect.deflate(0.5), frostHighlightPaint);
+    canvas.restore();
+
+    canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _DynamicSnowCapPainter oldDelegate) =>
       oldDelegate.surface != surface ||
+      oldDelegate.borderRadius != borderRadius ||
       oldDelegate.maxCapHeight != maxCapHeight ||
       oldDelegate.isDark != isDark;
 }
