@@ -70,48 +70,64 @@ class Lesson extends NameUid {
   @override
   int get id => uid.hashCode;
 
+  static String? _cleanNullableString(Object? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.toString().trim();
+    if (trimmed.isEmpty || trimmed.toLowerCase() == 'null') return null;
+    return trimmed;
+  }
+
   factory Lesson.fromJson(Map<String, dynamic> json) {
     var attachments = List<NameUid>.empty(growable: true);
     var rawAttachments = json['Csatolmanyok'];
 
-    for (var attachment in rawAttachments) {
-      attachments.add(NameUid.fromJson(attachment));
+    if (rawAttachments is List) {
+      for (var attachment in rawAttachments) {
+        if (attachment is Map) {
+          attachments.add(
+            NameUid.fromJson(Map<String, dynamic>.from(attachment)),
+          );
+        }
+      }
     }
+    final start = json.localDate('KezdetIdopont')!;
+    final end = json.localDate('VegIdopont')!;
+    final rawSubject = json['Tantargy'];
     return Lesson(
-      uid: json['Uid'],
-      date: json['Datum'],
-      start: json.localDate('KezdetIdopont')!,
-      end: json.localDate('VegIdopont')!,
-      name: json['Nev'],
-      lessonNumber: json['Oraszam'],
-      lessonSeqNumber: json['OraEvesSorszama'],
+      uid: (json['Uid'] ?? '').toString(),
+      date: (json['Datum'] ?? '').toString(),
+      start: start,
+      end: end,
+      name: (json['Nev'] ?? '').toString(),
+      lessonNumber: (json['Oraszam'] as num?)?.toInt(),
+      lessonSeqNumber: (json['OraEvesSorszama'] as num?)?.toInt(),
       classGroup: json.nameUid('OsztalyCsoport'),
-      teacher: json['TanarNeve'],
-      subject: json['Tantargy'] != null
-          ? Subject.fromJson(json['Tantargy'])
+      teacher: _cleanNullableString(json['TanarNeve']),
+      subject: rawSubject is Map
+          ? Subject.fromJson(Map<String, dynamic>.from(rawSubject))
           : null,
-      theme: json['Tema'],
-      roomName: json['TeremNeve'],
-      type: json.nameUidDesc('Tipus')!,
+      theme: _cleanNullableString(json['Tema']),
+      roomName: _cleanNullableString(json['TeremNeve']),
+      type: json.nameUidDesc('Tipus') ?? NameUidDesc.EMPTY,
       studentPresence: json.nameUidDesc('TanuloJelenlet'),
-      state: json.nameUidDesc('Allapot')!,
-      substituteTeacher: json['HelyettesTanarNeve'],
+      state: json.nameUidDesc('Allapot') ?? NameUidDesc.EMPTY,
+      substituteTeacher: _cleanNullableString(json['HelyettesTanarNeve']),
       homeworkUid: json['HaziFeladatUid'],
       taskGroupUid: json['FeladatGroupUid'],
       languageTaskGroupUid: json['NyelviFeladatGroupUid'],
       assessmentUid: json['BejelentettSzamonkeresUid'],
-      canStudentEditHomework: json['IsTanuloHaziFeladatEnabled'],
-      isHomeworkComplete: json['IsHaziFeladatMegoldva'],
+      canStudentEditHomework: json['IsTanuloHaziFeladatEnabled'] == true,
+      isHomeworkComplete: json['IsHaziFeladatMegoldva'] == true,
       attachments: attachments,
-      isDigitalLesson: json['IsDigitalisOra'],
+      isDigitalLesson: json['IsDigitalisOra'] == true,
       digitalDeviceList: json['DigitalisEszkozTipus'],
       digitalPlatformType: json['DigitalisPlatformTipus'],
       digitalSupportDeviceTypeList:
           json['DigitalisTamogatoEszkozTipusList'] != null
           ? List<String>.from(json['DigitalisTamogatoEszkozTipusList'])
           : List<String>.empty(),
-      createdAt: json.localDate('Letrehozas')!,
-      lastModifiedAt: json.localDate('UtolsoModositas')!,
+      createdAt: json.localDate('Letrehozas') ?? start,
+      lastModifiedAt: json.localDate('UtolsoModositas') ?? start,
     );
   }
 

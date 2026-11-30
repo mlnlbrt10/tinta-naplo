@@ -12,6 +12,7 @@ import 'package:tinta_naplo/providers/app_providers.dart';
 import 'package:tinta_naplo/screens/more_screen.dart';
 import 'package:tinta_naplo/services/bug_report_service.dart';
 import 'package:tinta_naplo/services/dynamic_icon_service.dart';
+import 'package:tinta_naplo/services/kreta_client.dart';
 import 'package:tinta_naplo/services/ticket_service.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
@@ -21,6 +22,7 @@ import 'package:tinta_naplo/widgets/christmas_snow_overlay.dart';
 StoredSession _fakeSession() => StoredSession(
       accessToken: 'access-token',
       refreshToken: 'refresh-token',
+      idToken: 'id-token',
       instituteCode: 'klik-test',
       expiresAt: DateTime(2027, 1, 1),
       userName: 'teszt.diak',
@@ -29,9 +31,31 @@ StoredSession _fakeSession() => StoredSession(
 Student _fakeStudent() => Student(
       uid: 'st-1',
       name: 'Nagy Anna Eszter',
-      schoolYearUid: 'sy-1',
+      addressDataList: const [],
+      bankAccount: const BankAccount(
+        accountNumber: null,
+        isReadOnly: true,
+        ownerName: null,
+        ownerType: null,
+      ),
+      birthdate: DateTime(2007, 5, 12),
+      emailAddress: null,
+      phoneNumber: null,
+      schoolYearUID: 'sy-1',
+      guardianList: const [],
       instituteName: 'Teszt Gimnázium',
       instituteCode: 'klik-test',
+      institution: Institution(
+        uid: 'inst-1',
+        shortName: 'TG',
+        customizationSettings: const CustomizationSettings(
+          delayForNotifications: 0,
+          isClassAverageVisible: true,
+          isLessonsThemeVisible: true,
+          nextServerDeployAsString: '',
+        ),
+        systemModuleList: const [],
+      ),
     );
 
 void main() {
@@ -354,6 +378,9 @@ void main() {
                     ],
             }),
             200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
           );
         }
         if (req.method == 'DELETE' && req.url.path == '/api/tickets/T-901') {

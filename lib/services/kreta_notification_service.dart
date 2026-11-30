@@ -1185,7 +1185,8 @@ class KretaNotificationService {
         _prefsProvider = prefsProvider ?? SharedPreferences.getInstance;
 
   /// Replaces `{placeholder}` tokens in [template] with [values] and tidies
-  /// up empty bullet separators cleanly.
+  /// up empty bullet separators and dangling labels cleanly, never interpolating
+  /// literal `"null"`.
   static String renderTemplate(
     String template,
     Map<String, String> values,
@@ -1193,9 +1194,26 @@ class KretaNotificationService {
     var result = template;
     for (final spec in kNotificationPlaceholders) {
       final token = spec.token;
-      final val = (values[token] ?? '').trim();
+      final val = sanitizeKretaString(values[token]);
       result = result.replaceAll(token, val);
     }
+    // Strip dangling labeled segments whose placeholder resolved to blank.
+    result = result.replaceAll(
+      RegExp(r'(?:^|\s*•\s*)Helyettesítő:\s*(?=(?:•|$))', caseSensitive: false),
+      ' • ',
+    );
+    result = result.replaceAll(
+      RegExp(r'(?:^|\s*•\s*)Terem:\s*(?=(?:•|$))', caseSensitive: false),
+      ' • ',
+    );
+    result = result.replaceAll(
+      RegExp(r'(?:^|\s*•\s*)Súly:\s*(?=(?:•|$))', caseSensitive: false),
+      ' • ',
+    );
+    result = result.replaceAll(
+      RegExp(r'(?:^|\s*•\s*)\.\s*óra(?=\s*(?:•|$))', caseSensitive: false),
+      ' • ',
+    );
     // Collapse redundant bullet separators when optional placeholders are blank.
     result = result.replaceAll(RegExp(r'\s*•\s*(?:•\s*)+'), ' • ');
     result = result.replaceAll(RegExp(r'^\s*•\s*|\s*•\s*$'), '');
@@ -1535,18 +1553,59 @@ class KretaNotificationService {
     return '${t.subjectName}_${t.date.toUtc().toIso8601String()}_${t.lessonNumber}';
   }
 
-  static String _cancelledLessonKey(Lesson l) {
-    final uid = l.uid.trim();
+  static String _lessonLocalDateYmd(DateTime start) {
+    final local = start.toLocal();
+    final y = local.year.toString().padLeft(4, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  static String _lessonIdentityBase(Lesson l) {
+    final uid = sanitizeKretaString(l.uid);
+    final dateYmd = _lessonLocalDateYmd(l.start);
+    final period = l.lessonNumber ?? 0;
+    if (uid.isNotEmpty) {
+      return '$uid::$dateYmd::p$period';
+    }
+    final subj = sanitizeKretaString(l.subject?.name ?? l.name).toLowerCase();
+    return '${dateYmd}_p${period}_$subj';
+  }
+
+  static String _legacyCancelledLessonKey(Lesson l) {
+    final uid = sanitizeKretaString(l.uid);
     if (uid.isNotEmpty) return uid;
     return '${l.start.toUtc().toIso8601String()}_${l.lessonNumber ?? ''}_${l.name}';
   }
 
-  static String _substitutionKey(Lesson l) {
-    final sub = (l.substituteTeacher ?? '').trim();
-    final uid = l.uid.trim().isNotEmpty
-        ? l.uid.trim()
+  static String _cancelledLessonKey(Lesson l) =>
+      'cancel::${_lessonIdentityBase(l)}';
+
+  static String _legacySubstitutionKey(Lesson l) {
+    final sub = validSubstituteTeacherForLesson(l) ?? '';
+    final uid = sanitizeKretaString(l.uid).isNotEmpty
+        ? sanitizeKretaString(l.uid)
         : '${l.start.toUtc().toIso8601String()}_${l.lessonNumber ?? ''}_${l.name}';
     return '$uid::$sub';
+  }
+
+  /// Canonical deduplication key: `(lessonUid / date + period + changeHash)`.
+  static String substitutionDedupeKey(Lesson l) =>
+      'sub::${_lessonIdentityBase(l)}::${computeLessonChangeHash(l)}';
+
+  static String _substitutionKey(Lesson l) => substitutionDedupeKey(l);
+
+  static bool _wasCancelledSeen(Set<String> prevIds, Lesson l) =>
+      prevIds.contains(_cancelledLessonKey(l)) ||
+      prevIds.contains(_legacyCancelledLessonKey(l));
+
+  static bool _wasSubstitutionSeen(Set<String> prevIds, Lesson l) {
+    if (prevIds.contains(_substitutionKey(l))) return true;
+    final sub = validSubstituteTeacherForLesson(l);
+    if (sub != null && sub.isNotEmpty) {
+      if (prevIds.contains(_legacySubstitutionKey(l))) return true;
+    }
+    return false;
   }
 
   static String _omissionKey(Omission o) {
@@ -1629,7 +1688,7 @@ class KretaNotificationService {
     final lessonsByKey = <String, Lesson>{};
     for (final l in [...dashboard.todaysLessons, ...?extraLessons]) {
       if (isInactivePlaceholderLesson(l)) continue;
-      lessonsByKey[_cancelledLessonKey(l)] = l;
+      lessonsByKey[_lessonIdentityBase(l)] = l;
     }
     final allLessons = lessonsByKey.values.toList();
 
@@ -1640,11 +1699,7 @@ class KretaNotificationService {
         .map(_cancelledLessonKey)
         .toSet();
     final currentSubstituted = allLessons
-        .where(
-          (l) =>
-              !isLessonCancelled(l) &&
-              (l.substituteTeacher?.trim().isNotEmpty == true),
-        )
+        .where(isLessonSubstituted)
         .map(_substitutionKey)
         .toSet();
     final currentLateIds = <String>{};
@@ -1803,23 +1858,23 @@ class KretaNotificationService {
         for (final l in allLessons) {
           if (!isLessonCancelled(l)) continue;
           if (!l.end.toLocal().isAfter(effectiveNow)) continue;
-          final key = _cancelledLessonKey(l);
-          if (prev.cancelledLessonIds.contains(key)) continue;
-          final rawSubj = l.subject?.name ?? l.name;
+          if (_wasCancelledSeen(prev.cancelledLessonIds, l)) continue;
+          final rawSubj = sanitizeKretaString(l.subject?.name ?? l.name);
+          final safeSubj = rawSubj.isEmpty ? 'Tanóra' : rawSubj;
           final subject = profilePrefs != null
-              ? profilePrefs.resolveSubjectName(rawSubj, l.subject?.uid)
-              : rawSubj;
+              ? profilePrefs.resolveSubjectName(safeSubj, l.subject?.uid)
+              : safeSubj;
           final teacher = profilePrefs != null
               ? profilePrefs.resolveTeacherName(l.teacher)
-              : (l.teacher ?? '');
+              : sanitizeKretaString(l.teacher);
           final values = <String, String>{
             '{subject}': subject,
             '{grade}': '',
             '{weight}': '',
             '{teacher}': teacher,
-            '{room}': (l.roomName ?? '').trim(),
+            '{room}': sanitizeKretaString(l.roomName),
             '{date}': dateFmt.format(l.start.toLocal()),
-            '{topic}': (l.theme ?? '').trim(),
+            '{topic}': sanitizeKretaString(l.theme),
             '{substitute_teacher}': '',
             '{lesson_number}':
                 l.lessonNumber != null ? '${l.lessonNumber}' : '',
@@ -1830,7 +1885,7 @@ class KretaNotificationService {
             notificationId: nextId++,
             category: KretaNotificationCategory.cancelledLesson,
             title: title.isEmpty ? 'Elmaradt óra: $subject' : title,
-            body: body,
+            body: body.isEmpty ? 'Elmaradt óra' : body,
           );
           triggered.add(item);
           await showNotification(
@@ -1846,30 +1901,31 @@ class KretaNotificationService {
           config.forCategory(KretaNotificationCategory.substitution);
       if (subCfg.enabled) {
         for (final l in allLessons) {
-          if (isLessonCancelled(l)) continue;
+          if (!isLessonSubstituted(l)) continue;
           if (!l.end.toLocal().isAfter(effectiveNow)) continue;
-          final subTeacherRaw = l.substituteTeacher?.trim() ?? '';
-          if (subTeacherRaw.isEmpty) continue;
-          final key = _substitutionKey(l);
-          if (prev.substitutedLessonIds.contains(key)) continue;
-          final rawSubj = l.subject?.name ?? l.name;
+          if (_wasSubstitutionSeen(prev.substitutedLessonIds, l)) continue;
+          final subTeacherRaw = validSubstituteTeacherForLesson(l) ?? '';
+          final rawSubj = sanitizeKretaString(l.subject?.name ?? l.name);
+          final safeSubj = rawSubj.isEmpty ? 'Tanóra' : rawSubj;
           final subject = profilePrefs != null
-              ? profilePrefs.resolveSubjectName(rawSubj, l.subject?.uid)
-              : rawSubj;
+              ? profilePrefs.resolveSubjectName(safeSubj, l.subject?.uid)
+              : safeSubj;
           final teacher = profilePrefs != null
               ? profilePrefs.resolveTeacherName(l.teacher)
-              : (l.teacher ?? '');
-          final subTeacher = profilePrefs != null
-              ? profilePrefs.resolveTeacherName(subTeacherRaw)
-              : subTeacherRaw;
+              : sanitizeKretaString(l.teacher);
+          final subTeacher = subTeacherRaw.isEmpty
+              ? ''
+              : (profilePrefs != null
+                  ? profilePrefs.resolveTeacherName(subTeacherRaw)
+                  : subTeacherRaw);
           final values = <String, String>{
             '{subject}': subject,
             '{grade}': '',
             '{weight}': '',
             '{teacher}': teacher,
-            '{room}': (l.roomName ?? '').trim(),
+            '{room}': sanitizeKretaString(l.roomName),
             '{date}': dateFmt.format(l.start.toLocal()),
-            '{topic}': (l.theme ?? '').trim(),
+            '{topic}': sanitizeKretaString(l.theme),
             '{substitute_teacher}': subTeacher,
             '{lesson_number}':
                 l.lessonNumber != null ? '${l.lessonNumber}' : '',
@@ -1900,9 +1956,13 @@ class KretaNotificationService {
             if (!OmissionsSummary.isTardiness(o)) continue;
             final key = _omissionKey(o);
             if (prev.lateArrivalIds.contains(key)) continue;
+            final rawSubj = sanitizeKretaString(o.subject.name);
+            final safeSubj = rawSubj.isEmpty
+                ? Omission.unknownSubjectName
+                : rawSubj;
             final subject = profilePrefs != null
-                ? profilePrefs.resolveSubjectName(o.subject.name, o.subject.uid)
-                : o.subject.name;
+                ? profilePrefs.resolveSubjectName(safeSubj, o.subject.uid)
+                : safeSubj;
             final teacher = profilePrefs != null
                 ? profilePrefs.resolveTeacherName(o.teacher)
                 : o.teacher;
@@ -1955,9 +2015,13 @@ class KretaNotificationService {
             if (OmissionsSummary.isTardiness(o)) continue;
             final key = _omissionKey(o);
             if (prev.absenceIds.contains(key)) continue;
+            final rawSubj = sanitizeKretaString(o.subject.name);
+            final safeSubj = rawSubj.isEmpty
+                ? Omission.unknownSubjectName
+                : rawSubj;
             final subject = profilePrefs != null
-                ? profilePrefs.resolveSubjectName(o.subject.name, o.subject.uid)
-                : o.subject.name;
+                ? profilePrefs.resolveSubjectName(safeSubj, o.subject.uid)
+                : safeSubj;
             final teacher = profilePrefs != null
                 ? profilePrefs.resolveTeacherName(o.teacher)
                 : o.teacher;
@@ -2066,7 +2130,9 @@ class KretaNotificationService {
         ...currentCancelled,
       },
       substitutedLessonIds: <String>{
-        ...prev.substitutedLessonIds,
+        ...prev.substitutedLessonIds.where(
+          (id) => !id.toLowerCase().endsWith('::null'),
+        ),
         ...currentSubstituted,
       },
       lateArrivalIds: <String>{...prev.lateArrivalIds, ...currentLateIds},
@@ -2136,9 +2202,13 @@ class KretaNotificationService {
             if (!OmissionsSummary.isTardiness(o)) continue;
             final key = _omissionKey(o);
             if (prev.lateArrivalIds.contains(key)) continue;
+            final rawSubj = sanitizeKretaString(o.subject.name);
+            final safeSubj = rawSubj.isEmpty
+                ? Omission.unknownSubjectName
+                : rawSubj;
             final subject = profilePrefs != null
-                ? profilePrefs.resolveSubjectName(o.subject.name, o.subject.uid)
-                : o.subject.name;
+                ? profilePrefs.resolveSubjectName(safeSubj, o.subject.uid)
+                : safeSubj;
             final teacher = profilePrefs != null
                 ? profilePrefs.resolveTeacherName(o.teacher)
                 : o.teacher;
@@ -2188,9 +2258,13 @@ class KretaNotificationService {
             if (OmissionsSummary.isTardiness(o)) continue;
             final key = _omissionKey(o);
             if (prev.absenceIds.contains(key)) continue;
+            final rawSubj = sanitizeKretaString(o.subject.name);
+            final safeSubj = rawSubj.isEmpty
+                ? Omission.unknownSubjectName
+                : rawSubj;
             final subject = profilePrefs != null
-                ? profilePrefs.resolveSubjectName(o.subject.name, o.subject.uid)
-                : o.subject.name;
+                ? profilePrefs.resolveSubjectName(safeSubj, o.subject.uid)
+                : safeSubj;
             final teacher = profilePrefs != null
                 ? profilePrefs.resolveTeacherName(o.teacher)
                 : o.teacher;

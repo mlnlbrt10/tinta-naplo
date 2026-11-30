@@ -32,13 +32,16 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   shaders:
-    - shaders/liquid_glass.frag
+    - shaders/apple_liquid_glass.frag
   assets:
     - assets/data/useless_fun_facts.json
     - assets/images/tinta_icon.png
     - assets/images/tinta_icon_classic.png
     - assets/images/icon_christmas.png
     - assets/images/icon_christmas_oled.png
+    - assets/icons/icon_christmas_cookies_oled.png
+    - assets/icons/icon_christmas_cookies_red.png
+    - assets/icons/icon_christmas_lights.png
     - assets/images/fityma-icon.png
     - assets/images/showcase/showcase_home.webp
     - assets/images/showcase/showcase_timetable.webp

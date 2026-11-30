@@ -30,30 +30,58 @@ class Omission extends UidObj {
     this.classGroup,
   });
 
+  static const String unknownSubjectName = 'Egyéb / Ismeretlen tantárgy';
+
+  static String _cleanString(Object? raw) {
+    if (raw == null) return '';
+    final trimmed = raw.toString().trim();
+    if (trimmed.isEmpty) return '';
+    final lower = trimmed.toLowerCase();
+    if (lower == 'null' || lower == 'undefined') return '';
+    return trimmed;
+  }
+
   factory Omission.fromJson(Map<String, dynamic> json) {
     final rawSubject = json['Tantargy'];
-    final subject = rawSubject is Map<String, dynamic>
-        ? Subject.fromJson(rawSubject)
-        : Subject(
-            uid: '',
-            name: (json['TantargyNev'] ?? 'Tanóra').toString(),
-            category: NameUidDesc(uid: '', name: '', description: ''),
-            sortIndex: 0,
-          );
+    final Subject subject;
+    if (rawSubject is Map) {
+      final parsed = Subject.fromJson(Map<String, dynamic>.from(rawSubject));
+      final cleanUid = _cleanString(parsed.uid);
+      final cleanName = _cleanString(parsed.name);
+      final fallbackName = _cleanString(json['TantargyNev'] ?? json['TantargyNeve']);
+      final resolvedName = cleanName.isNotEmpty
+          ? cleanName
+          : (fallbackName.isNotEmpty ? fallbackName : unknownSubjectName);
+      subject = Subject(
+        uid: cleanUid,
+        name: resolvedName,
+        category: parsed.category,
+        sortIndex: parsed.sortIndex,
+      );
+    } else {
+      final fallbackName = _cleanString(json['TantargyNev'] ?? json['TantargyNeve']);
+      subject = Subject(
+        uid: '',
+        name: fallbackName.isNotEmpty ? fallbackName : unknownSubjectName,
+        category: NameUidDesc(uid: '', name: '', description: ''),
+        sortIndex: 0,
+      );
+    }
+    final rawOra = json['Ora'];
     return Omission(
-      uid: (json['Uid'] ?? '').toString(),
+      uid: _cleanString(json['Uid']),
       subject: subject,
-      lesson: json['Ora'] is Map<String, dynamic>
-          ? OmittedLesson.fromJson(json['Ora'] as Map<String, dynamic>)
+      lesson: rawOra is Map
+          ? OmittedLesson.fromJson(Map<String, dynamic>.from(rawOra))
           : null,
       date: json.localDate('Datum') ?? DateTime.now(),
-      teacher: (json['RogzitoTanarNeve'] ?? '').toString(),
+      teacher: _cleanString(json['RogzitoTanarNeve']),
       type: json.nameUidDesc('Tipus'),
       mode: json.nameUidDesc('Mod'),
       lateForMin: (json['KesesPercben'] as num?)?.toInt(),
       createdAt: json.localDate('KeszitesDatuma') ?? DateTime.now(),
       state: OmissionState.fromString(
-        (json['IgazolasAllapota'] ?? '').toString(),
+        _cleanString(json['IgazolasAllapota']),
       ),
       proofType: json.nameUidDesc('IgazolasTipusa'),
       classGroup: json.uid('OsztalyCsoport'),

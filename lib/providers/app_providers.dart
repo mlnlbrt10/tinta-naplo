@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:kreta_api/kreta_api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/dynamic_icon_service.dart';
 import '../services/menetrend_service.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
@@ -24,6 +25,8 @@ class SettingsProvider extends ChangeNotifier {
   Set<String> _completedHomeworkIds;
   Set<String> _acknowledgedGradeIds = <String>{};
   Set<String> _glowingGradeIds = <String>{};
+  int _prefsVersion = 0;
+  int _completedHomeworkVersion = 0;
   bool _acknowledgedGradesInitialized = false;
   bool _gradePrefsLoaded = false;
   Future<void>? _gradePrefsLoadFuture;
@@ -41,9 +44,10 @@ class SettingsProvider extends ChangeNotifier {
   }
 
   UserProfilePrefs get prefs => _prefs.effectiveForPlatform();
+  int get prefsVersion => _prefsVersion;
+  int get completedHomeworkVersion => _completedHomeworkVersion;
   bool get demoModeEnabled => prefs.demoModeEnabled;
   bool get minimalistModeEnabled => prefs.minimalistModeEnabled;
-  bool get realLiquidGlassEnabled => prefs.realLiquidGlassEnabled;
   bool get funGreetingsEnabled => prefs.funGreetingsEnabled;
   bool get christmasModeEnabled => prefs.christmasModeEnabled;
   String get activeAppIconAsset => prefs.activeAppIconAsset;
@@ -235,18 +239,35 @@ class SettingsProvider extends ChangeNotifier {
     final seasonal = loaded.applySeasonalChristmasDefault(now: now);
     final normalizedLoaded = seasonal.effectiveForPlatform();
     _prefs = normalizedLoaded;
+    _prefsVersion++;
     if (completed.isNotEmpty) {
       _completedHomeworkIds = completed;
+      _completedHomeworkVersion++;
     }
     UserProfilePrefs.syncActiveGlobals(normalizedLoaded);
     _safeNotifyListeners();
     return normalizedLoaded;
   }
 
-  /// Toggles Christmas Mode on or off and persists the explicit user choice so
-  /// seasonal December auto-enable never overrides an explicit opt-out.
+  /// Toggles the experimental Kyant0/AndroidLiquidGlass optical refraction
+  /// fragment shader (`ui.ImageFilter.shader`) on floating chrome.
+  Future<void> setDevRealLiquidGlassEnabled(bool enabled) async {
+    final next = prefs.withDevRealLiquidGlassEnabled(enabled);
+    await updatePrefs(next);
+  }
+
+  /// Toggles Christmas Mode on or off, persists the explicit user choice so
+  /// seasonal December auto-enable never overrides an explicit opt-out, and
+  /// automatically switches/restores the native app icon.
   Future<void> setChristmasMode(bool enabled) async {
-    await update(prefs.withChristmasMode(enabled, userExplicit: true));
+    final next = prefs.withChristmasMode(enabled, userExplicit: true);
+    await updatePrefs(next);
+    unawaited(
+      DynamicIconService.syncIconWithPrefs(
+        next,
+        mode: enabled ? 'christmas_auto' : 'manual',
+      ).catchError((_) {}),
+    );
   }
 
   @override
@@ -265,6 +286,7 @@ class SettingsProvider extends ChangeNotifier {
     if (!changed) return Future<void>.value();
 
     _completedHomeworkIds = next;
+    _completedHomeworkVersion++;
     notifyListeners();
 
     final queued = _saveQueue.then((_) async {
@@ -300,6 +322,7 @@ class SettingsProvider extends ChangeNotifier {
     }
     if (!changed) return;
     _completedHomeworkIds = next;
+    _completedHomeworkVersion++;
     notifyListeners();
 
     final queued = _saveQueue.then((_) async {
@@ -314,6 +337,7 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> updatePrefs(UserProfilePrefs nextPrefs) {
     final normalized = nextPrefs.effectiveForPlatform();
     _prefs = normalized;
+    _prefsVersion++;
     UserProfilePrefs.syncActiveGlobals(normalized);
     notifyListeners();
 
@@ -382,7 +406,6 @@ class ThemeProvider extends ChangeNotifier {
       _snapshot.backgroundPreset == 'pure_oled';
   bool get liquidGlassEnabled => _snapshot.liquidGlassEnabled;
   bool get hasSoftBlur => liquidGlassEnabled;
-  bool get realLiquidGlassEnabled => _snapshot.realLiquidGlassEnabled;
   LiquidGlassMode get liquidGlassMode => _snapshot.liquidGlassMode;
   AnimatedBackdropPreset get animatedBackdropPreset =>
       _snapshot.animatedBackdropPreset;
@@ -431,7 +454,6 @@ class _ThemeSnapshot {
   final String appIconPreset;
   final String backgroundPreset;
   final bool liquidGlassEnabled;
-  final bool realLiquidGlassEnabled;
   final LiquidGlassMode liquidGlassMode;
   final bool hasCustomBackdrop;
   final String? customBackdropPath;
@@ -458,7 +480,6 @@ class _ThemeSnapshot {
     required this.appIconPreset,
     required this.backgroundPreset,
     required this.liquidGlassEnabled,
-    required this.realLiquidGlassEnabled,
     required this.liquidGlassMode,
     required this.hasCustomBackdrop,
     required this.customBackdropPath,
@@ -483,7 +504,6 @@ class _ThemeSnapshot {
         appIconPreset: p.appIconPreset,
         backgroundPreset: p.backgroundPreset,
         liquidGlassEnabled: p.liquidGlassEnabled,
-        realLiquidGlassEnabled: p.realLiquidGlassEnabled,
         liquidGlassMode: p.liquidGlassMode,
         hasCustomBackdrop: p.hasCustomBackdrop,
         customBackdropPath: p.customBackdropPath,
@@ -511,7 +531,6 @@ class _ThemeSnapshot {
         other.appIconPreset == appIconPreset &&
         other.backgroundPreset == backgroundPreset &&
         other.liquidGlassEnabled == liquidGlassEnabled &&
-        other.realLiquidGlassEnabled == realLiquidGlassEnabled &&
         other.liquidGlassMode == liquidGlassMode &&
         other.hasCustomBackdrop == hasCustomBackdrop &&
         other.customBackdropPath == customBackdropPath &&
@@ -537,7 +556,6 @@ class _ThemeSnapshot {
         appIconPreset,
         backgroundPreset,
         liquidGlassEnabled,
-        realLiquidGlassEnabled,
         liquidGlassMode,
         hasCustomBackdrop,
         customBackdropPath,
@@ -946,4 +964,66 @@ class AppProvidersScope extends InheritedWidget {
       settings != oldWidget.settings ||
       theme != oldWidget.theme ||
       commute != oldWidget.commute;
+}
+
+/// Fine-grained selector widget for [Listenable] providers (analogous to
+/// `.select(...)`), rebuilding ONLY when [selector] produces a value distinct
+/// from the previous snapshot.
+class ProviderSelector<T extends Listenable, S> extends StatefulWidget {
+  final T listenable;
+  final S Function(T provider) selector;
+  final Widget Function(BuildContext context, S value, Widget? child) builder;
+  final Widget? child;
+
+  const ProviderSelector({
+    super.key,
+    required this.listenable,
+    required this.selector,
+    required this.builder,
+    this.child,
+  });
+
+  @override
+  State<ProviderSelector<T, S>> createState() => _ProviderSelectorState<T, S>();
+}
+
+class _ProviderSelectorState<T extends Listenable, S>
+    extends State<ProviderSelector<T, S>> {
+  late S _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.selector(widget.listenable);
+    widget.listenable.addListener(_handleChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ProviderSelector<T, S> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.listenable != widget.listenable) {
+      oldWidget.listenable.removeListener(_handleChanged);
+      widget.listenable.addListener(_handleChanged);
+    }
+    _selected = widget.selector(widget.listenable);
+  }
+
+  void _handleChanged() {
+    if (!mounted) return;
+    final next = widget.selector(widget.listenable);
+    if (next != _selected) {
+      setState(() => _selected = next);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.listenable.removeListener(_handleChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return widget.builder(context, _selected, widget.child);
+  }
 }

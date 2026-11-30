@@ -291,7 +291,7 @@ class OledTheme {
     final effective = prefs.effectiveForPlatform();
     if (brightness != Brightness.dark) return false;
     if (effective.themeStyle != AppThemeStyle.oledPureBlack) return false;
-    if (effective.liquidGlassEnabled || effective.realLiquidGlassEnabled) {
+    if (effective.liquidGlassEnabled) {
       return false;
     }
     if (effective.uwuModeEnabled || effective.customSkinConfig.enabled) {
@@ -380,42 +380,31 @@ class OledTheme {
     return color;
   }
 
-  /// Resolves an adaptive translucent tint color for real optical shader glass
-  /// surfaces on OLED dark (`#0D0D0F`) and Light mode while preserving
-  /// WCAG-compliant foreground contrast.
-  static Color realLiquidGlassTintForTheme(
-    ThemeData theme, {
-    Color? overrideTint,
-    double opacityScale = 0.9,
-    bool highContrast = false,
-  }) {
-    final isDark = theme.brightness == Brightness.dark;
-    final clampedOpacity = opacityScale.clamp(0.0, 1.0);
-    if (overrideTint != null) {
-      final baseAlpha = highContrast
-          ? overrideTint.a.clamp(0.68, 0.92)
-          : (isDark
-              ? (0.18 + clampedOpacity * 0.44).clamp(0.18, 0.68)
-              : (0.28 + clampedOpacity * 0.48).clamp(0.28, 0.80));
-      return overrideTint.withValues(alpha: baseAlpha);
-    }
-    if (isDark) {
-      final alpha = highContrast
-          ? 0.82
-          : (0.22 + clampedOpacity * 0.42).clamp(0.22, 0.68);
-      return const Color(0xFF0D0D0F).withValues(alpha: alpha);
-    }
-    final alpha = highContrast
-        ? 0.88
-        : (0.52 + clampedOpacity * 0.28).clamp(0.52, 0.84);
-    return Colors.white.withValues(alpha: alpha);
-  }
-
-  /// Returns a deeper, richer saturation variant of [base] when rendered on
-  /// Light Mode white cards so status/grade/exam badges stay crisp and legible.
+  /// Returns a crisp, high-contrast foreground variant of [base] adapted for
+  /// both Dark/OLED/Christmas/LiquidGlass and Light Mode surfaces:
+  /// - Dark mode: boosts luminance & saturation of deep grade/exam tones so
+  ///   grades (`1`–`5`) and exam badges stand out cleanly without muddy blending.
+  /// - Light mode: deepens saturation & lowers lightness so badges remain vivid
+  ///   on bright white surfaces.
   static Color semanticForeground(Color base, Brightness brightness) {
-    if (brightness == Brightness.dark) return base;
     final hsl = HSLColor.fromColor(base);
+    if (brightness == Brightness.dark) {
+      if (hsl.saturation < 0.14) {
+        return hsl
+            .withLightness(hsl.lightness.clamp(0.76, 0.90))
+            .toColor();
+      }
+      final liftedLightness = hsl.lightness < 0.64
+          ? (0.64 + (hsl.lightness * 0.18)).clamp(0.64, 0.78)
+          : hsl.lightness.clamp(0.64, 0.80);
+      final boostedSaturation =
+          (hsl.saturation < 0.68 ? hsl.saturation + 0.14 : hsl.saturation)
+              .clamp(0.58, 0.96);
+      return hsl
+          .withLightness(liftedLightness)
+          .withSaturation(boostedSaturation)
+          .toColor();
+    }
     return hsl
         .withLightness((hsl.lightness * 0.72).clamp(0.24, 0.42))
         .withSaturation((hsl.saturation * 1.15).clamp(0.0, 1.0))
@@ -423,12 +412,21 @@ class OledTheme {
   }
 
   static Color semanticBadgeBg(Color base, Brightness brightness) =>
-      base.withValues(alpha: brightness == Brightness.dark ? 0.16 : 0.13);
+      brightness == Brightness.dark
+          ? semanticForeground(base, brightness).withValues(alpha: 0.22)
+          : base.withValues(alpha: 0.15);
 
   static Color semanticBadgeBorder(Color base, Brightness brightness) =>
       brightness == Brightness.dark
-          ? base.withValues(alpha: 0.28)
-          : semanticForeground(base, brightness).withValues(alpha: 0.26);
+          ? semanticForeground(base, brightness).withValues(alpha: 0.42)
+          : semanticForeground(base, brightness).withValues(alpha: 0.30);
+
+  /// High-contrast warm amber accent for announced Exams (`Számonkérések`)
+  /// across OLED dark, Christmas, Material 3, and Liquid Glass surfaces.
+  static Color examAccentColor(Brightness brightness) =>
+      brightness == Brightness.dark
+          ? const Color(0xFFFFB74D)
+          : const Color(0xFFD97706);
 
   /// Green foreground for excused (`Igazolt`) absences & late arrivals.
   static Color omissionExcusedColor(Brightness brightness) =>

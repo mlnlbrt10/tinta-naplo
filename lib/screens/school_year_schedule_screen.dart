@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
@@ -16,13 +17,14 @@ import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
-import '../widgets/real_liquid_glass_surface.dart';
+import '../widgets/liquid_glass_lens.dart';
+import '../widgets/tinta_pull_to_refresh.dart';
 import '../widgets/tinta_toast.dart';
 
 enum _ScheduleFilter {
   all('Összes', 'all'),
-  school('Iskolai programok', 'school'),
-  national('Szünetek / Munkanapok', 'national');
+  breaks('Szünetek', 'breaks'),
+  academic('Időszakok / Vizsgák', 'academic');
 
   final String label;
   final String keySuffix;
@@ -30,17 +32,40 @@ enum _ScheduleFilter {
 
   bool matches(SchoolYearEvent e) => switch (this) {
         _ScheduleFilter.all => true,
-        _ScheduleFilter.school => e.isSchoolSpecific,
-        _ScheduleFilter.national => !e.isSchoolSpecific ||
-            e.type == SchoolYearEventType.schoolBreak ||
-            e.type == SchoolYearEventType.nationalHoliday ||
-            e.type == SchoolYearEventType.workingSaturday,
+        _ScheduleFilter.breaks =>
+          e.category == SchoolYearEventCategory.szunetek ||
+              e.type == SchoolYearEventType.schoolBreak ||
+              e.type == SchoolYearEventType.nationalHoliday,
+        _ScheduleFilter.academic =>
+          e.isSchoolSpecific ||
+              e.category == SchoolYearEventCategory.vizsgakErettsegi ||
+              e.category == SchoolYearEventCategory.munkanapAthelyezesek ||
+              e.category == SchoolYearEventCategory.tanitasNelkuliNapok ||
+              e.category == SchoolYearEventCategory.iskolaiProgramok ||
+              e.category == SchoolYearEventCategory.szuloiFogadoora ||
+              e.type == SchoolYearEventType.workingSaturday ||
+              e.type == SchoolYearEventType.specialDay,
       };
 }
 
-/// Clean "Tanév rendje" viewer accessible from the Profile sheet showing school
-/// breaks, national holidays, working Saturdays, countdowns, manual refresh,
-/// school website URL override, and custom day entries.
+class _TermProgressSnapshot {
+  final String termLabel;
+  final double termProgress;
+  final double yearProgress;
+  final DateTime firstTermEnd;
+
+  const _TermProgressSnapshot({
+    required this.termLabel,
+    required this.termProgress,
+    required this.yearProgress,
+    required this.firstTermEnd,
+  });
+}
+
+/// Clean, scannable "Tanév rendje" viewer accessible from the Profile sheet
+/// featuring a hero countdown + semester progress card, segmented filters,
+/// chronological I./II. félév timeline cards, full-viewport pull-to-refresh,
+/// school website URL override, and custom event management.
 class SchoolYearScheduleScreen extends StatefulWidget {
   final Student? student;
   final String instituteCode;
@@ -63,6 +88,22 @@ class SchoolYearScheduleScreen extends StatefulWidget {
 }
 
 class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
+  static const List<String> _huShortMonths = <String>[
+    '',
+    'JAN',
+    'FEB',
+    'MÁR',
+    'ÁPR',
+    'MÁJ',
+    'JÚN',
+    'JÚL',
+    'AUG',
+    'SZE',
+    'OKT',
+    'NOV',
+    'DEC',
+  ];
+
   SchoolYearScheduleService get _service =>
       widget.scheduleService ?? SchoolYearScheduleService.instance;
 
@@ -76,45 +117,13 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
   Set<SchoolYearEventCategory> _hiddenCategories = <SchoolYearEventCategory>{};
   bool _loading = true;
   bool _refreshing = false;
+  bool _pastEventsExpanded = false;
   _ScheduleFilter _selectedFilter = _ScheduleFilter.all;
-  late final PageController _filterPageController =
-      PageController(initialPage: 0);
-  bool _isAnimatingFilterPage = false;
-  int _filterPageAnimEpoch = 0;
 
-  @override
-  void dispose() {
-    _filterPageController.dispose();
-    super.dispose();
-  }
-
-  void _selectFilter(_ScheduleFilter next, {bool animatePage = true}) {
-    if (_selectedFilter != next) {
-      setState(() => _selectedFilter = next);
-    }
-    if (animatePage && _filterPageController.hasClients) {
-      final target = _ScheduleFilter.values.indexOf(next).clamp(
-            0,
-            _ScheduleFilter.values.length - 1,
-          );
-      final cur = _filterPageController.page?.round() ?? target;
-      if (cur != target) {
-        final epoch = ++_filterPageAnimEpoch;
-        _isAnimatingFilterPage = true;
-        _filterPageController
-            .animateToPage(
-              target,
-              duration: const Duration(milliseconds: 280),
-              curve: Curves.easeOutCubic,
-            )
-            .whenComplete(() {
-          if (!mounted || epoch != _filterPageAnimEpoch) return;
-          if (_isAnimatingFilterPage) {
-            setState(() => _isAnimatingFilterPage = false);
-          }
-        });
-      }
-    }
+  void _selectFilter(_ScheduleFilter next) {
+    if (_selectedFilter == next) return;
+    HapticFeedback.selectionClick();
+    setState(() => _selectedFilter = next);
   }
 
   DateTime _now() => widget.clock?.call() ?? DateTime.now();
@@ -567,6 +576,189 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     return '$s – $e (${event.durationDays} nap)';
   }
 
+  _TermProgressSnapshot _computeTermProgress(
+    SchoolYearSchedule schedule,
+    DateTime now,
+  ) {
+    final localNow = DateUtils.dateOnly(now.toLocal());
+    final parts = schedule.schoolYearLabel.split('/');
+    final startYear = int.tryParse(parts.first) ??
+        SchoolYearScheduleService.resolveSchoolYearStart(localNow);
+    final yearStart = DateTime(startYear, 9, 1);
+    DateTime firstTermEnd = DateTime(startYear + 1, 1, 23);
+    DateTime yearEnd = DateTime(startYear + 1, 6, 15);
+
+    for (final ev in schedule.events) {
+      final lower = ev.title.toLowerCase();
+      if ((lower.contains('félév') || lower.contains('felev')) &&
+          (lower.contains('vége') ||
+              lower.contains('vege') ||
+              lower.contains('zár') ||
+              lower.contains('zar')) &&
+          ev.endDate.month == 1) {
+        firstTermEnd = DateUtils.dateOnly(ev.endDate.toLocal());
+      } else if ((lower.contains('utolsó tanítási') ||
+              lower.contains('utolso tanitasi') ||
+              lower.contains('tanév vége') ||
+              lower.contains('tanev vege')) &&
+          ev.endDate.month == 6) {
+        yearEnd = DateUtils.dateOnly(ev.endDate.toLocal());
+      }
+    }
+
+    final isFirstTerm = !localNow.isAfter(firstTermEnd);
+    final termStart =
+        isFirstTerm ? yearStart : firstTermEnd.add(const Duration(days: 1));
+    final termEnd = isFirstTerm ? firstTermEnd : yearEnd;
+
+    double ratio(DateTime start, DateTime end) {
+      if (!localNow.isAfter(start)) return 0.0;
+      if (!localNow.isBefore(end)) return 1.0;
+      final span = end.difference(start).inDays;
+      if (span <= 0) return 0.0;
+      return (localNow.difference(start).inDays / span).clamp(0.0, 1.0);
+    }
+
+    return _TermProgressSnapshot(
+      termLabel: isFirstTerm ? 'I. félév' : 'II. félév',
+      termProgress: ratio(termStart, termEnd),
+      yearProgress: schedule.schoolYearProgress(localNow),
+      firstTermEnd: firstTermEnd,
+    );
+  }
+
+  String _monthAbbr(DateTime dt) =>
+      _huShortMonths[dt.toLocal().month.clamp(1, 12)];
+
+  String _formatDatePillSemantics(SchoolYearEvent event) {
+    final s = event.startDate.toLocal();
+    final e = event.endDate.toLocal();
+    if (DateUtils.dateOnly(s) == DateUtils.dateOnly(e)) {
+      return '${_monthAbbr(s)} ${s.day}';
+    }
+    if (s.month == e.month) {
+      return '${_monthAbbr(s)} ${s.day} – ${e.day}';
+    }
+    return '${_monthAbbr(s)} ${s.day} – ${_monthAbbr(e)} ${e.day}';
+  }
+
+  Future<void> _openCategoryFilterSheet(
+    List<SchoolYearEventCategory> categories,
+    UserProfilePrefs prefs,
+  ) async {
+    HapticFeedback.lightImpact();
+    await showFloatingGlassSheet<void>(
+      context: context,
+      prefs: prefs,
+      barrierColor: resolveSoftBlurBarrierColor(context, prefs: prefs),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (innerCtx, setSheetState) {
+            final theme = Theme.of(innerCtx);
+            final scheme = theme.colorScheme;
+            final uwuOn = prefs.uwuModeEnabled;
+            final closeMode = prefs.modalCloseMode;
+            return ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 520,
+                maxHeight: MediaQuery.sizeOf(innerCtx).height * 0.78,
+              ),
+              child: FrostedBottomSheetSurface(
+                key: const ValueKey<String>('school-year-categories-sheet'),
+                prefs: prefs,
+                showDragHandle: true,
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            uwuLabel('Kategóriák szűrése', enabled: uwuOn),
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        if (_hiddenCategories.isNotEmpty)
+                          TextButton(
+                            onPressed: () async {
+                              setState(() => _hiddenCategories = {});
+                              setSheetState(() {});
+                              await _service.saveHiddenCategories(
+                                widget.instituteCode,
+                                const <SchoolYearEventCategory>{},
+                              );
+                            },
+                            child: Text(uwuLabel('Összes mutatása', enabled: uwuOn)),
+                          ),
+                        if (closeMode.showTopX)
+                          PopupTopCloseButton(
+                            onTap: () => Navigator.of(sheetCtx).pop(),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final cat in categories)
+                          Builder(
+                            builder: (_) {
+                              final visible = !_hiddenCategories.contains(cat);
+                              final catColor = OledTheme.semanticForeground(
+                                cat.color,
+                                theme.brightness,
+                              );
+                              return FilterChip(
+                                key: ValueKey<String>(
+                                  'school-year-cat-toggle-${cat.name}',
+                                ),
+                                selected: visible,
+                                avatar: Icon(
+                                  cat.icon,
+                                  size: 15,
+                                  color: visible
+                                      ? catColor
+                                      : scheme.onSurface.withValues(alpha: 0.4),
+                                ),
+                                label: Text(
+                                  uwuLabel(cat.label, enabled: uwuOn),
+                                  style: TextStyle(
+                                    fontWeight: visible
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                                onSelected: (_) async {
+                                  await _toggleCategory(cat);
+                                  setSheetState(() {});
+                                },
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                    if (closeMode.showBottomButton) ...[
+                      const SizedBox(height: 14),
+                      PopupBottomCloseButton(
+                        onTap: () => Navigator.of(sheetCtx).pop(),
+                        uwuEnabled: uwuOn,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activePrefs =
@@ -600,7 +792,6 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
       activePrefs,
     );
     final liquidGlass = resolveLiquidGlassEnabled(activePrefs);
-    final realLiquidGlass = resolveRealLiquidGlassEnabled(activePrefs);
     final isDark = theme.brightness == Brightness.dark;
     final blurSigma = resolveSoftBlurBackdropSigma(activePrefs);
     final appBarBorderColor = scheme.outlineVariant.withValues(
@@ -608,23 +799,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     );
 
     final Widget appBarFlexibleSpace;
-    if (realLiquidGlass) {
-      final tintColor = (isDark
-              ? scheme.surfaceContainerHigh
-              : theme.scaffoldBackgroundColor)
-          .withValues(alpha: isDark ? 0.68 : 0.78);
-      appBarFlexibleSpace = RealLiquidGlassSurface(
-        prefs: activePrefs,
-        isHeaderStyle: true,
-        borderRadius: BorderRadius.zero,
-        tintColor: tintColor,
-        blurRadiusOverride: blurSigma,
-        border: Border(
-          bottom: BorderSide(color: appBarBorderColor, width: 0.7),
-        ),
-        child: const SizedBox.expand(),
-      );
-    } else if (liquidGlass) {
+    if (liquidGlass) {
       final tintColor = (isDark
               ? scheme.surfaceContainerHigh
               : theme.scaffoldBackgroundColor)
@@ -659,6 +834,37 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
       );
     }
 
+    final termProgress =
+        schedule != null ? _computeTermProgress(schedule, now) : null;
+    final filteredEvents = schedule == null
+        ? const <SchoolYearEvent>[]
+        : (schedule.events
+              .where(
+                (e) =>
+                    _selectedFilter.matches(e) &&
+                    !_hiddenCategories.contains(e.category),
+              )
+              .toList()
+            ..sort((a, b) => a.startDate.compareTo(b.startDate)));
+
+    final pastEvents = <SchoolYearEvent>[];
+    final firstTermEvents = <SchoolYearEvent>[];
+    final secondTermEvents = <SchoolYearEvent>[];
+    if (termProgress != null) {
+      for (final ev in filteredEvents) {
+        if (ev.isPastOn(now)) {
+          pastEvents.add(ev);
+          continue;
+        }
+        final evStart = DateUtils.dateOnly(ev.startDate.toLocal());
+        if (!evStart.isAfter(termProgress.firstTermEnd)) {
+          firstTermEvents.add(ev);
+        } else {
+          secondTermEvents.add(ev);
+        }
+      }
+    }
+
     return ChristmasAndBackgroundOverlay(
       prefs: activePrefs,
       child: Scaffold(
@@ -676,6 +882,12 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
           ),
           flexibleSpace: appBarFlexibleSpace,
           actions: [
+            IconButton(
+              key: const ValueKey<String>('school-year-add-event-btn'),
+              tooltip: uwu('Saját nap hozzáadása', enabled: uwuOn),
+              onPressed: _openAddCustomEventDialog,
+              icon: const Icon(Icons.add_rounded),
+            ),
             IconButton(
               key: const ValueKey<String>('school-year-refresh-btn'),
               tooltip: uwu('Frissítés', enabled: uwuOn),
@@ -695,36 +907,46 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
             ),
           ],
         ),
-        body: ClipRect(
-          child: MediaQuery.removePadding(
-            context: context,
-            removeTop: true,
-            child: _loading || schedule == null
-                ? const Center(child: CircularProgressIndicator())
-                : VerticalScrollEdgeFades(
-                    prefs: activePrefs,
-                    topHeaderHeight: 0.0,
-                    topFeatherHeight: 16.0,
-                    bottomFadeHeight: 28.0,
-                    scrollDrivenTopFeather: true,
-                    child: RefreshIndicator(
-                      notificationPredicate:
-                          nestedScrollRefreshNotificationPredicate,
-                      onRefresh: () =>
-                          _refreshSchedule(forceRefresh: true, showFeedback: true),
+        body: VerticalScrollEdgeFades(
+          prefs: activePrefs,
+          topHeaderHeight: 0,
+          topFeatherHeight: 22,
+          bottomFadeHeight: 28,
+          scrollDrivenTopFeather: true,
+          child: ClipRect(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: true,
+              child: _loading || schedule == null || termProgress == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : TintaPullToRefresh(
+                      key: const ValueKey<String>(
+                        'school-year-refresh-indicator',
+                      ),
+                      displacement: 64.0,
+                      edgeOffset: 8.0,
+                      notificationPredicate: (notification) =>
+                          notification.depth == 0 &&
+                          notification.metrics.axis == Axis.vertical,
+                      onRefresh: () => _refreshSchedule(
+                        forceRefresh: true,
+                        showFeedback: true,
+                      ),
                       child: ElasticOverscrollStretchWrapper(
-                        child: NestedScrollView(
-                          physics: const BouncingScrollPhysics(
-                            parent: AlwaysScrollableScrollPhysics(),
+                        child: CustomScrollView(
+                          key: const ValueKey<String>(
+                            'school-year-scroll-view',
                           ),
-                          headerSliverBuilder: (context, _) => [
-                            SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                              sliver: SliverToBoxAdapter(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            ChristmasSnowCap(
+                          scrollCacheExtent:
+                              const ScrollCacheExtent.pixels(600),
+                          physics: const AlwaysScrollableScrollPhysics(
+                            parent: BouncingScrollPhysics(),
+                          ),
+                          slivers: [
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                          sliver: SliverToBoxAdapter(
+                            child: ChristmasSnowCap(
                               enabled: activePrefs.christmasModeEnabled,
                               borderRadius: OledTheme.largeRadius,
                               child: _buildHeroCard(
@@ -733,247 +955,150 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                                 prefs: activePrefs,
                                 schedule: schedule,
                                 countdownEvent: countdownEvent,
+                                termProgress: termProgress,
+                                resolvedPdfUrl: resolvedPdfUrl,
                                 isPinned: _pinnedCountdownEventId != null &&
-                                    countdownEvent?.id ==
-                                        _pinnedCountdownEventId,
+                                    countdownEvent?.id == _pinnedCountdownEventId,
                                 now: now,
                               ),
                             ),
-                            const SizedBox(height: 10),
-                            if (resolvedPdfUrl != null &&
-                                resolvedPdfUrl.isNotEmpty) ...[
-                              SoftGlassCard(
-                                prefs: activePrefs,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                borderRadius: OledTheme.cardRadius,
-                                border: Border.all(
-                                  color: scheme.primary.withValues(alpha: 0.35),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.picture_as_pdf_rounded,
-                                      color: scheme.primary,
-                                      size: 18,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        uwuLabel(
-                                          'Hivatalos iskolai PDF dokumentum elérhető',
-                                          enabled: uwuOn,
-                                        ),
-                                        style: theme.textTheme.labelMedium
-                                            ?.copyWith(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    FilledButton.tonalIcon(
-                                      key: const ValueKey<String>(
-                                        'school-year-open-pdf-btn',
-                                      ),
-                                      onPressed: () =>
-                                          _openExternalUrl(resolvedPdfUrl),
-                                      icon: const Icon(
-                                        Icons.open_in_new_rounded,
-                                        size: 14,
-                                      ),
-                                      label: Text(
-                                        uwuLabel(
-                                          'Forrás / PDF',
-                                          enabled: uwuOn,
-                                        ),
-                                        style: const TextStyle(fontSize: 12),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                            ],
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                OutlinedButton.icon(
-                                  key: const ValueKey<String>(
-                                    'school-year-url-btn',
-                                  ),
-                                  onPressed: _openCustomUrlDialog,
-                                  icon:
-                                      const Icon(Icons.link_rounded, size: 16),
-                                  label: Text(
-                                    uwuLabel(
-                                      _customUrl != null
-                                          ? 'Egyéni URL'
-                                          : 'Iskola honlap',
-                                      enabled: uwuOn,
-                                    ),
-                                  ),
-                                ),
-                                FilledButton.tonalIcon(
-                                  key: const ValueKey<String>(
-                                    'school-year-add-event-btn',
-                                  ),
-                                  onPressed: _openAddCustomEventDialog,
-                                  icon:
-                                      const Icon(Icons.add_rounded, size: 17),
-                                  label: Text(
-                                    uwuLabel('Saját nap', enabled: uwuOn),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  for (final filter
-                                      in _ScheduleFilter.values) ...[
-                                    ChoiceChip(
-                                      key: ValueKey<String>(
-                                        'school-year-filter-${filter.keySuffix}',
-                                      ),
-                                      label: Text(
-                                        uwuLabel(filter.label, enabled: uwuOn),
-                                      ),
-                                      selected: _selectedFilter == filter,
-                                      onSelected: (_) => _selectFilter(filter),
-                                    ),
-                                    const SizedBox(width: 8),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            if (availableCategories.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              _buildCategoryToggleStrip(
-                                theme: theme,
-                                scheme: scheme,
-                                categories: availableCategories,
-                                uwuOn: uwuOn,
-                              ),
-                            ],
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
-                  ],
-                  body: HorizontalSubTabSwipeDetector(
-                    key: const ValueKey<String>('school-year-subtab-swipe'),
-                    currentIndex: _ScheduleFilter.values
-                        .indexOf(_selectedFilter)
-                        .clamp(0, _ScheduleFilter.values.length - 1),
-                    itemCount: _ScheduleFilter.values.length,
-                    pageController: _filterPageController,
-                    onUserDragStart: () {
-                      if (_isAnimatingFilterPage && mounted) {
-                        setState(() => _isAnimatingFilterPage = false);
-                      }
-                    },
-                    onIndexChanged: (idx) => _selectFilter(
-                      _ScheduleFilter.values[idx],
-                      animatePage: false,
-                    ),
-                    pageBuilder: (pageCtx, pageIdx) {
-                      final pageFilter = _ScheduleFilter.values[pageIdx];
-                      final pageFiltered = schedule.events
-                          .where(
-                            (e) =>
-                                pageFilter.matches(e) &&
-                                !_hiddenCategories.contains(e.category),
-                          )
-                          .toList();
-                      final pageUpcoming =
-                          pageFiltered.where((e) => !e.isPastOn(now)).toList();
-                      final pagePast =
-                          pageFiltered.where((e) => e.isPastOn(now)).toList();
-                      return ListView(
-                        key: PageStorageKey<String>(
-                          'school-year-page-${pageFilter.keySuffix}',
-                        ),
-                        physics: const BouncingScrollPhysics(
-                          parent: AlwaysScrollableScrollPhysics(),
-                        ),
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
-                        children: [
-                          if (pageUpcoming.isEmpty && pagePast.isEmpty) ...[
-                            SoftGlassCard(
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                          sliver: SliverToBoxAdapter(
+                            child: _buildFilterBar(
+                              theme: theme,
+                              scheme: scheme,
                               prefs: activePrefs,
-                              padding: const EdgeInsets.all(14),
-                              borderRadius: OledTheme.cardRadius,
-                              child: Text(
-                                uwuLabel(
-                                  _hiddenCategories.isNotEmpty
-                                      ? 'Minden kategória rejtve van ebben a nézetben. Kapcsold vissza a fenti kategóriákat!'
-                                      : (pageFilter == _ScheduleFilter.school
-                                          ? 'Még nem található egyedi iskolai program. Add meg az iskola honlapjának vagy PDF-jének linkjét alább!'
-                                          : 'Nincs megjeleníthető esemény ebben a szűrőben.'),
-                                  enabled: uwuOn,
-                                ),
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color:
-                                      scheme.onSurface.withValues(alpha: 0.72),
+                              availableCategories: availableCategories,
+                              uwuOn: uwuOn,
+                            ),
+                          ),
+                        ),
+                        if (filteredEvents.isEmpty)
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                            sliver: SliverToBoxAdapter(
+                              child: SoftGlassCard(
+                                prefs: activePrefs,
+                                padding: const EdgeInsets.all(16),
+                                borderRadius: OledTheme.cardRadius,
+                                child: Text(
+                                  uwuLabel(
+                                    _hiddenCategories.isNotEmpty
+                                        ? 'Minden kategória rejtve van ebben a nézetben. Kapcsold vissza a kategóriákat!'
+                                        : 'Nincs megjeleníthető esemény ebben a szűrőben.',
+                                    enabled: uwuOn,
+                                  ),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurface
+                                        .withValues(alpha: 0.72),
+                                  ),
                                 ),
                               ),
                             ),
-                          ],
-                          if (pageUpcoming.isNotEmpty) ...[
-                            Text(
-                              uwuLabel('Közelgő események', enabled: uwuOn),
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            for (final event in pageUpcoming)
-                              ChristmasSnowCap(
-                                enabled: activePrefs.christmasModeEnabled,
-                                borderRadius: BorderRadius.circular(14),
-                                child: _buildEventCard(
+                          )
+                        else ...[
+                          if (pastEvents.isNotEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                              sliver: SliverToBoxAdapter(
+                                child: _buildCollapsiblePastEventsSection(
                                   theme: theme,
                                   scheme: scheme,
                                   prefs: activePrefs,
-                                  event: event,
+                                  pastEvents: pastEvents,
                                   now: now,
-                                  isPast: false,
+                                  uwuOn: uwuOn,
                                 ),
-                              ),
-                          ],
-                          if (pagePast.isNotEmpty) ...[
-                            const SizedBox(height: 10),
-                            Text(
-                              uwuLabel('Korábbi események', enabled: uwuOn),
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: scheme.onSurface.withValues(alpha: 0.65),
                               ),
                             ),
-                            const SizedBox(height: 8),
-                            for (final event in pagePast)
-                              ChristmasSnowCap(
-                                enabled: activePrefs.christmasModeEnabled,
-                                borderRadius: BorderRadius.circular(14),
-                                child: _buildEventCard(
+                          if (firstTermEvents.isNotEmpty) ...[
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                              sliver: SliverToBoxAdapter(
+                                child: _buildSemesterHeader(
                                   theme: theme,
                                   scheme: scheme,
-                                  prefs: activePrefs,
-                                  event: event,
-                                  now: now,
-                                  isPast: true,
+                                  title: 'I. félév',
+                                  rangeSubtitle: 'Szept – Jan',
+                                  count: firstTermEvents.length,
+                                  isCurrent:
+                                      termProgress.termLabel == 'I. félév',
+                                  uwuOn: uwuOn,
                                 ),
                               ),
+                            ),
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) {
+                                    final ev = firstTermEvents[index];
+                                    return _buildEventCard(
+                                      theme: theme,
+                                      scheme: scheme,
+                                      prefs: activePrefs,
+                                      event: ev,
+                                      now: now,
+                                      isPast: ev.isPastOn(now),
+                                    );
+                                  },
+                                  childCount: firstTermEvents.length,
+                                ),
+                              ),
+                            ),
                           ],
-                          const SizedBox(height: 14),
-                          ChristmasSnowCap(
-                            enabled: activePrefs.christmasModeEnabled,
-                            borderRadius: OledTheme.cardRadius,
+                          if (secondTermEvents.isNotEmpty) ...[
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(
+                                16,
+                                firstTermEvents.isNotEmpty ? 16 : 6,
+                                16,
+                                8,
+                              ),
+                              sliver: SliverToBoxAdapter(
+                                child: _buildSemesterHeader(
+                                  theme: theme,
+                                  scheme: scheme,
+                                  title: 'II. félév',
+                                  rangeSubtitle: 'Jan – Jún',
+                                  count: secondTermEvents.length,
+                                  isCurrent:
+                                      termProgress.termLabel == 'II. félév',
+                                  uwuOn: uwuOn,
+                                ),
+                              ),
+                            ),
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) {
+                                    final ev = secondTermEvents[index];
+                                    return _buildEventCard(
+                                      theme: theme,
+                                      scheme: scheme,
+                                      prefs: activePrefs,
+                                      event: ev,
+                                      now: now,
+                                      isPast: ev.isPastOn(now),
+                                    );
+                                  },
+                                  childCount: secondTermEvents.length,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+                          sliver: SliverToBoxAdapter(
                             child: _buildBottomSourceCard(
                               theme: theme,
                               scheme: scheme,
@@ -982,17 +1107,279 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                               resolvedPdfUrl: resolvedPdfUrl,
                             ),
                           ),
-                        ],
-                      );
-                    },
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
             ),
           ),
         ),
       ),
-      ),
+    );
+  }
+
+  Widget _buildCollapsiblePastEventsSection({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required UserProfilePrefs prefs,
+    required List<SchoolYearEvent> pastEvents,
+    required DateTime now,
+    required bool uwuOn,
+  }) {
+    final isDark = theme.brightness == Brightness.dark;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TactileBounce(
+          key: const ValueKey<String>('school-year-past-events-toggle'),
+          pressedScale: 0.985,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() => _pastEventsExpanded = !_pastEventsExpanded);
+          },
+          child: SoftGlassCard(
+            prefs: prefs,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            borderRadius: OledTheme.cardRadius,
+            child: Row(
+              children: [
+                Icon(
+                  Icons.history_rounded,
+                  size: 17,
+                  color: scheme.onSurface.withValues(alpha: 0.56),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    uwuLabel(
+                      'Elmúlt események (${pastEvents.length})',
+                      enabled: uwuOn,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.1,
+                      color: scheme.onSurface.withValues(
+                        alpha: isDark ? 0.78 : 0.74,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                AnimatedRotation(
+                  turns: _pastEventsExpanded ? 0.5 : 0.0,
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    Icons.expand_more_rounded,
+                    size: 20,
+                    color: scheme.onSurface.withValues(alpha: 0.58),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        AnimatedCrossFade(
+          firstChild: const SizedBox.shrink(),
+          secondChild: Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final ev in pastEvents)
+                  _buildEventCard(
+                    theme: theme,
+                    scheme: scheme,
+                    prefs: prefs,
+                    event: ev,
+                    now: now,
+                    isPast: true,
+                  ),
+              ],
+            ),
+          ),
+          crossFadeState: _pastEventsExpanded
+              ? CrossFadeState.showSecond
+              : CrossFadeState.showFirst,
+          duration: const Duration(milliseconds: 260),
+          sizeCurve: Curves.easeOutCubic,
+          firstCurve: Curves.easeOutCubic,
+          secondCurve: Curves.easeOutCubic,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFilterBar({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required UserProfilePrefs prefs,
+    required List<SchoolYearEventCategory> availableCategories,
+    required bool uwuOn,
+  }) {
+    final isDark = theme.brightness == Brightness.dark;
+    return Row(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const ClampingScrollPhysics(),
+            child: Row(
+              children: [
+                for (final filter in _ScheduleFilter.values) ...[
+                  Builder(
+                    builder: (_) {
+                      final selected = _selectedFilter == filter;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: TactileBounce(
+                          key: ValueKey<String>(
+                            'school-year-filter-${filter.keySuffix}',
+                          ),
+                          pressedScale: 0.96,
+                          onTap: () => _selectFilter(filter),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? scheme.primary.withValues(
+                                      alpha: isDark ? 0.22 : 0.14,
+                                    )
+                                  : scheme.onSurface.withValues(
+                                      alpha: isDark ? 0.06 : 0.045,
+                                    ),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: selected
+                                    ? scheme.primary.withValues(alpha: 0.55)
+                                    : scheme.outlineVariant
+                                        .withValues(alpha: 0.36),
+                                width: selected ? 1.2 : 0.9,
+                              ),
+                            ),
+                            child: Text(
+                              uwuLabel(filter.label, enabled: uwuOn),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: selected
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                color: selected
+                                    ? scheme.primary
+                                    : scheme.onSurface.withValues(alpha: 0.78),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (availableCategories.length > 1)
+          TactileBounce(
+            key: const ValueKey<String>('school-year-category-filter-btn'),
+            pressedScale: 0.94,
+            onTap: () => _openCategoryFilterSheet(availableCategories, prefs),
+            child: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: _hiddenCategories.isNotEmpty
+                    ? scheme.primary.withValues(alpha: 0.16)
+                    : scheme.onSurface.withValues(alpha: isDark ? 0.06 : 0.045),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _hiddenCategories.isNotEmpty
+                      ? scheme.primary.withValues(alpha: 0.5)
+                      : scheme.outlineVariant.withValues(alpha: 0.36),
+                ),
+              ),
+              child: Icon(
+                Icons.tune_rounded,
+                size: 17,
+                color: _hiddenCategories.isNotEmpty
+                    ? scheme.primary
+                    : scheme.onSurface.withValues(alpha: 0.72),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSemesterHeader({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required String title,
+    required String rangeSubtitle,
+    required int count,
+    required bool isCurrent,
+    required bool uwuOn,
+  }) {
+    return Row(
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: isCurrent
+                ? scheme.primary
+                : scheme.onSurface.withValues(alpha: 0.32),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          uwuLabel(title, enabled: uwuOn),
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontSize: 14.5,
+            fontWeight: FontWeight.w900,
+            letterSpacing: -0.2,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          uwuLabel(rangeSubtitle, enabled: uwuOn),
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: scheme.onSurface.withValues(alpha: 0.52),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const Spacer(),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: isCurrent
+                ? scheme.primary.withValues(alpha: 0.12)
+                : scheme.onSurface.withValues(alpha: 0.055),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            uwuLabel('$count esemény', enabled: uwuOn),
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: isCurrent
+                  ? scheme.primary
+                  : scheme.onSurface.withValues(alpha: 0.60),
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1008,154 +1395,87 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
         schedule.sourceUrl ??
         schedule.pdfUrl ??
         schedule.icsUrl;
-    return SoftGlassCard(
-      key: const ValueKey<String>('school-year-source-card'),
-      prefs: prefs,
-      padding: const EdgeInsets.all(14),
-      borderRadius: OledTheme.cardRadius,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.language_rounded, size: 16, color: scheme.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  uwuLabel('Forrás és Iskolai Honlap', enabled: uwuOn),
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              Text(
-                schedule.sourceLabel,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.primary,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            displayUrl != null && displayUrl.isNotEmpty
-                ? displayUrl
-                : uwuLabel(
-                    'Országos tanév rendje (nem található automatikus iskolai URL)',
-                    enabled: uwuOn,
-                  ),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurface.withValues(alpha: 0.68),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            uwuLabel(
-              'Utolsó szinkron: ${_syncFormat.format(schedule.fetchedAt.toLocal())}',
-              enabled: uwuOn,
-            ),
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontSize: 11,
-              color: scheme.onSurface.withValues(alpha: 0.55),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                key: const ValueKey<String>('school-year-bottom-url-btn'),
-                onPressed: _openCustomUrlDialog,
-                icon: const Icon(Icons.edit_rounded, size: 15),
-                label: Text(
-                  uwuLabel('URL megadása / módosítása', enabled: uwuOn),
-                ),
-              ),
-              if (displayUrl != null && displayUrl.isNotEmpty)
-                FilledButton.tonalIcon(
-                  onPressed: () =>
-                      _openExternalUrl(resolvedPdfUrl ?? displayUrl),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                  label: Text(
-                    uwuLabel('Forrás / PDF megnyitása', enabled: uwuOn),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCategoryToggleStrip({
-    required ThemeData theme,
-    required ColorScheme scheme,
-    required List<SchoolYearEventCategory> categories,
-    required bool uwuOn,
-  }) {
-    return SizedBox(
-      height: 32,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: categories.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 6),
-        itemBuilder: (context, idx) {
-          final cat = categories[idx];
-          final visible = !_hiddenCategories.contains(cat);
-          final catColor = OledTheme.semanticForeground(
-            cat.color,
-            theme.brightness,
-          );
-          return TactileBounce(
-            key: ValueKey<String>('school-year-cat-toggle-${cat.name}'),
-            pressedScale: 0.96,
-            onTap: () => _toggleCategory(cat),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: visible
-                    ? catColor.withValues(alpha: 0.14)
-                    : scheme.onSurface.withValues(alpha: 0.04),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: visible
-                      ? catColor.withValues(alpha: 0.45)
-                      : scheme.outlineVariant.withValues(alpha: 0.3),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    cat.icon,
-                    size: 13,
-                    color: visible
-                        ? catColor
-                        : scheme.onSurface.withValues(alpha: 0.38),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    uwuLabel(cat.label, enabled: uwuOn),
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: visible ? FontWeight.w800 : FontWeight.w600,
-                      decoration:
-                          visible ? null : TextDecoration.lineThrough,
-                      color: visible
-                          ? catColor
-                          : scheme.onSurface.withValues(alpha: 0.42),
+    return RepaintBoundary(
+      child: SoftGlassCard(
+        key: const ValueKey<String>('school-year-source-card'),
+        prefs: prefs,
+        padding: const EdgeInsets.all(14),
+        borderRadius: OledTheme.cardRadius,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.language_rounded, size: 16, color: scheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    uwuLabel('Forrás és Iskolai Honlap', enabled: uwuOn),
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
-                ],
+                ),
+                Text(
+                  schedule.sourceLabel,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              displayUrl != null && displayUrl.isNotEmpty
+                  ? displayUrl
+                  : uwuLabel(
+                      'Országos tanév rendje (nem található automatikus iskolai URL)',
+                      enabled: uwuOn,
+                    ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onSurface.withValues(alpha: 0.68),
               ),
             ),
-          );
-        },
+            const SizedBox(height: 4),
+            Text(
+              uwuLabel(
+                'Utolsó szinkron: ${_syncFormat.format(schedule.fetchedAt.toLocal())}',
+                enabled: uwuOn,
+              ),
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontSize: 11,
+                color: scheme.onSurface.withValues(alpha: 0.55),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey<String>('school-year-bottom-url-btn'),
+                  onPressed: _openCustomUrlDialog,
+                  icon: const Icon(Icons.edit_rounded, size: 15),
+                  label: Text(
+                    uwuLabel('URL megadása / módosítása', enabled: uwuOn),
+                  ),
+                ),
+                if (displayUrl != null && displayUrl.isNotEmpty)
+                  FilledButton.tonalIcon(
+                    onPressed: () =>
+                        _openExternalUrl(resolvedPdfUrl ?? displayUrl),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                    label: Text(
+                      uwuLabel('Forrás / PDF megnyitása', enabled: uwuOn),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1166,6 +1486,8 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     required UserProfilePrefs prefs,
     required SchoolYearSchedule schedule,
     required SchoolYearEvent? countdownEvent,
+    required _TermProgressSnapshot termProgress,
+    required String? resolvedPdfUrl,
     required bool isPinned,
     required DateTime now,
   }) {
@@ -1175,199 +1497,275 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
       focusEvent?.category.color ?? scheme.primary,
       theme.brightness,
     );
-    final progress = schedule.schoolYearProgress(now);
-    final progressPct = (progress * 100).round();
+    final termPct = (termProgress.termProgress * 100).round();
+    final yearPct = (termProgress.yearProgress * 100).round();
 
-    String headline = '${schedule.schoolYearLabel}-es tanév';
-    String countdownBadge = '$progressPct%';
-    String subtitle = schedule.schoolName ?? schedule.sourceLabel;
+    final bool isOngoing = focusEvent != null && focusEvent.isOngoingOn(now);
+    final bool isBreakFocus = focusEvent != null &&
+        (focusEvent.category == SchoolYearEventCategory.szunetek ||
+            focusEvent.type == SchoolYearEventType.schoolBreak);
+
+    final String eyebrowLabel;
+    final String headline;
+    final String countdownPill;
+    final String subtitle;
 
     if (focusEvent != null) {
-      headline = focusEvent.title;
-      if (focusEvent.isOngoingOn(now)) {
-        countdownBadge = 'Még ${focusEvent.daysRemaining(now)} nap';
+      if (isOngoing) {
+        eyebrowLabel = 'Aktuális időszak';
+        countdownPill = 'Még ${focusEvent.daysRemaining(now)} nap';
       } else {
+        eyebrowLabel = isBreakFocus ? 'Következő szünet' : 'Következő esemény';
         final until = focusEvent.daysUntil(now);
-        countdownBadge = until == 0 ? 'Ma' : '$until nap múlva';
+        countdownPill = until == 0 ? 'Ma' : '$until nap múlva';
       }
+      headline = focusEvent.title;
       subtitle = _formatRange(focusEvent);
+    } else {
+      eyebrowLabel = '${schedule.schoolYearLabel}-es tanév';
+      headline = termProgress.termLabel;
+      countdownPill = '$termPct%';
+      subtitle = schedule.schoolName ?? schedule.sourceLabel;
     }
 
-    return SoftGlassCard(
-      prefs: prefs,
-      padding: const EdgeInsets.all(16),
-      borderRadius: OledTheme.largeRadius,
-      border: Border.all(
-        color: focusColor.withValues(alpha: 0.45),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Flexible(
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    return RepaintBoundary(
+      child: SoftGlassCard(
+        key: const ValueKey<String>('school-year-hero-card'),
+        prefs: prefs,
+        padding: const EdgeInsets.all(18),
+        borderRadius: OledTheme.largeRadius,
+        border: Border.all(
+          color: focusColor.withValues(alpha: 0.42),
+          width: 1.1,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: focusColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          focusEvent?.category.icon ??
+                              Icons.calendar_today_rounded,
+                          size: 13,
+                          color: focusColor,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            uwuLabel(eyebrowLabel, enabled: uwuOn),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: focusColor,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 4.5,
+                  ),
                   decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: 0.14),
+                    color: focusColor.withValues(alpha: 0.18),
                     borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: focusColor.withValues(alpha: 0.32),
+                    ),
                   ),
                   child: Text(
+                    countdownPill,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w900,
+                      color: focusColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              uwuLabel(headline, enabled: uwuOn),
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w900,
+                letterSpacing: -0.4,
+                height: 1.15,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              uwuLabel(subtitle, enabled: uwuOn),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurface.withValues(alpha: 0.68),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
                     uwuLabel(
-                      '${schedule.schoolYearLabel} • ${schedule.sourceLabel}',
+                      '${termProgress.termLabel} haladása',
                       enabled: uwuOn,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: scheme.primary,
-                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurface.withValues(alpha: 0.66),
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: focusColor.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  countdownBadge,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                    color: focusColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            uwuLabel(headline, enabled: uwuOn),
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w900,
-              letterSpacing: -0.3,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            uwuLabel(subtitle, enabled: uwuOn),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurface.withValues(alpha: 0.72),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              TactileBounce(
-                key: const ValueKey<String>('school-year-countdown-target-btn'),
-                pressedScale: 0.96,
-                onTap: () =>
-                    _openCountdownTargetPickerSheet(schedule, now, prefs),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: focusColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: focusColor.withValues(alpha: 0.35),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        isPinned
-                            ? Icons.push_pin_rounded
-                            : Icons.auto_awesome_rounded,
-                        size: 13,
-                        color: focusColor,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        uwuLabel(
-                          isPinned
-                              ? 'Kitűzött célpont • Váltás'
-                              : 'Automatikus (legközelebbi)',
-                          enabled: uwuOn,
-                        ),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: focusColor,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 15,
-                        color: focusColor,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (schedule.schoolEventsCount > 0)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF06B6D4).withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
+                const SizedBox(width: 8),
+                Flexible(
                   child: Text(
-                    uwuLabel(
-                      '${schedule.schoolEventsCount} iskolai program',
-                      enabled: uwuOn,
-                    ),
-                    style: const TextStyle(
-                      fontSize: 10.5,
+                    '$termPct% • Tanév $yearPct%',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: theme.textTheme.labelSmall?.copyWith(
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF06B6D4),
+                      color: scheme.primary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                uwuLabel('Tanév haladása', enabled: uwuOn),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurface.withValues(alpha: 0.65),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              Text(
-                '$progressPct%',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontWeight: FontWeight.w900,
-                  color: scheme.primary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 5,
+              ],
             ),
-          ),
-        ],
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: termProgress.termProgress,
+                minHeight: 6,
+                backgroundColor: scheme.onSurface.withValues(alpha: 0.08),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TactileBounce(
+                  key: const ValueKey<String>(
+                    'school-year-countdown-target-btn',
+                  ),
+                  pressedScale: 0.96,
+                  onTap: () =>
+                      _openCountdownTargetPickerSheet(schedule, now, prefs),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.onSurface.withValues(alpha: 0.055),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.36),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          isPinned
+                              ? Icons.push_pin_rounded
+                              : Icons.auto_awesome_rounded,
+                          size: 13,
+                          color: isPinned ? focusColor : scheme.primary,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            uwuLabel(
+                              isPinned
+                                  ? 'Kitűzött célpont • Váltás'
+                                  : 'Automatikus visszaszámláló',
+                              enabled: uwuOn,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurface.withValues(alpha: 0.82),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 15,
+                          color: scheme.onSurface.withValues(alpha: 0.62),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (resolvedPdfUrl != null && resolvedPdfUrl.isNotEmpty)
+                  TactileBounce(
+                    key: const ValueKey<String>('school-year-open-pdf-btn'),
+                    pressedScale: 0.96,
+                    onTap: () => _openExternalUrl(resolvedPdfUrl),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.34),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.picture_as_pdf_rounded,
+                            size: 13,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            uwuLabel('Forrás / PDF', enabled: uwuOn),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1707,7 +2105,8 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                                   ),
                                 ),
                                 if (!isPast)
-                                  Switch.adaptive(
+                                  LiquidGlassToggle(
+                                    prefs: widget.prefs,
                                     value: localPinned,
                                     onChanged: (val) async {
                                       final nextId = val ? event.id : null;
@@ -1760,6 +2159,159 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     );
   }
 
+  Widget _buildDatePill({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required SchoolYearEvent event,
+    required Color tint,
+    required bool isPast,
+    required bool ongoing,
+  }) {
+    final s = event.startDate.toLocal();
+    final e = event.endDate.toLocal();
+    final sameDay = DateUtils.dateOnly(s) == DateUtils.dateOnly(e);
+    final sameMonth = s.month == e.month;
+    final badgeFg = isPast
+        ? scheme.onSurface.withValues(alpha: 0.62)
+        : tint;
+    final badgeBg = isPast
+        ? scheme.onSurface.withValues(alpha: 0.06)
+        : tint.withValues(alpha: ongoing ? 0.20 : 0.12);
+    final badgeBorder = isPast
+        ? scheme.outlineVariant.withValues(alpha: 0.28)
+        : tint.withValues(alpha: ongoing ? 0.48 : 0.26);
+
+    final Widget dateContent;
+    if (sameDay) {
+      dateContent = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _monthAbbr(s),
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.6,
+              color: badgeFg.withValues(alpha: 0.85),
+            ),
+          ),
+          Text(
+            '${s.day}',
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 16.5,
+              fontWeight: FontWeight.w900,
+              height: 1.05,
+              color: badgeFg,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      );
+    } else if (sameMonth) {
+      dateContent = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _monthAbbr(s),
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.6,
+              color: badgeFg.withValues(alpha: 0.85),
+            ),
+          ),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '${s.day}–${e.day}',
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w900,
+                height: 1.1,
+                color: badgeFg,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      );
+    } else {
+      dateContent = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '${_monthAbbr(s)} ${s.day}',
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w900,
+                height: 1.15,
+                color: badgeFg,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '– ${_monthAbbr(e)} ${e.day}',
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                height: 1.15,
+                color: badgeFg.withValues(alpha: 0.85),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Semantics(
+      label: _formatDatePillSemantics(event),
+      child: Container(
+        width: 74,
+        constraints: const BoxConstraints(minHeight: 44),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: badgeBg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: badgeBorder, width: 0.9),
+        ),
+        child: dateContent,
+      ),
+    );
+  }
+
+  String _buildEventSubtitle(SchoolYearEvent event) {
+    final days = event.durationDays;
+    final cleanDesc = (event.description ?? '').trim();
+    if (event.effectiveSource == SchoolYearEventSource.school) {
+      return days > 1 ? 'Iskolai program • $days nap' : 'Iskolai program';
+    }
+    if (event.isCustom) {
+      return days > 1 ? 'Saját esemény • $days nap' : 'Saját esemény';
+    }
+    if (days > 1) {
+      return '${event.category.shortLabel} • $days nap';
+    }
+    if (cleanDesc.isNotEmpty &&
+        cleanDesc.length <= 48 &&
+        cleanDesc.toLowerCase() != event.title.trim().toLowerCase()) {
+      return cleanDesc;
+    }
+    return event.category.label;
+  }
+
   Widget _buildEventCard({
     required ThemeData theme,
     required ColorScheme scheme,
@@ -1774,181 +2326,179 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     final ongoing = event.isOngoingOn(now);
     final daysUntil = event.daysUntil(now);
     final isPinned = _pinnedCountdownEventId == event.id;
-    final statusPill = ongoing
-        ? 'Még ${event.daysRemaining(now)} nap'
-        : (isPast
-            ? 'Elmúlt'
-            : (daysUntil == 0 ? 'Ma' : '$daysUntil nap'));
+    final subtitleText = _buildEventSubtitle(event);
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Opacity(
-        opacity: isPast ? 0.58 : 1.0,
-        child: TactileBounce(
-          key: ValueKey<String>('school-year-event-card-${event.id}'),
-          pressedScale: 0.985,
-          onTap: () => _openEventDetailSheet(
-            event: event,
-            now: now,
-            prefs: prefs,
-            isPast: isPast,
-          ),
-          child: SoftGlassCard(
-            prefs: prefs,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8.5),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: (ongoing || isPinned)
-                  ? tint.withValues(alpha: 0.72)
-                  : theme.dividerColor,
-              width: (ongoing || isPinned) ? 1.3 : 0.9,
+    final Widget statusBadge;
+    if (ongoing) {
+      statusBadge = Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+            decoration: BoxDecoration(
+              color: tint.withValues(alpha: 0.20),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: tint.withValues(alpha: 0.55)),
             ),
-            child: Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: tint.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(
-                  cat.icon,
-                  color: tint,
-                  size: 16,
-                ),
+            child: Text(
+              uwuLabel('Aktuális', enabled: uwuOn),
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w900,
+                color: tint,
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            uwuLabel(event.title, enabled: uwuOn),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '${_formatCompactRange(event)} • ${cat.shortLabel}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontSize: 11,
-                              color: scheme.onSurface.withValues(alpha: 0.66),
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (event.effectiveSource == SchoolYearEventSource.school ||
-                            event.isCustom) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tint.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              uwuLabel(
-                                event.effectiveSource ==
-                                        SchoolYearEventSource.school
-                                    ? 'Iskolai program'
-                                    : 'Saját',
-                                enabled: uwuOn,
-                              ),
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w700,
-                                color: tint,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 3,
-                ),
-                decoration: BoxDecoration(
-                  color: tint.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  statusPill,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    color: tint,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              if (!isPast) ...[
-                const SizedBox(width: 4),
-                InkWell(
-                  key: ValueKey<String>('school-year-pin-${event.id}'),
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () => _setPinnedCountdownEvent(
-                    isPinned ? null : event.id,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      isPinned
-                          ? Icons.push_pin_rounded
-                          : Icons.push_pin_outlined,
-                      size: 15,
-                      color: isPinned
-                          ? tint
-                          : scheme.onSurface.withValues(alpha: 0.36),
-                    ),
-                  ),
-                ),
-              ],
-              if (event.isCustom) ...[
-                const SizedBox(width: 2),
-                InkWell(
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () => _deleteCustomEvent(event),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.delete_outline_rounded,
-                      size: 15,
-                      color: scheme.error,
-                    ),
-                  ),
-                ),
-              ],
-            ],
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'még ${event.daysRemaining(now)} nap',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: tint.withValues(alpha: 0.88),
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      );
+    } else if (isPast) {
+      statusBadge = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        decoration: BoxDecoration(
+          color: scheme.onSurface.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          uwuLabel('Elmúlt', enabled: uwuOn),
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            color: scheme.onSurface.withValues(alpha: 0.55),
           ),
         ),
+      );
+    } else {
+      statusBadge = Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2.5),
+            decoration: BoxDecoration(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: tint.withValues(alpha: 0.45),
+                width: 1.0,
+              ),
+            ),
+            child: Text(
+              uwuLabel('Közelgő', enabled: uwuOn),
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                color: tint,
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            daysUntil == 0 ? 'Ma' : '$daysUntil nap',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface.withValues(alpha: 0.58),
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return RepaintBoundary(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Opacity(
+          opacity: isPast ? 0.52 : 1.0,
+          child: TactileBounce(
+            key: ValueKey<String>('school-year-event-card-${event.id}'),
+            pressedScale: 0.985,
+            onTap: () => _openEventDetailSheet(
+              event: event,
+              now: now,
+              prefs: prefs,
+              isPast: isPast,
+            ),
+            child: SoftGlassCard(
+              prefs: prefs,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: (ongoing || isPinned)
+                    ? tint.withValues(alpha: 0.68)
+                    : theme.dividerColor,
+                width: (ongoing || isPinned) ? 1.3 : 0.9,
+              ),
+              child: Row(
+                children: [
+                  _buildDatePill(
+                    theme: theme,
+                    scheme: scheme,
+                    event: event,
+                    tint: tint,
+                    isPast: isPast,
+                    ongoing: ongoing,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                uwuLabel(event.title, enabled: uwuOn),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            if (isPinned) ...[
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.push_pin_rounded,
+                                size: 13,
+                                color: tint,
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          uwuLabel(subtitleText, enabled: uwuOn),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: 11.5,
+                            color: scheme.onSurface.withValues(alpha: 0.64),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  statusBadge,
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

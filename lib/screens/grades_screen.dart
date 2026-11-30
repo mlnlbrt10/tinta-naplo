@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
@@ -17,6 +18,9 @@ import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/edge_fade_horizontal_scroll.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/liquid_glass_lens.dart';
+import '../widgets/subject_icon.dart';
+import '../widgets/tinta_pull_to_refresh.dart';
 
 /// SharedPreferences key storing the persisted Jegyek subject sort mode.
 const String kGradesSelectedSortModeKey = 'grades_selected_sort_mode';
@@ -1139,6 +1143,13 @@ class _GradesScreenState extends State<GradesScreen>
   final Map<String, GlobalKey> _subjectTileKeys = {};
   Map<String, double> _sortDeltaYs = const {};
   List<SubjectGradeSummary> _lastRenderedSubjects = const [];
+  List<Grade>? _cachedGradesRef;
+  int _cachedGradesLen = -1;
+  SubjectSortMode? _cachedSortMode;
+  UserProfilePrefs? _cachedSubjectsPrefs;
+  List<SubjectGradeSummary> _cachedSubjects = const [];
+  double? _cachedBaseOverallAvg;
+  int _cachedNumericGradeCount = 0;
 
   /// Entrance animations run once when the screen is first shown with data;
   /// lazily built list tiles never re-animate while scrolling.
@@ -1371,26 +1382,48 @@ class _GradesScreenState extends State<GradesScreen>
     super.build(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final subjects = SubjectGradeSummary.groupBySubject(
-      widget.allGrades,
-      sortMode: _sortMode,
-      prefs: widget.prefs,
-    );
+    final bool cacheValid = identical(_cachedGradesRef, widget.allGrades) &&
+        _cachedGradesLen == widget.allGrades.length &&
+        _cachedSortMode == _sortMode &&
+        identical(_cachedSubjectsPrefs, widget.prefs);
+    final List<SubjectGradeSummary> subjects;
+    final double? baseOverallAvg;
+    final int numericGradeCount;
+    if (cacheValid) {
+      subjects = _cachedSubjects;
+      baseOverallAvg = _cachedBaseOverallAvg;
+      numericGradeCount = _cachedNumericGradeCount;
+    } else {
+      subjects = SubjectGradeSummary.groupBySubject(
+        widget.allGrades,
+        sortMode: _sortMode,
+        prefs: widget.prefs,
+      );
+      baseOverallAvg = SubjectGradeSummary.computeOverallSubjectAverage(
+            subjects,
+            prefs: widget.prefs,
+            allow200Weight: widget.prefs.calcAllow200Weight,
+          ) ??
+          SubjectGradeSummary.computeWeightedAverage(
+            widget.allGrades,
+            const [],
+            widget.prefs.calcAllow200Weight,
+          );
+      numericGradeCount =
+          widget.allGrades.where((g) => g.numericValue != null).length;
+      _cachedGradesRef = widget.allGrades;
+      _cachedGradesLen = widget.allGrades.length;
+      _cachedSortMode = _sortMode;
+      _cachedSubjectsPrefs = widget.prefs;
+      _cachedSubjects = subjects;
+      _cachedBaseOverallAvg = baseOverallAvg;
+      _cachedNumericGradeCount = numericGradeCount;
+    }
     _lastRenderedSubjects = subjects;
     final indexByHeroId = <String, int>{
       for (int i = 0; i < subjects.length; i++) subjects[i].heroId: i,
     };
 
-    final baseOverallAvg = SubjectGradeSummary.computeOverallSubjectAverage(
-          subjects,
-          prefs: widget.prefs,
-          allow200Weight: widget.prefs.calcAllow200Weight,
-        ) ??
-        SubjectGradeSummary.computeWeightedAverage(
-          widget.allGrades,
-          const [],
-          widget.prefs.calcAllow200Weight,
-        );
     final simulatedOverallAvg = _overallGhostGrades.isEmpty
         ? baseOverallAvg
         : (SubjectGradeSummary.computeOverallSubjectAverage(
@@ -1404,43 +1437,81 @@ class _GradesScreenState extends State<GradesScreen>
               _overallGhostGrades,
               widget.prefs.calcAllow200Weight,
             ));
-    final numericGradeCount =
-        widget.allGrades.where((g) => g.numericValue != null).length;
     final min = MinimalistTokens.of(widget.prefs);
+
+    final isRealGlass = LiquidGlassShaderManager.isRealGlassActive(widget.prefs);
+    final fabSize = min.enabled ? 40.0 : 56.0;
+    final fabRadius = BorderRadius.circular(min.enabled ? 14 : 20);
+    final fabIcon = Icon(
+      _showSimulatorPanel
+          ? Icons.expand_less_rounded
+          : Icons.auto_fix_high_rounded,
+      size: min.enabled ? 19 : 24,
+      color: isRealGlass
+          ? (theme.brightness == Brightness.dark ? Colors.white : scheme.primary)
+          : scheme.onPrimary,
+    );
 
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: Padding(
         padding: EdgeInsets.only(bottom: min.enabled ? 68 : 84),
-        child: TactileBounce(
-          onTap: () =>
-              setState(() => _showSimulatorPanel = !_showSimulatorPanel),
-          child: FloatingActionButton(
-            heroTag: null,
-            mini: min.enabled,
-            tooltip: uwuLabel(
-              'Átlagszámoló',
-              enabled: widget.prefs.uwuModeEnabled,
-            ),
-            onPressed: null,
-            backgroundColor: scheme.primary,
-            foregroundColor: scheme.onPrimary,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(min.enabled ? 12 : 20),
-            ),
-            child: Icon(
-              _showSimulatorPanel
-                  ? Icons.expand_less_rounded
-                  : Icons.auto_fix_high_rounded,
-              size: min.enabled ? 19 : 24,
-            ),
-          ),
-        ),
+        child: isRealGlass
+            ? Tooltip(
+                message: uwuLabel(
+                  'Átlagszámoló',
+                  enabled: widget.prefs.uwuModeEnabled,
+                ),
+                child: LiquidGlassButton(
+                  onTap: () => setState(
+                    () => _showSimulatorPanel = !_showSimulatorPanel,
+                  ),
+                  borderRadius: fabRadius,
+                  refractionHeight: 14.0,
+                  refractionStrength: 12.0,
+                  dispersion: 1.2,
+                  blurSigma: 6.0,
+                  tintColor: scheme.primary.withValues(
+                    alpha: theme.brightness == Brightness.dark ? 0.22 : 0.24,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: scheme.primary.withValues(alpha: 0.28),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                  child: SizedBox(
+                    width: fabSize,
+                    height: fabSize,
+                    child: Center(child: fabIcon),
+                  ),
+                ),
+              )
+            : TactileBounce(
+                onTap: () =>
+                    setState(() => _showSimulatorPanel = !_showSimulatorPanel),
+                child: FloatingActionButton(
+                  heroTag: null,
+                  mini: min.enabled,
+                  tooltip: uwuLabel(
+                    'Átlagszámoló',
+                    enabled: widget.prefs.uwuModeEnabled,
+                  ),
+                  onPressed: null,
+                  backgroundColor: scheme.primary,
+                  foregroundColor: scheme.onPrimary,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(min.enabled ? 12 : 20),
+                  ),
+                  child: fabIcon,
+                ),
+              ),
       ),
-      body: RefreshIndicator(
-        displacement: 44,
-        edgeOffset: 8,
-        strokeWidth: 2.6,
+      body: ClipRect(
+        child: TintaPullToRefresh(
+        displacement: 64.0,
+        edgeOffset: 8.0,
         notificationPredicate: nestedScrollRefreshNotificationPredicate,
         onRefresh: () async {
           if (_isRefreshing) return;
@@ -1472,6 +1543,7 @@ class _GradesScreenState extends State<GradesScreen>
             itemCount: SubjectSortMode.values.length,
             onIndexChanged: (idx) => _selectSortMode(SubjectSortMode.values[idx]),
           child: CustomScrollView(
+            scrollCacheExtent: const ScrollCacheExtent.pixels(600),
             physics: const BouncingScrollPhysics(
               parent: AlwaysScrollableScrollPhysics(),
             ),
@@ -1678,6 +1750,7 @@ class _GradesScreenState extends State<GradesScreen>
         ),
         ),
       ),
+      ),
     );
   }
 
@@ -1760,6 +1833,13 @@ class _GradesScreenState extends State<GradesScreen>
               decoration: BoxDecoration(
                 color: avgColor,
                 borderRadius: min.enabled ? min.badgeRadius : OledTheme.badgeRadius,
+                border: Border.all(
+                  color: OledTheme.semanticBadgeBorder(
+                    avgColor,
+                    theme.brightness,
+                  ),
+                  width: 1.1,
+                ),
               ),
               child: activeAvg != null
                   ? AnimatedNumberText(
@@ -1769,7 +1849,7 @@ class _GradesScreenState extends State<GradesScreen>
                               ? theme.textTheme.titleMedium
                               : theme.textTheme.headlineSmall)
                           ?.copyWith(
-                        color: Colors.white,
+                        color: OledTheme.contrastTextFor(avgColor),
                         fontWeight: FontWeight.w900,
                       ),
                     )
@@ -1779,7 +1859,7 @@ class _GradesScreenState extends State<GradesScreen>
                               ? theme.textTheme.titleMedium
                               : theme.textTheme.headlineSmall)
                           ?.copyWith(
-                        color: Colors.white,
+                        color: OledTheme.contrastTextFor(avgColor),
                         fontWeight: FontWeight.w900,
                       ),
                     ),
@@ -1828,16 +1908,29 @@ class _GradesScreenState extends State<GradesScreen>
                             vertical: min.enabled ? 1.5 : 3,
                           ),
                           decoration: BoxDecoration(
-                            color: avgColor.withValues(alpha: 0.2),
+                            color: OledTheme.semanticBadgeBg(
+                              avgColor,
+                              theme.brightness,
+                            ),
                             borderRadius: BorderRadius.circular(
                               min.enabled ? 6 : 22,
+                            ),
+                            border: Border.all(
+                              color: OledTheme.semanticBadgeBorder(
+                                avgColor,
+                                theme.brightness,
+                              ),
+                              width: 0.9,
                             ),
                           ),
                           child: Text(
                             '$roundedGrade',
                             style: theme.textTheme.labelSmall?.copyWith(
                               fontSize: min.enabled ? 10.5 : null,
-                              color: avgColor,
+                              color: OledTheme.semanticForeground(
+                                avgColor,
+                                theme.brightness,
+                              ),
                               fontWeight: FontWeight.w800,
                             ),
                           ),
@@ -2030,7 +2123,7 @@ class _GradesScreenState extends State<GradesScreen>
                             child: Text(
                               '+$val',
                               style: theme.textTheme.titleMedium?.copyWith(
-                                color: Colors.white,
+                                color: OledTheme.contrastTextFor(color),
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
@@ -2194,6 +2287,13 @@ class _GradesScreenState extends State<GradesScreen>
                             child: min.enabled
                                 ? Row(
                                     children: [
+                                      SubjectIcon.forSubject(
+                                        summary.subjectName,
+                                        size: 14,
+                                        color: scheme.onSurface
+                                            .withValues(alpha: 0.72),
+                                      ),
+                                      const SizedBox(width: 7),
                                       Expanded(
                                         child: Text(
                                           uwuLabel(
@@ -2231,16 +2331,32 @@ class _GradesScreenState extends State<GradesScreen>
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        uwuLabel(
-                                          displaySubjectName,
-                                          enabled: widget.prefs.uwuModeEnabled,
-                                        ),
-                                        style: theme.textTheme.titleSmall
-                                            ?.copyWith(
-                                          fontWeight: FontWeight.w800,
-                                          color: scheme.onSurface,
-                                        ),
+                                      Row(
+                                        children: [
+                                          SubjectIcon.forSubject(
+                                            summary.subjectName,
+                                            size: 17,
+                                            color: scheme.onSurface
+                                                .withValues(alpha: 0.74),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              uwuLabel(
+                                                displaySubjectName,
+                                                enabled:
+                                                    widget.prefs.uwuModeEnabled,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.titleSmall
+                                                  ?.copyWith(
+                                                fontWeight: FontWeight.w800,
+                                                color: scheme.onSurface,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                       const SizedBox(height: 6),
                                       Wrap(
@@ -2335,6 +2451,13 @@ class _GradesScreenState extends State<GradesScreen>
                               borderRadius: min.enabled
                                   ? min.badgeRadius
                                   : OledTheme.badgeRadius,
+                              border: Border.all(
+                                color: OledTheme.semanticBadgeBorder(
+                                  standingColor,
+                                  theme.brightness,
+                                ),
+                                width: 1.0,
+                              ),
                             ),
                             child: Text(
                               standingText,
@@ -2342,7 +2465,7 @@ class _GradesScreenState extends State<GradesScreen>
                                       ? theme.textTheme.labelLarge
                                       : theme.textTheme.titleLarge)
                                   ?.copyWith(
-                                color: Colors.white,
+                                color: OledTheme.contrastTextFor(standingColor),
                                 fontWeight: FontWeight.w900,
                                 fontFeatures: const [
                                   FontFeature.tabularFigures(),
@@ -2372,11 +2495,10 @@ class _GradesScreenState extends State<GradesScreen>
       return buildTile(false);
     }
 
-    return ListenableBuilder(
+    return ProviderSelector<SettingsProvider, bool>(
       listenable: settings,
-      builder: (_, __) => buildTile(
-        settings.hasGlowingGradesForSubject(summary.grades),
-      ),
+      selector: (s) => s.hasGlowingGradesForSubject(summary.grades),
+      builder: (_, isGlowing, __) => buildTile(isGlowing),
     );
   }
 }
@@ -3641,15 +3763,28 @@ class _ScholarshipAndBreakdownDialogState
                             height: 28,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: gradeColor.withValues(alpha: 0.16),
+                              color: OledTheme.semanticBadgeBg(
+                                gradeColor,
+                                theme.brightness,
+                              ),
                               borderRadius: BorderRadius.circular(9),
+                              border: Border.all(
+                                color: OledTheme.semanticBadgeBorder(
+                                  gradeColor,
+                                  theme.brightness,
+                                ),
+                                width: 0.9,
+                              ),
                             ),
                             child: Text(
                               '$grade',
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w800,
-                                color: gradeColor,
+                                color: OledTheme.semanticForeground(
+                                  gradeColor,
+                                  theme.brightness,
+                                ),
                                 fontFeatures: const [
                                   FontFeature.tabularFigures(),
                                 ],
@@ -3864,17 +3999,29 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                     height: 38,
                                     alignment: Alignment.center,
                                     decoration: BoxDecoration(
-                                      color:
-                                          selected ? c : c.withValues(alpha: 0.16),
+                                      color: selected
+                                          ? c
+                                          : OledTheme.semanticBadgeBg(
+                                              c,
+                                              theme.brightness,
+                                            ),
                                       borderRadius: BorderRadius.circular(999),
                                       border: Border.all(
-                                        color: c.withValues(alpha: 0.75),
+                                        color: OledTheme.semanticBadgeBorder(
+                                          c,
+                                          theme.brightness,
+                                        ),
                                       ),
                                     ),
                                     child: Text(
                                       '$v',
                                       style: TextStyle(
-                                        color: selected ? Colors.white : c,
+                                        color: selected
+                                            ? OledTheme.contrastTextFor(c)
+                                            : OledTheme.semanticForeground(
+                                                c,
+                                                theme.brightness,
+                                              ),
                                         fontWeight: FontWeight.w800,
                                       ),
                                     ),
@@ -4427,7 +4574,9 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                                   ? theme.textTheme.titleMedium
                                                   : theme.textTheme.titleLarge)
                                               ?.copyWith(
-                                            color: Colors.white,
+                                            color: OledTheme.contrastTextFor(
+                                              avgColor,
+                                            ),
                                             fontWeight: FontWeight.w900,
                                           ),
                                         )
@@ -4684,7 +4833,7 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                 fontSize: 13,
                 fontWeight: FontWeight.w800,
                 color: selected
-                    ? Colors.white
+                    ? OledTheme.contrastTextFor(color)
                     : scheme.onSurface.withValues(alpha: 0.7),
               ),
             ),
@@ -5244,18 +5393,29 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                             height: 38,
                                             alignment: Alignment.center,
                                             decoration: BoxDecoration(
-                                              color:
-                                                  color.withValues(alpha: 0.18),
+                                              color: OledTheme.semanticBadgeBg(
+                                                color,
+                                                theme.brightness,
+                                              ),
                                               borderRadius:
                                                   BorderRadius.circular(999),
                                               border: Border.all(
-                                                  color: color.withValues(
-                                                      alpha: 0.7)),
+                                                color:
+                                                    OledTheme.semanticBadgeBorder(
+                                                  color,
+                                                  theme.brightness,
+                                                ),
+                                                width: 1.1,
+                                              ),
                                             ),
                                             child: Text(
                                               '+$val',
                                               style: TextStyle(
-                                                color: color,
+                                                color:
+                                                    OledTheme.semanticForeground(
+                                                  color,
+                                                  theme.brightness,
+                                                ),
                                                 fontWeight: FontWeight.w900,
                                                 fontSize: 14,
                                               ),
@@ -5303,8 +5463,18 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                               vertical: 6,
                             ),
                             decoration: BoxDecoration(
-                              color: color.withValues(alpha: 0.2),
+                              color: OledTheme.semanticBadgeBg(
+                                color,
+                                theme.brightness,
+                              ),
                               borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: OledTheme.semanticBadgeBorder(
+                                  color,
+                                  theme.brightness,
+                                ),
+                                width: 0.9,
+                              ),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -5314,7 +5484,10 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                   child: Text(
                                     '${g.value} · ${g.weightPercentage}%',
                                     style: TextStyle(
-                                      color: color,
+                                      color: OledTheme.semanticForeground(
+                                        color,
+                                        theme.brightness,
+                                      ),
                                       fontWeight: FontWeight.w800,
                                       fontSize: 12.5,
                                     ),
@@ -5330,7 +5503,10 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                   child: Icon(
                                     Icons.close_rounded,
                                     size: 15,
-                                    color: color,
+                                    color: OledTheme.semanticForeground(
+                                      color,
+                                      theme.brightness,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -5567,9 +5743,10 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
       return buildCard(false);
     }
 
-    return ListenableBuilder(
+    return ProviderSelector<SettingsProvider, bool>(
       listenable: settings,
-      builder: (_, __) => buildCard(settings.isGradeGlowing(grade)),
+      selector: (s) => s.isGradeGlowing(grade),
+      builder: (_, isGlowing, __) => buildCard(isGlowing),
     );
   }
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -26,9 +27,12 @@ import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/expandable_profile_card.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/liquid_glass_lens.dart';
 import '../widgets/menetrend_hero_card.dart';
 import '../widgets/skeleton_shimmer.dart';
+import '../widgets/subject_icon.dart';
 import '../widgets/tinta_error_state.dart';
+import '../widgets/tinta_pull_to_refresh.dart';
 import '../widgets/tinta_toast.dart';
 import 'grades_screen.dart';
 import 'more_screen.dart';
@@ -593,15 +597,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _cycleFunFact() async {
+  Future<String> _cycleFunFact() async {
     HapticFeedback.selectionClick();
     if (!GreetingUtils.hasFunFactsLoaded) {
       await GreetingUtils.ensureFunFactsLoaded();
     }
-    GreetingUtils.pickFunFact(forceRefresh: true);
+    final nextFact = GreetingUtils.pickFunFact(forceRefresh: true) ?? '';
     if (mounted) {
       setState(() => _funFactEpoch++);
     }
+    return nextFact;
+  }
+
+  Future<void> _openFunFactPopup(
+    UserProfilePrefs activePrefs,
+    String initialFact,
+  ) async {
+    HapticFeedback.lightImpact();
+    if (!GreetingUtils.hasFunFactsLoaded) {
+      await GreetingUtils.ensureFunFactsLoaded();
+    }
+    if (!mounted) return;
+    final resolvedInitial = initialFact.trim().isNotEmpty
+        ? initialFact
+        : (GreetingUtils.pickFunFact() ?? '');
+    if (resolvedInitial.isEmpty) return;
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: resolveSoftBlurBarrierColor(
+        context,
+        prefs: activePrefs,
+        solidDarkAlpha: 0.56,
+        solidLightAlpha: 0.36,
+      ),
+      transitionDuration: const Duration(milliseconds: 240),
+      pageBuilder: (dialogContext, _, _) => _FunFactMinimalistDialog(
+        initialFact: resolvedInitial,
+        prefs: activePrefs,
+        onNextFact: _cycleFunFact,
+      ),
+      transitionBuilder: (dialogContext, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -830,6 +881,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       _maybeSyncCommuteOnTick(forceWindowCheck: true);
       unawaited(_checkPendingOpenTimetableTab());
+      if (isAndroidPlatform) {
+        final currentData = _data;
+        if (currentData != null) {
+          _syncHomeWidgetsFromDashboard(currentData);
+        } else if (_activePrefs.liveActivityEnabled) {
+          unawaited(
+            HomeWidgetSyncService.instance
+                .refreshLiveUpdateNow()
+                .catchError((_) => false),
+          );
+        }
+      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
@@ -1323,6 +1386,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             });
           }
           unawaited(_refreshCommute(allowDelayNotifications: false));
+          _syncHomeWidgetsFromDashboard(cached);
         }
       }
 
@@ -1594,73 +1658,100 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final unread = _unreadMessagesCount;
     final min = MinimalistTokens.of(_activePrefs);
     final btnSize = min.enabled ? 32.0 : 40.0;
+    final isDark = theme.brightness == Brightness.dark;
+    final isRealGlass = LiquidGlassShaderManager.isRealGlassActive(_activePrefs);
+    final Widget mailIcon = Icon(
+      unread > 0
+          ? Icons.mark_email_unread_rounded
+          : Icons.mail_outline_rounded,
+      size: min.enabled ? 16 : 20,
+      color: unread > 0
+          ? scheme.primary
+          : scheme.onSurface.withValues(alpha: 0.88),
+    );
+    final Widget? unreadBadge = unread > 0
+        ? Positioned(
+            top: -2,
+            right: -2,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 5,
+                  vertical: 1.5,
+                ),
+                constraints: const BoxConstraints(
+                  minWidth: 18,
+                  minHeight: 18,
+                ),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF5252),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: theme.scaffoldBackgroundColor,
+                    width: 1.5,
+                  ),
+                ),
+                child: Text(
+                  unread > 99 ? '99+' : '$unread',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                    height: 1.0,
+                  ),
+                ),
+              ),
+            ),
+          )
+        : null;
+
     return Padding(
       padding: EdgeInsets.only(right: min.enabled ? 2 : 4),
       child: Tooltip(
         message: uwu('Üzenetek'),
-        child: TactileBounce(
-          onTap: _openMessagesScreen,
-          child: Container(
-            width: btnSize,
-            height: btnSize,
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHigh.withValues(alpha: 0.72),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: unread > 0
-                    ? scheme.primary.withValues(alpha: 0.55)
-                    : theme.dividerColor,
-              ),
-            ),
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                Icon(
-                  unread > 0
-                      ? Icons.mark_email_unread_rounded
-                      : Icons.mail_outline_rounded,
-                  size: min.enabled ? 16 : 20,
-                  color: unread > 0
-                      ? scheme.primary
-                      : scheme.onSurface.withValues(alpha: 0.85),
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            if (isRealGlass)
+              LiquidGlassButton(
+                onTap: _openMessagesScreen,
+                borderRadius: BorderRadius.circular(999),
+                refractionHeight: 10.0,
+                refractionStrength: 10.0,
+                dispersion: 1.0,
+                blurSigma: 5.0,
+                tintColor: isDark
+                    ? const Color(0xFF141822).withValues(alpha: 0.16)
+                    : Colors.white.withValues(alpha: 0.28),
+                child: SizedBox(
+                  width: btnSize,
+                  height: btnSize,
+                  child: Center(child: mailIcon),
                 ),
-                if (unread > 0)
-                  Positioned(
-                    top: -2,
-                    right: -2,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1.5,
-                      ),
-                      constraints: const BoxConstraints(
-                        minWidth: 18,
-                        minHeight: 18,
-                      ),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFF5252),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: theme.scaffoldBackgroundColor,
-                          width: 1.5,
-                        ),
-                      ),
-                      child: Text(
-                        unread > 99 ? '99+' : '$unread',
-                        style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w900,
-                          color: Colors.white,
-                          height: 1.0,
-                        ),
-                      ),
+              )
+            else
+              TactileBounce(
+                onTap: _openMessagesScreen,
+                child: Container(
+                  width: btnSize,
+                  height: btnSize,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHigh.withValues(alpha: 0.72),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: unread > 0
+                          ? scheme.primary.withValues(alpha: 0.55)
+                          : theme.dividerColor,
                     ),
                   ),
-              ],
-            ),
-          ),
+                  child: mailIcon,
+                ),
+              ),
+            if (unreadBadge != null) unreadBadge,
+          ],
         ),
       ),
     );
@@ -1699,9 +1790,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (scope == null) {
       return _buildHomeScaffold(context, widget.prefs);
     }
-    return ListenableBuilder(
+    return ProviderSelector<SettingsProvider, (UserProfilePrefs, int)>(
       listenable: scope.settings,
-      builder: (context, _) => _buildHomeScaffold(context, scope.settings.prefs),
+      selector: (s) => (s.prefs, s.completedHomeworkVersion),
+      builder: (context, selected, _) =>
+          _buildHomeScaffold(context, selected.$1),
     );
   }
 
@@ -1753,10 +1846,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
     final appBarHeight = isMin
-        ? 48.0
+        ? 46.0
         : (subtitleText == null
-            ? 60.0
-            : (isFunFactMode ? 80.0 : 68.0));
+            ? 52.0
+            : (isFunFactMode ? 70.0 : 58.0));
 
     return PopScope(
       canPop: _selectedIndex == 0,
@@ -1832,7 +1925,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 'home-fun-fact-tap-target',
                               ),
                               behavior: HitTestBehavior.opaque,
-                              onTap: _cycleFunFact,
+                              onTap: () => _openFunFactPopup(
+                                activePrefs,
+                                subtitleText,
+                              ),
+                              onLongPress: () => _openFunFactPopup(
+                                activePrefs,
+                                subtitleText,
+                              ),
                               child: animated,
                             );
                           },
@@ -2481,7 +2581,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
         slivers: [
           SliverPadding(
-            padding: EdgeInsets.only(top: min.enabled ? 4 : 12),
+            padding: EdgeInsets.only(top: min.enabled ? 2 : 6),
             sliver: SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2498,7 +2598,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             min.horizontalPagePadding,
                             0,
                             min.horizontalPagePadding,
-                            min.enabled ? 8 : 16,
+                            min.enabled ? 6 : 10,
                           ),
                           child: _buildSessionExpiredBanner(theme, scheme),
                         );
@@ -2510,7 +2610,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         min.horizontalPagePadding,
                         0,
                         min.horizontalPagePadding,
-                        min.enabled ? 8 : 14,
+                        min.enabled ? 6 : 10,
                       ),
                       child: _buildUnexcusedOmissionBanner(
                         theme,
@@ -2526,7 +2626,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                       child: _buildErrorCard(theme, _error!),
                     ),
-                    SizedBox(height: min.enabled ? 8 : 16),
+                    SizedBox(height: min.enabled ? 6 : 10),
                   ],
                   ValueListenableBuilder<int>(
                     valueListenable: _commuteTick,
@@ -2534,14 +2634,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       final scope = AppProvidersScope.maybeOf(context);
                       final activePrefs = scope?.settings.prefs ?? widget.prefs;
                       if (scope != null) {
-                        return ListenableBuilder(
-                          listenable:
-                              Listenable.merge([scope.settings, scope.commute]),
-                          builder: (context, _) => _buildHomeTransitCard(
-                            prefs: scope.settings.prefs,
-                            rawEval: scope.commute.evaluation ?? _commuteEval,
-                            isLoading: scope.commute.isLoading,
-                            lessons: lessons,
+                        return RepaintBoundary(
+                          child: ListenableBuilder(
+                            listenable: Listenable.merge([
+                              scope.commute,
+                              scope.theme,
+                            ]),
+                            builder: (context, _) => _buildHomeTransitCard(
+                              prefs: scope.settings.prefs,
+                              rawEval: scope.commute.evaluation ?? _commuteEval,
+                              isLoading: scope.commute.isLoading,
+                              lessons: lessons,
+                            ),
                           ),
                         );
                       }
@@ -2567,13 +2671,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     1,
                     key: const ValueKey('home-next'),
                   ),
-                  SizedBox(height: min.enabled ? 8 : 24),
+                  SizedBox(height: min.enabled ? 5 : 8),
                   _maybeHomeEntrance(
                     _buildFilterChipBar(theme, scheme),
                     2,
                     key: const ValueKey('home-chips'),
                   ),
-                  SizedBox(height: min.enabled ? 6 : 12),
+                  SizedBox(height: min.enabled ? 4 : 8),
                 ],
               ),
             ),
@@ -2625,10 +2729,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    return RefreshIndicator(
-      displacement: 44,
-      edgeOffset: 8,
-      strokeWidth: 2.6,
+    return TintaPullToRefresh(
+      displacement: 64.0,
+      edgeOffset: 8.0,
       notificationPredicate: (notification) =>
           notification.depth == 0 && notification.metrics.axis == Axis.vertical,
       onRefresh: _handleHomePullToRefresh,
@@ -2714,7 +2817,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           matchingCount: matchingCount,
           groupIndex: effectiveGroupIdx,
           isVisible: groupVisible,
-          topSpacing: (groupVisible && !isFirstVisibleGroup) ? 20.0 : 0.0,
+          topSpacing: (groupVisible && !isFirstVisibleGroup) ? 12.0 : 0.0,
         ),
       );
       for (int i = 0; i < group.items.length; i++) {
@@ -2774,9 +2877,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           Padding(
             padding: EdgeInsets.fromLTRB(
               min.horizontalPagePadding,
-              min.enabled ? 2 : 6,
+              min.enabled ? 2 : 4,
               min.horizontalPagePadding,
-              min.enabled ? 76 : 116,
+              min.enabled ? 76 : 108,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2846,14 +2949,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
     final itemRow = row as _HomeFeedItemRow;
-    final tile = Padding(
-      padding: EdgeInsets.only(top: itemRow.itemIndex > 0 ? 2 : 0),
-      child: _buildActivityFeedTile(
-        theme,
-        scheme,
-        itemRow.item,
-        gradeImpacts: gradeImpacts,
-      ),
+    final tile = _buildActivityFeedTile(
+      theme,
+      scheme,
+      itemRow.item,
+      gradeImpacts: gradeImpacts,
     );
     final staggerIndex = itemRow.groupIndex + itemRow.itemIndex;
     return RepaintBoundary(
@@ -2880,23 +2980,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     bool isUpcomingExamsHeader = false,
   }) {
     final min = MinimalistTokens.of(_activePrefs);
-    final effectiveTop = min.enabled && topSpacing > 0 ? 8.0 : topSpacing;
+    final effectiveTop = min.enabled && topSpacing > 0 ? 6.0 : topSpacing;
     final titleColor = OledTheme.cardTitleColor(scheme, theme.brightness);
     final mutedMeta = OledTheme.mutedMetadataColor(scheme, theme.brightness);
     if (isUpcomingExamsHeader) {
+      final examAccent = OledTheme.semanticForeground(
+        OledTheme.examAccentColor(theme.brightness),
+        theme.brightness,
+      );
       return Padding(
         padding: EdgeInsets.fromLTRB(
           4,
           effectiveTop,
           4,
-          min.enabled ? 4 : 8,
+          min.enabled ? 3 : 6,
         ),
         child: Row(
           children: [
             Icon(
               Icons.event_note_rounded,
               size: min.enabled ? 13 : 16,
-              color: mutedMeta,
+              color: examAccent,
             ),
             const SizedBox(width: 6),
             Text(
@@ -2926,7 +3030,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         4,
         effectiveTop,
         4,
-        min.enabled ? 4 : 10,
+        min.enabled ? 3 : 6,
       ),
       child: Row(
         children: [
@@ -3045,13 +3149,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (currentOrNext != null) {
       final timeRangeStr =
           '${_timeFormat.format(currentOrNext.start.toLocal())} - ${_timeFormat.format(currentOrNext.end.toLocal())}';
-      final cleanRoom = (currentOrNext.roomName ?? '').trim();
+      final cleanRoom = sanitizeKretaString(currentOrNext.roomName);
       timeAndRoomMeta =
           cleanRoom.isNotEmpty ? '$timeRangeStr • $cleanRoom' : timeRangeStr;
 
-      final subName = currentOrNext.substituteTeacher?.trim() ?? '';
+      final subName = validSubstituteTeacherForLesson(currentOrNext) ?? '';
       isSubTeacher = subName.isNotEmpty;
-      final rawTeacher = isSubTeacher ? subName : (currentOrNext.teacher?.trim() ?? '');
+      final rawTeacher = isSubTeacher
+          ? subName
+          : sanitizeKretaString(currentOrNext.teacher);
       teacherMeta = rawTeacher.isEmpty
           ? ''
           : (isSubTeacher
@@ -3084,11 +3190,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           : () => _selectBottomTab(_timetableTabIndex),
       child: ChristmasSnowCap(
         enabled: activePrefs.christmasModeEnabled,
+        borderRadius: min.cardRadius,
         child: SoftGlassCard(
           prefs: activePrefs,
           padding: min.enabled
-              ? const EdgeInsets.symmetric(horizontal: 11, vertical: 9)
-              : const EdgeInsets.all(18),
+              ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
+              : const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
           borderRadius: min.cardRadius,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -3145,7 +3252,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                   ],
                 ),
-                SizedBox(height: min.enabled ? 6 : 12),
+                SizedBox(height: min.enabled ? 5 : 8),
               ],
               if (status.phase == NextLessonPhase.completedForToday ||
                   currentOrNext == null)
@@ -3844,7 +3951,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         pressedScale: 0.97,
         onTap: () => _openMissingEquipmentModal(item),
         child: ChristmasSnowCap(
-          enabled: widget.prefs.christmasModeEnabled,
+          enabled: _activePrefs.christmasModeEnabled,
+          borderRadius: min.cardRadius,
           child: SoftGlassCard(
             key: ValueKey<String>('home-equipment-item-${item.uid}'),
             prefs: _activePrefs,
@@ -4003,7 +4111,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             );
           },
           child: ChristmasSnowCap(
-            enabled: widget.prefs.christmasModeEnabled,
+            enabled: _activePrefs.christmasModeEnabled,
+            borderRadius: min.cardRadius,
             child: GradeFirstSeenGlow(
               isGlowing: isGlowing,
               accentColor: badgeColor,
@@ -4092,9 +4201,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return buildCard(false);
     }
 
-    return ListenableBuilder(
+    return ProviderSelector<SettingsProvider, bool>(
       listenable: settings,
-      builder: (_, __) => buildCard(settings.isGradeGlowing(grade)),
+      selector: (s) => s.isGradeGlowing(grade),
+      builder: (_, isGlowing, __) => buildCard(isGlowing),
     );
   }
 
@@ -4121,6 +4231,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final isCompleted = _isHomeworkCompleted(homework);
     final min = MinimalistTokens.of(_activePrefs);
 
+    final hwBadgeSize = min.enabled ? 28.0 : 40.0;
+    final Widget hwBadge = isCompleted
+        ? Material(
+            type: MaterialType.transparency,
+            child: Container(
+              width: hwBadgeSize,
+              height: hwBadgeSize,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: badgeBg,
+                borderRadius: BorderRadius.circular(hwBadgeSize * 0.30),
+              ),
+              child: Icon(
+                Icons.task_alt_rounded,
+                color: badgeGlyph,
+                size: min.enabled ? 15 : 19,
+              ),
+            ),
+          )
+        : SubjectIconBadge(
+            subjectName: rawSubjectTitle,
+            categoryName: homework.subject.category.description,
+            size: hwBadgeSize,
+          );
+
     return Padding(
       padding: EdgeInsets.only(bottom: min.cardGap),
       child: TactileBounce(
@@ -4133,7 +4268,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           isCompletedOverride: isCompleted,
         ),
         child: ChristmasSnowCap(
-          enabled: widget.prefs.christmasModeEnabled,
+          enabled: _activePrefs.christmasModeEnabled,
+          borderRadius: min.cardRadius,
           child: SoftGlassCard(
             prefs: _activePrefs,
             padding: min.tilePadding,
@@ -4149,25 +4285,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     tag: heroTag,
                     createRectTween: createLinearHeroRectTween,
                     flightShuttleBuilder: buildBoomerangBadgeHeroShuttle,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: Container(
-                        width: min.enabled ? 28 : 40,
-                        height: min.enabled ? 28 : 40,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: badgeBg,
-                          borderRadius: min.badgeRadius,
-                        ),
-                        child: Icon(
-                          isCompleted
-                              ? Icons.task_alt_rounded
-                              : Icons.menu_book_rounded,
-                          color: badgeGlyph,
-                          size: min.enabled ? 15 : 19,
-                        ),
-                      ),
+                    placeholderBuilder: (context, heroSize, _) => Opacity(
+                      opacity: 0.25,
+                      child: SizedBox.fromSize(size: heroSize, child: hwBadge),
                     ),
+                    child: hwBadge,
                   ),
                   SizedBox(width: min.enabled ? 9 : 12),
                   Expanded(
@@ -4278,18 +4400,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  /// Announced exam / test card with clean unified monochrome iconography,
-  /// crisp typography, and calm muted right-side metadata.
+  /// Announced exam / test card with high-contrast amber tonal backing pill,
+  /// crisp typography, and clear date badge across dark/tinted surfaces.
   Widget _buildTestFeedCard(
     ThemeData theme,
     ColorScheme scheme,
     Test test,
   ) {
-    final badgeBg = OledTheme.neutralBadgeSurface(scheme, theme.brightness);
-    final badgeGlyph = OledTheme.neutralBadgeGlyph(scheme, theme.brightness);
+    final examAccent = OledTheme.examAccentColor(theme.brightness);
+    final examFg = OledTheme.semanticForeground(examAccent, theme.brightness);
+    final badgeBg = OledTheme.semanticBadgeBg(examAccent, theme.brightness);
+    final badgeBorder =
+        OledTheme.semanticBadgeBorder(examAccent, theme.brightness);
     final titleColor = OledTheme.cardTitleColor(scheme, theme.brightness);
     final subtitleColor = OledTheme.cardSubtitleColor(scheme, theme.brightness);
-    final mutedMeta = OledTheme.mutedMetadataColor(scheme, theme.brightness);
     const shortWeekdaysHu = ['', 'H', 'K', 'Sze', 'Cs', 'P', 'Szo', 'V'];
     final testLocal = test.date.toLocal();
     final monthStr = _shortMonthsHu[(testLocal.month - 1).clamp(0, 11)];
@@ -4317,6 +4441,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final secondarySub = '$subjectTitle$lessonPart';
     final min = MinimalistTokens.of(_activePrefs);
 
+    final examBadgeSize = min.enabled ? 28.0 : 40.0;
+    final examBadge = SubjectIconBadge(
+      key: ValueKey<String>('exam-card-subject-badge-${test.uid}'),
+      subjectName: rawSubjectTitle,
+      categoryName: test.subject.category.description,
+      size: examBadgeSize,
+    );
+
     return Padding(
       padding: EdgeInsets.only(bottom: min.cardGap),
       child: TactileBounce(
@@ -4328,7 +4460,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           heroTag: heroTag,
         ),
         child: ChristmasSnowCap(
-          enabled: widget.prefs.christmasModeEnabled,
+          enabled: _activePrefs.christmasModeEnabled,
+          borderRadius: min.cardRadius,
           child: SoftGlassCard(
             prefs: _activePrefs,
             padding: min.tilePadding,
@@ -4340,23 +4473,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   tag: heroTag,
                   createRectTween: createLinearHeroRectTween,
                   flightShuttleBuilder: buildBoomerangBadgeHeroShuttle,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: Container(
-                      width: min.enabled ? 28 : 40,
-                      height: min.enabled ? 28 : 40,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: badgeBg,
-                        borderRadius: min.badgeRadius,
-                      ),
-                      child: Icon(
-                        Icons.assignment_outlined,
-                        color: badgeGlyph,
-                        size: min.enabled ? 15 : 20,
-                      ),
-                    ),
+                  placeholderBuilder: (context, heroSize, _) => Opacity(
+                    opacity: 0.25,
+                    child: SizedBox.fromSize(size: heroSize, child: examBadge),
                   ),
+                  child: examBadge,
                 ),
                 SizedBox(width: min.enabled ? 9 : 12),
                 Expanded(
@@ -4395,16 +4516,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 SizedBox(width: min.enabled ? 6 : 10),
-                Text(
-                  uwuLabel(
-                    conciseDatePill,
-                    enabled: _activePrefs.uwuModeEnabled,
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: min.enabled ? 6 : 8,
+                    vertical: min.enabled ? 2.5 : 4,
                   ),
-                  style: TextStyle(
-                    fontSize: min.enabled ? 10.5 : 11.5,
-                    color: mutedMeta,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: badgeBorder, width: 0.9),
+                  ),
+                  child: Text(
+                    uwuLabel(
+                      conciseDatePill,
+                      enabled: _activePrefs.uwuModeEnabled,
+                    ),
+                    style: TextStyle(
+                      fontSize: min.enabled ? 10.0 : 11.0,
+                      color: examFg,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ],
@@ -4530,4 +4662,304 @@ class _HomeFeedItemRow extends _HomeFeedRow {
   final int itemIndex;
   final int groupIndex;
   final bool isVisible;
+}
+
+class _FunFactMinimalistDialog extends StatefulWidget {
+  final String initialFact;
+  final UserProfilePrefs prefs;
+  final Future<String> Function() onNextFact;
+
+  const _FunFactMinimalistDialog({
+    required this.initialFact,
+    required this.prefs,
+    required this.onNextFact,
+  });
+
+  @override
+  State<_FunFactMinimalistDialog> createState() =>
+      _FunFactMinimalistDialogState();
+}
+
+class _FunFactMinimalistDialogState extends State<_FunFactMinimalistDialog> {
+  late String _currentFact = widget.initialFact;
+  int _factRevision = 0;
+  bool _copied = false;
+  Timer? _copiedResetTimer;
+
+  @override
+  void dispose() {
+    _copiedResetTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _handleNext() async {
+    final next = await widget.onNextFact();
+    if (!mounted || next.trim().isEmpty) return;
+    _copiedResetTimer?.cancel();
+    setState(() {
+      _currentFact = next;
+      _factRevision++;
+      _copied = false;
+    });
+  }
+
+  Future<void> _handleCopy() async {
+    HapticFeedback.lightImpact();
+    await Clipboard.setData(ClipboardData(text: _currentFact));
+    if (!mounted) return;
+    _copiedResetTimer?.cancel();
+    setState(() => _copied = true);
+    _copiedResetTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) {
+        setState(() => _copied = false);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final min = MinimalistTokens.of(widget.prefs);
+    final uwuOn = widget.prefs.uwuModeEnabled;
+    final useBlur = resolveLiquidGlassEnabled(widget.prefs) && !min.enabled;
+
+    final fillColor = isDark
+        ? (useBlur
+            ? const Color(0xFF12151E).withValues(alpha: 0.80)
+            : const Color(0xFF14161D))
+        : (useBlur
+            ? Colors.white.withValues(alpha: 0.86)
+            : Colors.white);
+    final borderColor =
+        scheme.onSurface.withValues(alpha: isDark ? 0.14 : 0.09);
+
+    final cardContent = Container(
+      key: const ValueKey<String>('home-fun-fact-dialog'),
+      padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
+      decoration: BoxDecoration(
+        color: fillColor,
+        borderRadius: BorderRadius.circular(min.enabled ? 18 : 26),
+        border: Border.all(color: borderColor, width: 1.0),
+        boxShadow: min.enabled
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.12),
+                  blurRadius: 32,
+                  offset: const Offset(0, 14),
+                ),
+              ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 15,
+                  color: scheme.primary,
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  uwuLabel('Haszontalan fun fact', enabled: uwuOn),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.15,
+                    color: scheme.onSurface.withValues(alpha: 0.62),
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const ValueKey<String>('home-fun-fact-close-btn'),
+                tooltip: uwuLabel('Bezárás', enabled: uwuOn),
+                visualDensity: VisualDensity.compact,
+                splashRadius: 18,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                onPressed: () => Navigator.of(context).pop(),
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: scheme.onSurface.withValues(alpha: 0.56),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: child,
+            ),
+            child: Text(
+              _currentFact,
+              key: ValueKey<String>(
+                'home-fun-fact-dialog-text-$_factRevision-$_currentFact',
+              ),
+              style: theme.textTheme.bodyLarge?.copyWith(
+                fontSize: 16.5,
+                height: 1.44,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.15,
+                color: scheme.onSurface,
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: TactileBounce(
+                  pressedScale: 0.96,
+                  onTap: _handleNext,
+                  child: Container(
+                    key: const ValueKey<String>('home-fun-fact-next-btn'),
+                    height: 40,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(
+                        alpha: isDark ? 0.18 : 0.12,
+                      ),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: scheme.primary.withValues(alpha: 0.34),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.shuffle_rounded,
+                          size: 16,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            uwuLabel('Következő', enabled: uwuOn),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TactileBounce(
+                  pressedScale: 0.96,
+                  onTap: _handleCopy,
+                  child: AnimatedContainer(
+                    key: const ValueKey<String>('home-fun-fact-copy-btn'),
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    height: 40,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: _copied
+                          ? const Color(0xFF10B981)
+                              .withValues(alpha: isDark ? 0.20 : 0.13)
+                          : scheme.onSurface
+                              .withValues(alpha: isDark ? 0.08 : 0.06),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: _copied
+                            ? const Color(0xFF10B981).withValues(alpha: 0.44)
+                            : scheme.onSurface
+                                .withValues(alpha: isDark ? 0.14 : 0.10),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          _copied
+                              ? Icons.check_rounded
+                              : Icons.copy_rounded,
+                          size: 15.5,
+                          color: _copied
+                              ? const Color(0xFF10B981)
+                              : scheme.onSurface.withValues(alpha: 0.82),
+                        ),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            uwuLabel(
+                              _copied ? 'Másolva!' : 'Másolás',
+                              enabled: uwuOn,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: _copied
+                                  ? const Color(0xFF10B981)
+                                  : scheme.onSurface.withValues(alpha: 0.84),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    final radius = BorderRadius.circular(min.enabled ? 18 : 26);
+    final surfaced = useBlur
+        ? ClipRRect(
+            borderRadius: radius,
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: cardContent,
+            ),
+          )
+        : cardContent;
+
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Material(
+              type: MaterialType.transparency,
+              child: surfaced,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

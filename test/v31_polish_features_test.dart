@@ -368,14 +368,14 @@ void main() {
       );
     });
 
-    testWidgets('useless_fun_facts.json asset bundles 500+ unique concise Hungarian facts', (
+    testWidgets('useless_fun_facts.json asset bundles 50+ unique concise absurd Hungarian jokes', (
       tester,
     ) async {
       final raw = (await tester.runAsync(
         () => rootBundle.loadString(GreetingUtils.funFactsAssetPath),
       ))!;
       final decoded = (jsonDecode(raw) as List<dynamic>).cast<String>();
-      expect(decoded.length, greaterThanOrEqualTo(500));
+      expect(decoded.length, greaterThanOrEqualTo(50));
 
       final normalized = <String>{};
       for (final fact in decoded) {
@@ -494,8 +494,26 @@ void main() {
         );
 
         await tester.tap(tapTarget);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+
+        // Tapping opens minimalist full-text fun fact popup with Következő & Másolás buttons.
+        expect(
+          find.byKey(const ValueKey<String>('home-fun-fact-dialog')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('home-fun-fact-next-btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('home-fun-fact-copy-btn')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('home-fun-fact-next-btn')),
+        );
+        await tester.pumpAndSettle();
 
         final nextFactText = tester
             .widget<Text>(

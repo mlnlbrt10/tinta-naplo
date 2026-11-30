@@ -177,12 +177,41 @@ object KretaNotificationDispatcher {
         schedulePeriodicSync(context, enabled = anyEnabled, intervalMinutes = interval)
     }
 
+    fun sanitizeKretaText(raw: String?): String {
+        if (raw == null) return ""
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.equals("null", ignoreCase = true) ||
+            trimmed.equals("undefined", ignoreCase = true)
+        ) {
+            ""
+        } else {
+            trimmed
+        }
+    }
+
     fun renderTemplate(template: String, values: Map<String, String>): String {
         var result = template
         for (token in PLACEHOLDER_KEYS) {
-            val replacement = values[token]?.trim().orEmpty()
+            val replacement = sanitizeKretaText(values[token])
             result = result.replace(token, replacement)
         }
+        result = result.replace(
+            Regex("(?:^|\\s*•\\s*)Helyettesítő:\\s*(?=(?:•|$))", RegexOption.IGNORE_CASE),
+            " • ",
+        )
+        result = result.replace(
+            Regex("(?:^|\\s*•\\s*)Terem:\\s*(?=(?:•|$))", RegexOption.IGNORE_CASE),
+            " • ",
+        )
+        result = result.replace(
+            Regex("(?:^|\\s*•\\s*)Súly:\\s*(?=(?:•|$))", RegexOption.IGNORE_CASE),
+            " • ",
+        )
+        result = result.replace(
+            Regex("(?:^|\\s*•\\s*)\\.\\s*óra(?=\\s*(?:•|$))", RegexOption.IGNORE_CASE),
+            " • ",
+        )
         result = result.replace(Regex("\\s*•\\s*(?:•\\s*)+"), " • ")
         result = result.replace(Regex("^\\s*•\\s*|\\s*•\\s*$"), "")
         result = result.replace(Regex("\\(\\s*\\)"), "")

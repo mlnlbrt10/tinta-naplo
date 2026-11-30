@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive-safe 108dp splash foreground (60dp logo + 24dp safe-zone inset on all sides, transparent background). -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_splash_vector"
+    android:inset="24dp" />

@@ -316,156 +316,203 @@ class BugReportService {
     final httpClient = client ?? http.Client();
     final effectiveAttempts =
         attachmentFileOverride != null ? 1 : maxAttempts.clamp(1, 5);
-    final endpointUri = Uri.parse(endpointUrl);
+    final candidateEndpoints = attachmentFileOverride != null
+        ? const <String>[endpointUrl]
+        : const <String>[
+            endpointUrl,
+            '$endpointUrl/',
+            'https://ticket.tintanaplo.hu/tickets',
+          ];
     final cleanReporterToken = reporterToken?.trim() ?? '';
 
     try {
-      for (int attempt = 1; attempt <= effectiveAttempts; attempt++) {
-        try {
-          final request = http.MultipartRequest('POST', endpointUri)
-            ..headers['Accept'] = 'application/json'
-            ..headers['X-Client'] = 'Tinta-Naplo'
-            ..fields['reporter'] = reporter
-            ..fields['category'] = category
-            ..fields['description'] = description.trim()
-            ..fields['app_version'] = appVersion
-            ..fields['os_version'] = osVersion
-            ..fields['theme_mode'] = themeMode;
+      BugReportSubmitResult? lastFailure;
+      for (final candidateUrl in candidateEndpoints) {
+        final endpointUri = Uri.parse(candidateUrl);
+        var routeNotFound = false;
 
-          if (cleanReporterToken.isNotEmpty) {
-            request.headers['X-Reporter-Token'] = cleanReporterToken;
-            request.fields['reporter_token'] = cleanReporterToken;
-          }
+        for (int attempt = 1; attempt <= effectiveAttempts; attempt++) {
+          try {
+            final request = http.MultipartRequest('POST', endpointUri)
+              ..headers['Accept'] = 'application/json'
+              ..headers['X-Client'] = 'Tinta-Naplo'
+              ..fields['reporter'] = reporter
+              ..fields['category'] = category
+              ..fields['description'] = description.trim()
+              ..fields['app_version'] = appVersion
+              ..fields['os_version'] = osVersion
+              ..fields['theme_mode'] = themeMode;
 
-          if (attachmentFileOverride != null) {
-            request.files.add(attachmentFileOverride);
-          } else if (mergedAttachments.isNotEmpty) {
-            request.fields['attachment_count'] =
-                mergedAttachments.length.toString();
-            request.fields['attachment_metadata'] = jsonEncode(
-              mergedAttachments
-                  .map(
-                    (a) => <String, dynamic>{
-                      'name': a.name,
-                      'size_bytes': a.sizeBytes,
-                      'is_video': a.isVideo,
-                    },
-                  )
-                  .toList(),
-            );
-            for (final item in mergedAttachments) {
-              request.files.add(
-                await http.MultipartFile.fromPath(
-                  'attachment',
-                  item.path,
-                  filename: item.name,
+            if (cleanReporterToken.isNotEmpty) {
+              request.headers['X-Reporter-Token'] = cleanReporterToken;
+              request.fields['reporter_token'] = cleanReporterToken;
+            }
+
+            if (attachmentFileOverride != null) {
+              request.files.add(attachmentFileOverride);
+            } else if (mergedAttachments.isNotEmpty) {
+              request.fields['attachment_count'] =
+                  mergedAttachments.length.toString();
+              request.fields['attachment_metadata'] = jsonEncode(
+                mergedAttachments
+                    .map(
+                      (a) => <String, dynamic>{
+                        'name': a.name,
+                        'size_bytes': a.sizeBytes,
+                        'is_video': a.isVideo,
+                      },
+                    )
+                    .toList(),
+              );
+              for (final item in mergedAttachments) {
+                final f = File(item.path);
+                if (f.existsSync() && f.lengthSync() <= 2 * 1024 * 1024) {
+                  request.files.add(
+                    http.MultipartFile.fromBytes(
+                      'attachment',
+                      f.readAsBytesSync(),
+                      filename: item.name,
+                    ),
+                  );
+                } else {
+                  request.files.add(
+                    await http.MultipartFile.fromPath(
+                      'attachment',
+                      item.path,
+                      filename: item.name,
+                    ),
+                  );
+                }
+              }
+            }
+
+            final http.StreamedResponse streamed;
+            if (onProgress != null && request.files.isNotEmpty) {
+              final totalBytes = request.contentLength;
+              final baseStream = request.finalize();
+              var sentBytes = 0;
+              final trackedStream = baseStream.transform(
+                StreamTransformer<List<int>, List<int>>.fromHandlers(
+                  handleData: (chunk, sink) {
+                    sentBytes += chunk.length;
+                    if (totalBytes > 0) {
+                      onProgress((sentBytes / totalBytes).clamp(0.0, 1.0));
+                    }
+                    sink.add(chunk);
+                  },
                 ),
               );
+              final forwarded = _ProgressForwardingRequest(
+                request.method,
+                request.url,
+                headers: request.headers,
+                stream: trackedStream,
+                contentLength: totalBytes,
+              );
+              streamed = await httpClient.send(forwarded).timeout(timeout);
+            } else {
+              streamed = await httpClient.send(request).timeout(timeout);
             }
-          }
 
-          final http.StreamedResponse streamed;
-          if (onProgress != null && request.files.isNotEmpty) {
-            final totalBytes = request.contentLength;
-            final baseStream = request.finalize();
-            var sentBytes = 0;
-            final trackedStream = baseStream.transform(
-              StreamTransformer<List<int>, List<int>>.fromHandlers(
-                handleData: (chunk, sink) {
-                  sentBytes += chunk.length;
-                  if (totalBytes > 0) {
-                    onProgress((sentBytes / totalBytes).clamp(0.0, 1.0));
-                  }
-                  sink.add(chunk);
-                },
+            final responseBytes =
+                await streamed.stream.toBytes().timeout(timeout);
+            final responseBody =
+                TicketService.decodeResponseBytes(responseBytes);
+            if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
+              final localAttachments = mergedAttachments
+                  .map(
+                    (a) => BugTicketAttachment(
+                      name: a.name,
+                      localPath: a.path,
+                      sizeBytes: a.sizeBytes,
+                      isVideo: a.isVideo,
+                    ),
+                  )
+                  .toList();
+              final createdTicket = BugTicket.fromSubmitResponse(
+                responseBody: responseBody,
+                category: category,
+                description: description,
+                localAttachments: localAttachments,
+              );
+              return BugReportSubmitResult.ok(
+                statusCode: streamed.statusCode,
+                ticket: createdTicket,
+              );
+            }
+            if ((streamed.statusCode == 404 || streamed.statusCode == 405) &&
+                candidateUrl != candidateEndpoints.last) {
+              routeNotFound = true;
+              final detail =
+                  TicketService.extractServerErrorDetail(responseBody);
+              lastFailure = BugReportSubmitResult.failure(
+                TicketService.describeHttpStatusError(
+                  streamed.statusCode,
+                  actionLabel: 'a hibajelentés beküldése',
+                  serverDetail: detail,
+                ),
+                statusCode: streamed.statusCode,
+              );
+              break;
+            }
+            if (_isTransientGatewayStatus(streamed.statusCode) &&
+                attempt < effectiveAttempts) {
+              if (retryDelay > Duration.zero) {
+                await Future<void>.delayed(retryDelay * attempt);
+              }
+              continue;
+            }
+            final detail = TicketService.extractServerErrorDetail(responseBody);
+            return BugReportSubmitResult.failure(
+              TicketService.describeHttpStatusError(
+                streamed.statusCode,
+                actionLabel: 'a hibajelentés beküldése',
+                serverDetail: detail,
               ),
-            );
-            final forwarded = _ProgressForwardingRequest(
-              request.method,
-              request.url,
-              headers: request.headers,
-              stream: trackedStream,
-              contentLength: totalBytes,
-            );
-            streamed = await httpClient.send(forwarded).timeout(timeout);
-          } else {
-            streamed = await httpClient.send(request).timeout(timeout);
-          }
-
-          final responseBody =
-              await streamed.stream.bytesToString().timeout(timeout);
-          if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
-            final localAttachments = mergedAttachments
-                .map(
-                  (a) => BugTicketAttachment(
-                    name: a.name,
-                    localPath: a.path,
-                    sizeBytes: a.sizeBytes,
-                    isVideo: a.isVideo,
-                  ),
-                )
-                .toList();
-            final createdTicket = BugTicket.fromSubmitResponse(
-              responseBody: responseBody,
-              category: category,
-              description: description,
-              localAttachments: localAttachments,
-            );
-            return BugReportSubmitResult.ok(
               statusCode: streamed.statusCode,
-              ticket: createdTicket,
+            );
+          } on TimeoutException {
+            if (attempt < effectiveAttempts) {
+              if (retryDelay > Duration.zero) {
+                await Future<void>.delayed(retryDelay * attempt);
+              }
+              continue;
+            }
+            return const BugReportSubmitResult.failure(
+              'A beküldés időtúllépés miatt megszakadt. Ellenőrizd az internetkapcsolatot.',
+            );
+          } on SocketException {
+            if (attempt < effectiveAttempts) {
+              if (retryDelay > Duration.zero) {
+                await Future<void>.delayed(retryDelay * attempt);
+              }
+              continue;
+            }
+            return const BugReportSubmitResult.failure(
+              'Nincs internetkapcsolat vagy a hibajelentő szerver nem elérhető.',
+            );
+          } on http.ClientException {
+            if (attempt < effectiveAttempts) {
+              if (retryDelay > Duration.zero) {
+                await Future<void>.delayed(retryDelay * attempt);
+              }
+              continue;
+            }
+            return const BugReportSubmitResult.failure(
+              'Hálózati hiba a beküldés közben. Másold ki a részleteket, hogy ne vesszen el.',
+            );
+          } catch (e) {
+            return BugReportSubmitResult.failure(
+              'Váratlan hiba történt: $e',
             );
           }
-          if (_isTransientGatewayStatus(streamed.statusCode) &&
-              attempt < effectiveAttempts) {
-            if (retryDelay > Duration.zero) {
-              await Future<void>.delayed(retryDelay * attempt);
-            }
-            continue;
-          }
-          return BugReportSubmitResult.failure(
-            'A szerver hibát jelzett (HTTP ${streamed.statusCode}). Próbáld meg később, vagy másold ki a részleteket.',
-            statusCode: streamed.statusCode,
-          );
-        } on TimeoutException {
-          if (attempt < effectiveAttempts) {
-            if (retryDelay > Duration.zero) {
-              await Future<void>.delayed(retryDelay * attempt);
-            }
-            continue;
-          }
-          return const BugReportSubmitResult.failure(
-            'A beküldés időtúllépés miatt megszakadt. Ellenőrizd az internetkapcsolatot.',
-          );
-        } on SocketException {
-          if (attempt < effectiveAttempts) {
-            if (retryDelay > Duration.zero) {
-              await Future<void>.delayed(retryDelay * attempt);
-            }
-            continue;
-          }
-          return const BugReportSubmitResult.failure(
-            'Nincs internetkapcsolat vagy a hibajelentő szerver nem elérhető.',
-          );
-        } on http.ClientException {
-          if (attempt < effectiveAttempts) {
-            if (retryDelay > Duration.zero) {
-              await Future<void>.delayed(retryDelay * attempt);
-            }
-            continue;
-          }
-          return const BugReportSubmitResult.failure(
+        }
+        if (!routeNotFound) break;
+      }
+      return lastFailure ??
+          const BugReportSubmitResult.failure(
             'Hálózati hiba a beküldés közben. Másold ki a részleteket, hogy ne vesszen el.',
           );
-        } catch (e) {
-          return BugReportSubmitResult.failure(
-            'Váratlan hiba történt: $e',
-          );
-        }
-      }
-      return const BugReportSubmitResult.failure(
-        'Hálózati hiba a beküldés közben. Másold ki a részleteket, hogy ne vesszen el.',
-      );
     } finally {
       if (ownClient) {
         httpClient.close();

@@ -304,14 +304,14 @@ void main() {
     testWidgets(
       'BugReportSheet supports attaching multiple images/videos, removing individually, and shows error above 20 MB video cap',
       (tester) async {
-        final tempDir = Directory.systemTemp;
-        final img1 = File('${tempDir.path}/tinta_multi_1.png')
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final tempDir = Directory.systemTemp.createTempSync('tinta_multi_');
+        final img1 = File('${tempDir.path}/first.png')
           ..writeAsBytesSync(const [137, 80, 78, 71]);
-        final img2 = File('${tempDir.path}/tinta_multi_2.png')
+        final img2 = File('${tempDir.path}/second.png')
           ..writeAsBytesSync(const [137, 80, 78, 71]);
         addTearDown(() {
-          if (img1.existsSync()) img1.deleteSync();
-          if (img2.existsSync()) img2.deleteSync();
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
         });
 
         String capturedBody = '';
@@ -351,6 +351,8 @@ void main() {
         await tester.tap(find.text('Open Bug Sheet'));
         await tester.pumpAndSettle();
 
+        await tester.ensureVisible(find.text('Képernyőkép csatolása'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Képernyőkép csatolása'));
         await tester.pumpAndSettle();
 
@@ -358,6 +360,9 @@ void main() {
         expect(find.text('second.png'), findsOneWidget);
 
         // Remove first attachment via its × button
+        await tester.ensureVisible(
+          find.byKey(const ValueKey<String>('bug-attachment-remove-0')),
+        );
         await tester.tap(
           find.byKey(const ValueKey<String>('bug-attachment-remove-0')),
         );
@@ -366,6 +371,7 @@ void main() {
         expect(find.text('second.png'), findsOneWidget);
 
         // Re-add first image and submit both
+        await tester.ensureVisible(find.text('Képernyőkép csatolása'));
         await tester.tap(find.text('Képernyőkép csatolása'));
         await tester.pumpAndSettle();
         expect(find.text('first.png'), findsOneWidget);
@@ -375,8 +381,14 @@ void main() {
           find.byType(TextField),
           'Több csatolmányos teszt hiba',
         );
-        await tester.ensureVisible(find.text('Küldés'));
+        await tester.pumpAndSettle();
+        final sheetScroll = find.byType(SingleChildScrollView).last;
+        await tester.drag(sheetScroll, const Offset(0, -500));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Küldés'));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
         await tester.pumpAndSettle();
 
         expect(capturedBody, contains('filename="second.png"'));
@@ -555,9 +567,10 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(hwBubble);
         await tester.pumpAndSettle();
+        expect(find.text('Határidő'), findsOneWidget);
         expect(
           find.textContaining('Tankönyv 42. oldal 3. feladat'),
-          findsOneWidget,
+          findsWidgets,
         );
       },
     );

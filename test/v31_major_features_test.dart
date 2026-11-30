@@ -2310,29 +2310,32 @@ END:VCALENDAR
         await tester.pumpAndSettle();
 
         expect(find.byKey(const ValueKey<String>('school-year-filter-all')), findsOneWidget);
-        expect(find.byKey(const ValueKey<String>('school-year-filter-school')), findsOneWidget);
-        expect(find.byKey(const ValueKey<String>('school-year-filter-national')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('school-year-filter-breaks')), findsOneWidget);
+        expect(find.byKey(const ValueKey<String>('school-year-filter-academic')), findsOneWidget);
         expect(find.byKey(const ValueKey<String>('school-year-open-pdf-btn')), findsOneWidget);
 
-        // Filter to Iskolai programok only
-        await tester.tap(find.byKey(const ValueKey<String>('school-year-filter-school')));
+        // Filter to Időszakok / Vizsgák (includes school programs)
+        await tester.tap(find.byKey(const ValueKey<String>('school-year-filter-academic')));
         await tester.pumpAndSettle();
         expect(find.textContaining('Pályaorientációs nap'), findsWidgets);
-        expect(find.text('Iskolai program'), findsWidgets);
+        expect(find.textContaining('Iskolai program'), findsWidgets);
 
         // Scroll to bottom source card and open manual URL override sheet
         final sourceCard = find.byKey(const ValueKey<String>('school-year-source-card'));
+        final urlBtn = find.byKey(const ValueKey<String>('school-year-bottom-url-btn'));
         final listScroll = find
             .descendant(
-              of: find.byKey(const ValueKey<String>('school-year-subtab-swipe')),
+              of: find.byKey(const ValueKey<String>('school-year-scroll-view')),
               matching: find.byType(Scrollable),
             )
-            .last;
-        await tester.scrollUntilVisible(sourceCard, 300, scrollable: listScroll);
+            .first;
+        await tester.scrollUntilVisible(urlBtn, 300, scrollable: listScroll);
+        await tester.ensureVisible(urlBtn);
+        await tester.pumpAndSettle();
         expect(sourceCard, findsOneWidget);
         expect(find.text('https://tesztgimi.hu'), findsOneWidget);
 
-        await tester.tap(find.byKey(const ValueKey<String>('school-year-bottom-url-btn')));
+        await tester.tap(urlBtn);
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey<String>('school-year-custom-url-input')),

@@ -1,14 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../providers/app_providers.dart';
@@ -17,10 +20,12 @@ import '../services/demo_data_service.dart';
 import '../services/dynamic_icon_service.dart';
 import '../services/github_updater_service.dart';
 import '../services/held_lessons_service.dart';
+import '../services/home_widget_sync_service.dart';
 import '../services/kreta_client.dart';
 import '../services/kreta_notification_service.dart';
 import '../services/menetrend_service.dart';
 import '../services/school_year_schedule_service.dart';
+import '../services/subject_lesson_counter.dart';
 import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
 import '../theme/minimalist_tokens.dart';
@@ -34,8 +39,10 @@ import '../widgets/edge_fade_horizontal_scroll.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/period_countdown_badge.dart'
-    show isInactivePlaceholderLesson, isLessonCancelled;
-import '../widgets/real_liquid_glass_surface.dart';
+    show isInactivePlaceholderLesson, isLessonCancelled, sanitizeKretaString;
+import '../widgets/skeleton_shimmer.dart';
+import '../widgets/subject_icon.dart';
+import '../widgets/tinta_pull_to_refresh.dart';
 import '../widgets/tinta_toast.dart';
 import 'about_app_screen.dart';
 import 'developer_options_screen.dart';
@@ -255,21 +262,732 @@ int _estimateSubjectWeeklyFrequency(
   return math.max(math.max(heuristic, minFromOmissions), partialFloor).clamp(1, 20);
 }
 
-/// Groups [omissions] by resolved subject name with absence percentages against
-/// [heldLessonsBySubject], actual cached historical timetable counts in
-/// [heldLessonsResult], or a deterministic per-subject weekly schedule fallback.
+/// Fallback group title when KRÉTA's `Mulasztasok` record has a genuinely null
+/// or missing `Tantargy` field.
+const String kUnknownAbsenceSubjectName = 'Egyéb / Ismeretlen tantárgy';
+
+/// Internal canonical group key for absences without a valid `Tantargy`.
+const String kUnknownAbsenceSubjectKey = '__unknown_subject__';
+
+String _normalizeAbsenceSubjectName(String raw) =>
+    sanitizeKretaString(raw).replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+String _calendarDateYmd(DateTime dt) {
+  final local = dt.toLocal();
+  final y = local.year.toString().padLeft(4, '0');
+  final m = local.month.toString().padLeft(2, '0');
+  final d = local.day.toString().padLeft(2, '0');
+  return '$y-$m-$d';
+}
+
+bool _isMissingAbsenceSubjectName(String cleanName, {required bool hasUid}) {
+  if (cleanName.isEmpty) return true;
+  final lower = cleanName.toLowerCase();
+  if (lower == 'ismeretlen tantárgy' ||
+      lower == 'egyéb / ismeretlen tantárgy' ||
+      lower == 'ismeretlen') {
+    return true;
+  }
+  if (!hasUid && lower == 'tanóra') return true;
+  return false;
+}
+
+/// Resolves the strict subject grouping key directly from an [Omission] record:
+/// 1. `uid:<normalized Tantargy.Uid>` when `Tantargy.Uid` is present;
+/// 2. `name:<normalized Tantargy.Nev>` when `Uid` is absent and `Nev` is valid;
+/// 3. [kUnknownAbsenceSubjectKey] when `Tantargy` is genuinely null/missing.
+///
+/// NEVER falls back to matching by `Oraszam` across dates or assigning missing
+/// subjects into an unrelated subject like `"Osztályfőnöki"`.
+String resolveOmissionSubjectGroupKey(Omission omission) {
+  final cleanUid = sanitizeKretaString(omission.subject.uid);
+  if (cleanUid.isNotEmpty) {
+    return 'uid:${cleanUid.toLowerCase()}';
+  }
+  final cleanName = sanitizeKretaString(omission.subject.name);
+  if (!_isMissingAbsenceSubjectName(cleanName, hasUid: false)) {
+    return 'name:${_normalizeAbsenceSubjectName(cleanName)}';
+  }
+  return kUnknownAbsenceSubjectKey;
+}
+
+/// Resolves the display subject name strictly from the [Omission] record itself,
+/// returning [kUnknownAbsenceSubjectName] whenever `Tantargy` is missing.
+String resolveOmissionSubjectDisplayName(
+  Omission omission, {
+  UserProfilePrefs? prefs,
+}) {
+  final cleanUid = sanitizeKretaString(omission.subject.uid);
+  final cleanName = sanitizeKretaString(omission.subject.name);
+  final hasUid = cleanUid.isNotEmpty;
+  final missingName = _isMissingAbsenceSubjectName(cleanName, hasUid: hasUid);
+  if (!hasUid && missingName) {
+    return kUnknownAbsenceSubjectName;
+  }
+  if (prefs != null) {
+    final resolved = prefs
+        .resolveSubjectName(
+          missingName ? '' : cleanName,
+          hasUid ? cleanUid : null,
+        )
+        .trim();
+    if (resolved.isNotEmpty &&
+        !_isMissingAbsenceSubjectName(resolved, hasUid: hasUid)) {
+      return resolved;
+    }
+  }
+  return missingName ? kUnknownAbsenceSubjectName : cleanName;
+}
+
+/// Timetable metadata (start/end time and room) enriched onto an [Omission]
+/// strictly by matching BOTH exact calendar date (`yyyy-MM-dd`) AND `Oraszam`.
+class AbsenceTimetableMetadata {
+  final DateTime start;
+  final DateTime end;
+  final String roomName;
+
+  const AbsenceTimetableMetadata({
+    required this.start,
+    required this.end,
+    this.roomName = '',
+  });
+}
+
+/// Enriches [omission] with timetable start/end time and room name by matching
+/// STRICTLY on BOTH exact calendar date (`yyyy-MM-dd`) AND `Oraszam` (period
+/// number). Never matches across different dates and never alters the omission's
+/// own subject identity.
+AbsenceTimetableMetadata? enrichAbsenceWithTimetable(
+  Omission omission,
+  Iterable<Lesson> timetableLessons,
+) {
+  final periodNo = omission.lesson?.classNo;
+  if (periodNo == null || periodNo < 0) return null;
+
+  final omDateKey = _calendarDateYmd(omission.date);
+  final candidates = <Lesson>[];
+  for (final lesson in timetableLessons) {
+    if (isInactivePlaceholderLesson(lesson)) continue;
+    if (lesson.lessonNumber != periodNo) continue;
+    if (_calendarDateYmd(lesson.start) != omDateKey) continue;
+    candidates.add(lesson);
+  }
+  if (candidates.isEmpty) return null;
+
+  final omUid = sanitizeKretaString(omission.subject.uid).toLowerCase();
+  final omNameNorm = _normalizeAbsenceSubjectName(omission.subject.name);
+  final omHasExplicitSubject =
+      resolveOmissionSubjectGroupKey(omission) != kUnknownAbsenceSubjectKey;
+
+  Lesson? chosen;
+  if (omHasExplicitSubject) {
+    for (final c in candidates) {
+      final lUid = sanitizeKretaString(c.subject?.uid).toLowerCase();
+      if (omUid.isNotEmpty && lUid.isNotEmpty && lUid == omUid) {
+        chosen = c;
+        break;
+      }
+      final lNameNorm =
+          _normalizeAbsenceSubjectName(c.subject?.name ?? c.name);
+      if (omNameNorm.isNotEmpty && lNameNorm == omNameNorm) {
+        chosen ??= c;
+      }
+    }
+    // Single lesson at exact date + period with matching slot: allow metadata
+    // enrichment only if subjects don't explicitly disagree when multiple exist.
+    chosen ??= candidates.length == 1 ? candidates.first : null;
+  } else {
+    // Unknown-subject omission: only enrich start/end/room when exact date +
+    // period resolves cleanly (without ever modifying the omission's subject).
+    chosen = candidates.first;
+  }
+
+  if (chosen == null) return null;
+  return AbsenceTimetableMetadata(
+    start: chosen.start.toLocal(),
+    end: chosen.end.toLocal(),
+    roomName: sanitizeKretaString(chosen.roomName),
+  );
+}
+
+/// Per-account memory + SharedPreferences cache of observed Mon–Fri per-subject
+/// weekly lesson frequencies so the Absences (`Hiányzások`) tab renders full
+/// subject denominators immediately without jumping from partial estimates.
+class AbsenceWeeklyFrequencyCache {
+  AbsenceWeeklyFrequencyCache._();
+
+  static const String _prefsPrefix = 'absence_subject_weekly_freq_v1_';
+  static final Map<String, Map<String, double>> _memory =
+      <String, Map<String, double>>{};
+
+  static String _accountKey(StoredSession session, {bool isDemo = false}) {
+    if (isDemo || DemoDataService.isDemoSession(session)) return 'demo';
+    return TokenStorageService.accountKeyForSession(session);
+  }
+
+  static int countSampledSchoolWeekdays(Iterable<Lesson>? lessons) {
+    if (lessons == null) return 0;
+    final weekdays = <int>{};
+    for (final l in lessons) {
+      if (isInactivePlaceholderLesson(l) || isLessonCancelled(l)) continue;
+      final w = l.start.toLocal().weekday;
+      if (w >= 1 && w <= 5) weekdays.add(w);
+    }
+    return weekdays.length;
+  }
+
+  static Map<String, double>? computeFromLessons(
+    List<Lesson> lessons, {
+    UserProfilePrefs? prefs,
+  }) {
+    final activeRefs = lessons
+        .where((l) => !isInactivePlaceholderLesson(l) && !isLessonCancelled(l))
+        .toList();
+    final source = activeRefs.isNotEmpty ? activeRefs : lessons;
+    if (source.isEmpty) return null;
+
+    final sampledDatesByWeekday = <int, Set<DateTime>>{};
+    final countsByKeyAndDate = <String, Map<DateTime, int>>{};
+    for (final lesson in source) {
+      final localStart = lesson.start.toLocal();
+      if (localStart.weekday < 1 || localStart.weekday > 5) continue;
+      final day = DateTime(localStart.year, localStart.month, localStart.day);
+      sampledDatesByWeekday
+          .putIfAbsent(localStart.weekday, () => <DateTime>{})
+          .add(day);
+
+      final keys = <String>{};
+      final rawUid = sanitizeKretaString(lesson.subject?.uid);
+      if (rawUid.isNotEmpty) {
+        keys.add('uid:${rawUid.toLowerCase()}');
+      }
+      final rawName = sanitizeKretaString(lesson.subject?.name ?? lesson.name);
+      if (rawName.isNotEmpty) {
+        keys.add('name:${_normalizeAbsenceSubjectName(rawName)}');
+        if (prefs != null) {
+          final display =
+              prefs.resolveSubjectName(rawName, lesson.subject?.uid).trim();
+          if (display.isNotEmpty) {
+            keys.add('name:${_normalizeAbsenceSubjectName(display)}');
+          }
+        }
+      }
+      for (final k in keys) {
+        final dayMap =
+            countsByKeyAndDate.putIfAbsent(k, () => <DateTime, int>{});
+        dayMap[day] = (dayMap[day] ?? 0) + 1;
+      }
+    }
+
+    final sampledWeekdays = sampledDatesByWeekday.length;
+    if (sampledWeekdays < 4) return null;
+
+    final out = <String, double>{};
+    for (final entry in countsByKeyAndDate.entries) {
+      double sum = 0.0;
+      for (final wdEntry in sampledDatesByWeekday.entries) {
+        final dates = wdEntry.value;
+        if (dates.isEmpty) continue;
+        var total = 0;
+        for (final d in dates) {
+          total += entry.value[d] ?? 0;
+        }
+        sum += total / dates.length;
+      }
+      if (sum > 0.0) {
+        out[entry.key] = sampledWeekdays >= 5 ? sum : (sum * 5.0 / sampledWeekdays);
+      }
+    }
+    return out.isEmpty ? null : Map<String, double>.unmodifiable(out);
+  }
+
+  static Map<String, double>? getMemory(
+    StoredSession session, {
+    bool isDemo = false,
+  }) =>
+      _memory[_accountKey(session, isDemo: isDemo)];
+
+  static Future<Map<String, double>?> loadPersisted(
+    StoredSession session, {
+    bool isDemo = false,
+  }) async {
+    final key = _accountKey(session, isDemo: isDemo);
+    final mem = _memory[key];
+    if (mem != null && mem.isNotEmpty) return mem;
+    try {
+      final sp = await SharedPreferences.getInstance()
+          .timeout(const Duration(milliseconds: 250));
+      final raw = sp.getString('$_prefsPrefix$key');
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final parsed = <String, double>{};
+      decoded.forEach((k, v) {
+        final d = (v as num?)?.toDouble();
+        if (d != null && d > 0) {
+          parsed[k.toString()] = d;
+        }
+      });
+      if (parsed.isEmpty) return null;
+      final unmod = Map<String, double>.unmodifiable(parsed);
+      _memory[key] = unmod;
+      return unmod;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Map<String, double>? storeInMemoryFromLessons(
+    StoredSession session,
+    List<Lesson> lessons, {
+    UserProfilePrefs? prefs,
+    bool isDemo = false,
+  }) {
+    final computed = computeFromLessons(lessons, prefs: prefs);
+    if (computed == null || computed.isEmpty) return null;
+    _memory[_accountKey(session, isDemo: isDemo)] = computed;
+    return computed;
+  }
+
+  static Future<Map<String, double>?> recordFromLessons(
+    StoredSession session,
+    List<Lesson> lessons, {
+    UserProfilePrefs? prefs,
+    bool isDemo = false,
+  }) async {
+    final computed = storeInMemoryFromLessons(
+      session,
+      lessons,
+      prefs: prefs,
+      isDemo: isDemo,
+    );
+    if (computed == null || computed.isEmpty) return null;
+    final key = _accountKey(session, isDemo: isDemo);
+    try {
+      final sp = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 2));
+      await sp.setString('$_prefsPrefix$key', jsonEncode(computed));
+    } catch (_) {}
+    return computed;
+  }
+
+  @visibleForTesting
+  static void clearMemoryForTesting() => _memory.clear();
+}
+
+DateTime _resolveSchoolYearStartDate(
+  DateTime referenceDate, {
+  SchoolYearSchedule? schedule,
+}) {
+  final startYear = SchoolYearScheduleService.resolveSchoolYearStart(
+    referenceDate,
+  );
+  final effectiveSchedule = schedule ??
+      SchoolYearScheduleService.buildNationalHungarianSchedule(startYear);
+  for (final ev in effectiveSchedule.events) {
+    final lowerTitle = ev.title.toLowerCase();
+    if (ev.id.contains('first_day') ||
+        lowerTitle.contains('első tanítási nap') ||
+        lowerTitle.contains('elso tanitasi nap')) {
+      return DateUtils.dateOnly(ev.startDate.toLocal());
+    }
+  }
+  return DateUtils.dateOnly(KretaClient.getFirstSchoolDay(referenceDate));
+}
+
+({Set<DateTime> nonSchoolDays, Set<DateTime> workingSaturdays})
+    _buildSchoolCalendarDaySets(
+  DateTime referenceDate, {
+  SchoolYearSchedule? schedule,
+}) {
+  final startYear = SchoolYearScheduleService.resolveSchoolYearStart(
+    referenceDate,
+  );
+  final effectiveSchedule = schedule ??
+      SchoolYearScheduleService.buildNationalHungarianSchedule(startYear);
+  final nonSchoolDays = <DateTime>{};
+  final workingSaturdays = <DateTime>{};
+
+  for (final ev in effectiveSchedule.events) {
+    final start = DateUtils.dateOnly(ev.startDate.toLocal());
+    final end = DateUtils.dateOnly(ev.endDate.toLocal());
+    final isWorkingSat = ev.type == SchoolYearEventType.workingSaturday;
+    final isBreakOrHoliday = ev.type == SchoolYearEventType.schoolBreak ||
+        ev.type == SchoolYearEventType.nationalHoliday ||
+        ev.category == SchoolYearEventCategory.szunetek ||
+        ev.category == SchoolYearEventCategory.tanitasNelkuliNapok;
+    if (!isWorkingSat && !isBreakOrHoliday) continue;
+
+    var cursor = start;
+    while (!cursor.isAfter(end)) {
+      if (isWorkingSat) {
+        workingSaturdays.add(cursor);
+      } else {
+        nonSchoolDays.add(cursor);
+      }
+      cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
+    }
+  }
+
+  return (nonSchoolDays: nonSchoolDays, workingSaturdays: workingSaturdays);
+}
+
+List<DateTime> _enumerateElapsedSchoolDays({
+  required DateTime schoolStart,
+  required DateTime endDay,
+  required Set<DateTime> nonSchoolDays,
+  required Set<DateTime> workingSaturdays,
+}) {
+  if (endDay.isBefore(schoolStart)) return const <DateTime>[];
+  final days = <DateTime>[];
+  var cursor = DateTime(schoolStart.year, schoolStart.month, schoolStart.day);
+  while (!cursor.isAfter(endDay)) {
+    final isWorkingSat = workingSaturdays.contains(cursor);
+    final isWeekday = cursor.weekday >= 1 && cursor.weekday <= 5;
+    if (isWorkingSat || (isWeekday && !nonSchoolDays.contains(cursor))) {
+      days.add(cursor);
+    }
+    cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
+  }
+  return days;
+}
+
+int _schoolYearWeekParity(DateTime day, DateTime schoolStart) {
+  final startMonday = DateTime(
+    schoolStart.year,
+    schoolStart.month,
+    schoolStart.day - (schoolStart.weekday - 1),
+  );
+  final diffDays = day.difference(startMonday).inDays;
+  final weekIndex = diffDays >= 0 ? (diffDays ~/ 7) : ((diffDays - 6) ~/ 7);
+  return weekIndex & 1;
+}
+
+Set<String> _lessonSubjectLookupKeys(Lesson lesson, {UserProfilePrefs? prefs}) {
+  final keys = <String>{};
+  final rawUid = sanitizeKretaString(lesson.subject?.uid);
+  if (rawUid.isNotEmpty) {
+    keys.add('uid:${rawUid.toLowerCase()}');
+  }
+  final rawName = sanitizeKretaString(lesson.subject?.name ?? lesson.name);
+  if (rawName.isNotEmpty) {
+    keys.add('name:${_normalizeAbsenceSubjectName(rawName)}');
+    if (prefs != null) {
+      final display =
+          prefs.resolveSubjectName(rawName, lesson.subject?.uid).trim();
+      if (display.isNotEmpty) {
+        keys.add('name:${_normalizeAbsenceSubjectName(display)}');
+      }
+    }
+  }
+  return keys;
+}
+
+/// Computes the accurate number of held (non-cancelled, non-placeholder) lessons
+/// per subject lookup key (`uid:<lower>`, `name:<normalized>`) from the school
+/// year start (`Tanév rendje` first school day) through [referenceDate].
+///
+/// - Absences of ANY state (`igazolt`, `igazolandó`, `igazolatlan`) are NEVER
+///   subtracted or excluded from held lesson totals; any scheduled lesson that
+///   took place still counts toward total held lessons.
+/// - Counts **exact** non-cancelled, already-elapsed lessons on every calendar
+///   date present in [lessons] (or [coveredSchoolDates]), strictly excluding
+///   explicitly cancelled lessons and future lessons after [referenceDate].
+/// - Reconciles per-day lesson period slots against [omissions] so a held lesson
+///   where an absence (`igazolandó`, `igazolt`, or `igazolatlan`) was recorded is
+///   never dropped even if `/OrarendElemek` omitted that period.
+/// - For elapsed school days not yet present in [lessons], projects using
+///   `(weekday, A/B week parity)` scheduled averages (unaffected by one-off
+///   cancellations) over ONLY actual non-holiday school days from
+///   [schoolYearSchedule] (skipping school breaks, national holidays, and
+///   teaching-free days, and including working Saturdays).
+Map<String, int> computeActualHeldLessonsBySubject({
+  required List<Lesson> lessons,
+  required DateTime referenceDate,
+  UserProfilePrefs? prefs,
+  SchoolYearSchedule? schoolYearSchedule,
+  Set<DateTime>? coveredSchoolDates,
+  List<Omission>? omissions,
+}) {
+  final localRef = referenceDate.toLocal();
+  final isDateOnlyRef = localRef.hour == 0 &&
+      localRef.minute == 0 &&
+      localRef.second == 0 &&
+      localRef.millisecond == 0;
+  final effectiveCutoff = isDateOnlyRef
+      ? DateTime(localRef.year, localRef.month, localRef.day, 23, 59, 59)
+      : localRef;
+  final endDay = DateTime(localRef.year, localRef.month, localRef.day);
+  final schoolStart = _resolveSchoolYearStartDate(
+    localRef,
+    schedule: schoolYearSchedule,
+  );
+  if (endDay.isBefore(schoolStart)) return const <String, int>{};
+
+  final calSets = _buildSchoolCalendarDaySets(
+    localRef,
+    schedule: schoolYearSchedule,
+  );
+  final elapsedSchoolDays = _enumerateElapsedSchoolDays(
+    schoolStart: schoolStart,
+    endDay: endDay,
+    nonSchoolDays: calSets.nonSchoolDays,
+    workingSaturdays: calSets.workingSaturdays,
+  );
+  if (elapsedSchoolDays.isEmpty) return const <String, int>{};
+  final elapsedSchoolDaySet = elapsedSchoolDays.toSet();
+
+  // Deduplicate lessons strictly by (calendarDate, periodNumber, subjectKey)
+  // via SubjectLessonCounter so parallel group splits (Csoport) or repeated
+  // cache queries NEVER double-count the same period on the same day.
+  final deduped = <String, Lesson>{};
+  for (final lesson in lessons) {
+    if (isInactivePlaceholderLesson(lesson)) continue;
+    final key = SubjectLessonCounter.deduplicationKey(lesson);
+    final existing = deduped[key];
+    // If a duplicate slot has both a cancelled and a non-cancelled entry, keep
+    // the non-cancelled held entry.
+    if (existing == null ||
+        (isLessonCancelled(existing) && !isLessonCancelled(lesson))) {
+      deduped[key] = lesson;
+    }
+  }
+
+  final sampledDates = <DateTime>{
+    if (coveredSchoolDates != null)
+      for (final d in coveredSchoolDates)
+        if (!DateTime(d.year, d.month, d.day).isAfter(endDay))
+          DateTime(d.year, d.month, d.day),
+  };
+  final exactHeldByKeyAndDate = <String, Map<DateTime, int>>{};
+  final exactPeriodsByKeyAndDate = <String, Map<DateTime, Set<int>>>{};
+  final patternByKeyAndDate = <String, Map<DateTime, int>>{};
+  final patternDatesByWeekday = <int, Set<DateTime>>{};
+  final patternDatesByWeekdayParity = <(int, int), Set<DateTime>>{};
+  final allSubjectKeys = <String>{};
+
+  for (final lesson in deduped.values) {
+    final localStart = lesson.start.toLocal();
+    final day = DateTime(localStart.year, localStart.month, localStart.day);
+    if (day.isBefore(schoolStart)) continue;
+
+    final isCancelled = isLessonCancelled(lesson);
+    final isElapsedDay = !day.isAfter(endDay);
+    if (isElapsedDay) {
+      sampledDates.add(day);
+    }
+
+    final keys = _lessonSubjectLookupKeys(lesson, prefs: prefs);
+    if (keys.isEmpty) continue;
+    allSubjectKeys.addAll(keys);
+
+    // Track regular Mon–Fri weekly schedule template (including one-off
+    // cancelled lessons so a single cancellation never drags down projected
+    // weeks, while excluding non-school holiday dates from the template).
+    if (day.weekday >= 1 &&
+        day.weekday <= 5 &&
+        !calSets.nonSchoolDays.contains(day)) {
+      final parity = _schoolYearWeekParity(day, schoolStart);
+      patternDatesByWeekday
+          .putIfAbsent(day.weekday, () => <DateTime>{})
+          .add(day);
+      patternDatesByWeekdayParity
+          .putIfAbsent((day.weekday, parity), () => <DateTime>{})
+          .add(day);
+      for (final k in keys) {
+        final dayMap =
+            patternByKeyAndDate.putIfAbsent(k, () => <DateTime, int>{});
+        dayMap[day] = (dayMap[day] ?? 0) + 1;
+      }
+    }
+
+    if (isCancelled) continue;
+
+    // Track exact held lessons (strictly lessonEndTime <= effectiveCutoff,
+    // teaching school days only, never future). Absences (igazolt / igazolandó
+    // / igazolatlan) are NEVER subtracted.
+    final localEnd = SubjectLessonCounter.effectiveLessonEnd(lesson);
+    if (isElapsedDay &&
+        !calSets.nonSchoolDays.contains(day) &&
+        !localEnd.isAfter(effectiveCutoff)) {
+      final periodNo = lesson.lessonNumber;
+      for (final k in keys) {
+        final dayMap =
+            exactHeldByKeyAndDate.putIfAbsent(k, () => <DateTime, int>{});
+        dayMap[day] = (dayMap[day] ?? 0) + 1;
+        if (periodNo != null) {
+          exactPeriodsByKeyAndDate
+              .putIfAbsent(k, () => <DateTime, Set<int>>{})
+              .putIfAbsent(day, () => <int>{})
+              .add(periodNo);
+        }
+      }
+    }
+  }
+
+  // Reconcile against all recorded non-tardiness omissions (igazolt,
+  // igazolandó, igazolatlan): if a teacher recorded an absence on a specific
+  // elapsed date & period that wasn't present in `/OrarendElemek`, ensure that
+  // lesson is still counted on that date (without ever double-counting).
+  if (omissions != null && omissions.isNotEmpty) {
+    final extraOmissionSlotsByKeyDate = <String, Map<DateTime, Set<String>>>{};
+    for (final o in omissions) {
+      if (OmissionsSummary.isTardiness(o)) continue;
+      final localDate = o.date.toLocal();
+      final day = DateTime(localDate.year, localDate.month, localDate.day);
+      if (day.isBefore(schoolStart) || day.isAfter(endDay)) continue;
+      final lessonStart = o.lesson?.start.toLocal();
+      if (lessonStart != null && lessonStart.isAfter(effectiveCutoff)) {
+        continue;
+      }
+
+      final keys = <String>{};
+      final rawUid = sanitizeKretaString(o.subject.uid);
+      if (rawUid.isNotEmpty) {
+        keys.add('uid:${rawUid.toLowerCase()}');
+      }
+      final rawName = sanitizeKretaString(o.subject.name);
+      if (!_isMissingAbsenceSubjectName(rawName, hasUid: rawUid.isNotEmpty)) {
+        keys.add('name:${_normalizeAbsenceSubjectName(rawName)}');
+        if (prefs != null) {
+          final display =
+              prefs.resolveSubjectName(rawName, o.subject.uid).trim();
+          if (display.isNotEmpty) {
+            keys.add('name:${_normalizeAbsenceSubjectName(display)}');
+          }
+        }
+      }
+      if (keys.isEmpty) continue;
+
+      final periodNo = o.lesson?.classNo;
+      final slotToken = periodNo != null
+          ? 'p:$periodNo'
+          : 'u:${o.uid.trim().isNotEmpty ? o.uid.trim() : o.date.toIso8601String()}';
+      for (final k in keys) {
+        final existingPeriods = exactPeriodsByKeyAndDate[k]?[day];
+        if (periodNo != null &&
+            existingPeriods != null &&
+            existingPeriods.contains(periodNo)) {
+          // Period is already accounted for in exactHeldByKeyAndDate.
+          continue;
+        }
+        extraOmissionSlotsByKeyDate
+            .putIfAbsent(k, () => <DateTime, Set<String>>{})
+            .putIfAbsent(day, () => <String>{})
+            .add(slotToken);
+      }
+    }
+
+    for (final entry in extraOmissionSlotsByKeyDate.entries) {
+      final k = entry.key;
+      allSubjectKeys.add(k);
+      for (final dayEntry in entry.value.entries) {
+        final day = dayEntry.key;
+        if (!sampledDates.contains(day)) continue;
+        final dayMap =
+            exactHeldByKeyAndDate.putIfAbsent(k, () => <DateTime, int>{});
+        final existingCount = dayMap[day] ?? 0;
+        final existingPeriods = exactPeriodsByKeyAndDate[k]?[day];
+        final unmatchedPeriodSlots =
+            dayEntry.value.where((s) => s.startsWith('p:')).length;
+        final totalDistinctOmissionsOnDay = dayEntry.value.length;
+        if (existingPeriods != null &&
+            existingPeriods.isNotEmpty &&
+            unmatchedPeriodSlots > 0) {
+          dayMap[day] = existingCount + unmatchedPeriodSlots;
+        } else if (totalDistinctOmissionsOnDay > existingCount) {
+          dayMap[day] = totalDistinctOmissionsOnDay;
+        }
+      }
+    }
+  }
+
+  final allElapsedCovered =
+      elapsedSchoolDays.every((day) => sampledDates.contains(day));
+  final sampledPatternWeekdays = patternDatesByWeekday.length;
+  // Require either complete elapsed-day coverage OR at least 4 sampled school
+  // weekdays before computing full-year counts so single-day snippets fall back
+  // cleanly to persisted weekly frequency caches.
+  if (!allElapsedCovered && sampledPatternWeekdays < 4) {
+    return const <String, int>{};
+  }
+
+  double averageForDay(String key, int weekday, int parity) {
+    final dayCounts = patternByKeyAndDate[key];
+    if (dayCounts == null || dayCounts.isEmpty) return 0.0;
+    final effectiveWd = (weekday >= 1 && weekday <= 5) ? weekday : 5;
+    final parityDates = patternDatesByWeekdayParity[(effectiveWd, parity)];
+    if (parityDates != null && parityDates.isNotEmpty) {
+      var sum = 0;
+      for (final d in parityDates) {
+        sum += dayCounts[d] ?? 0;
+      }
+      return sum / parityDates.length;
+    }
+    final wdDates = patternDatesByWeekday[effectiveWd];
+    if (wdDates != null && wdDates.isNotEmpty) {
+      var sum = 0;
+      for (final d in wdDates) {
+        sum += dayCounts[d] ?? 0;
+      }
+      return sum / wdDates.length;
+    }
+    return 0.0;
+  }
+
+  final totals = <String, int>{};
+  for (final key in allSubjectKeys) {
+    var exactCount = 0;
+    var projectedCount = 0.0;
+    final exactMap = exactHeldByKeyAndDate[key];
+
+    for (final day in elapsedSchoolDays) {
+      if (sampledDates.contains(day)) {
+        exactCount += exactMap?[day] ?? 0;
+      } else {
+        final parity = _schoolYearWeekParity(day, schoolStart);
+        projectedCount += averageForDay(key, day.weekday, parity);
+      }
+    }
+
+    // Never drop actual held lessons that took place on school-specific dates
+    // outside the national fallback calendar (e.g. extra Saturday/makeup days).
+    if (exactMap != null) {
+      for (final entry in exactMap.entries) {
+        if (!elapsedSchoolDaySet.contains(entry.key)) {
+          exactCount += entry.value;
+        }
+      }
+    }
+
+    totals[key] = exactCount + projectedCount.round();
+  }
+
+  return totals;
+}
+
+/// Groups [omissions] strictly by `Tantargy.Uid` (or normalized `Tantargy.Nev`
+/// when `Uid` is absent) directly from each absence record itself, computing
+/// absence percentages against [heldLessonsBySubject], [heldLessonsResult],
+/// actual school-year [referenceLessons] (accounting for `Tanév rendje`
+/// breaks/holidays and A/B alternating weeks), or
+/// [cachedWeeklyFrequencyBySubject].
 List<SubjectAbsenceGroup> groupOmissionsBySubject(
   List<Omission> omissions, {
   UserProfilePrefs? prefs,
   Map<String, int>? heldLessonsBySubject,
   HeldLessonsResult? heldLessonsResult,
   List<Lesson>? referenceLessons,
+  Map<String, double>? cachedWeeklyFrequencyBySubject,
   DateTime? referenceDate,
+  SchoolYearSchedule? schoolYearSchedule,
+  Set<DateTime>? coveredSchoolDates,
+  List<Omission>? allOmissions,
 }) {
   if (omissions.isEmpty) return const <SubjectAbsenceGroup>[];
 
   final sampledDatesByWeekday = <int, Set<DateTime>>{};
-  final countsBySubjectAndDate = <String, Map<DateTime, int>>{};
+  final countsByKeyAndDate = <String, Map<DateTime, int>>{};
   if (referenceLessons != null && referenceLessons.isNotEmpty) {
     final activeRefs = referenceLessons
         .where((l) => !isInactivePlaceholderLesson(l) && !isLessonCancelled(l))
@@ -281,66 +999,156 @@ List<SubjectAbsenceGroup> groupOmissionsBySubject(
       sampledDatesByWeekday
           .putIfAbsent(localStart.weekday, () => <DateTime>{})
           .add(day);
-      final rawName = lesson.subject?.name ?? lesson.name;
-      final display = prefs != null
-          ? prefs.resolveSubjectName(rawName, lesson.subject?.uid)
-          : rawName;
-      final norm = display.trim().toLowerCase();
-      if (norm.isEmpty) continue;
-      final dayMap =
-          countsBySubjectAndDate.putIfAbsent(norm, () => <DateTime, int>{});
-      dayMap[day] = (dayMap[day] ?? 0) + 1;
+
+      for (final k in _lessonSubjectLookupKeys(lesson, prefs: prefs)) {
+        final dayMap =
+            countsByKeyAndDate.putIfAbsent(k, () => <DateTime, int>{});
+        dayMap[day] = (dayMap[day] ?? 0) + 1;
+      }
     }
   }
 
   final sampledSchoolWeekdays =
       sampledDatesByWeekday.keys.where((w) => w >= 1 && w <= 5).length;
 
-  double? computeObservedWeeklyAvg(String normKey) {
-    final dayCounts = countsBySubjectAndDate[normKey];
-    if (dayCounts == null || dayCounts.isEmpty) return null;
-    double sum = 0.0;
-    for (final entry in sampledDatesByWeekday.entries) {
-      if (entry.key < 1 || entry.key > 5) continue;
-      final datesOnWeekday = entry.value;
-      if (datesOnWeekday.isEmpty) continue;
-      var totalForWeekday = 0;
-      for (final d in datesOnWeekday) {
-        totalForWeekday += dayCounts[d] ?? 0;
+  double? computeObservedWeeklyAvg(Iterable<String> lookupKeys) {
+    for (final key in lookupKeys) {
+      final dayCounts = countsByKeyAndDate[key];
+      if (dayCounts == null || dayCounts.isEmpty) continue;
+      double sum = 0.0;
+      for (final entry in sampledDatesByWeekday.entries) {
+        if (entry.key < 1 || entry.key > 5) continue;
+        final datesOnWeekday = entry.value;
+        if (datesOnWeekday.isEmpty) continue;
+        var totalForWeekday = 0;
+        for (final d in datesOnWeekday) {
+          totalForWeekday += dayCounts[d] ?? 0;
+        }
+        sum += totalForWeekday / datesOnWeekday.length;
       }
-      sum += totalForWeekday / datesOnWeekday.length;
+      if (sum > 0.0) return sum;
     }
-    return sum > 0.0 ? sum : null;
+    return null;
+  }
+
+  int? computeMaxObservedDay(Iterable<String> lookupKeys) {
+    for (final key in lookupKeys) {
+      final dayMap = countsByKeyAndDate[key];
+      if (dayMap != null && dayMap.isNotEmpty) {
+        return dayMap.values.reduce(math.max);
+      }
+    }
+    return null;
+  }
+
+  double? lookupCachedWeeklyFreq(Iterable<String> lookupKeys) {
+    if (cachedWeeklyFrequencyBySubject == null ||
+        cachedWeeklyFrequencyBySubject.isEmpty) {
+      return null;
+    }
+    for (final key in lookupKeys) {
+      final v = cachedWeeklyFrequencyBySubject[key];
+      if (v != null && v > 0.0) return v;
+    }
+    return null;
   }
 
   final byKey = <String, List<Omission>>{};
   final displayNames = <String, String>{};
+  final rawUids = <String, String>{};
   final rawNames = <String, String>{};
-  final uids = <String, String>{};
+  DateTime globalLatestOmissionDate = omissions.first.date.toLocal();
 
   for (final o in omissions) {
-    final rawName = o.subject.name.trim();
-    final resolvedName = prefs != null
-        ? prefs.resolveSubjectName(o.subject.name, o.subject.uid).trim()
-        : rawName;
-    final safeName = resolvedName.isEmpty ? 'Ismeretlen tantárgy' : resolvedName;
-    final normKey = safeName.toLowerCase();
-    byKey.putIfAbsent(normKey, () => <Omission>[]).add(o);
-    displayNames.putIfAbsent(normKey, () => safeName);
-    if (rawName.isNotEmpty) {
-      rawNames.putIfAbsent(normKey, () => rawName);
+    final localDate = o.date.toLocal();
+    if (localDate.isAfter(globalLatestOmissionDate)) {
+      globalLatestOmissionDate = localDate;
     }
-    if (o.subject.uid.trim().isNotEmpty) {
-      uids.putIfAbsent(normKey, () => o.subject.uid.trim());
+    final groupKey = resolveOmissionSubjectGroupKey(o);
+    final safeName = resolveOmissionSubjectDisplayName(o, prefs: prefs);
+    byKey.putIfAbsent(groupKey, () => <Omission>[]).add(o);
+    displayNames.putIfAbsent(groupKey, () => safeName);
+    final cleanUid = sanitizeKretaString(o.subject.uid);
+    if (cleanUid.isNotEmpty) {
+      rawUids.putIfAbsent(groupKey, () => cleanUid);
+    }
+    final cleanName = sanitizeKretaString(o.subject.name);
+    if (!_isMissingAbsenceSubjectName(cleanName, hasUid: cleanUid.isNotEmpty)) {
+      rawNames.putIfAbsent(groupKey, () => cleanName);
     }
   }
 
+  // Resolve effective "now" cleanly: prefer explicit referenceDate, otherwise
+  // DateTime.now() when in the same school year and not before the omissions.
+  final DateTime effectiveNow;
+  if (referenceDate != null) {
+    effectiveNow = referenceDate.toLocal();
+  } else {
+    final wallNow = DateTime.now();
+    final sameSchoolYear =
+        SchoolYearScheduleService.resolveSchoolYearStart(wallNow) ==
+            SchoolYearScheduleService.resolveSchoolYearStart(
+              globalLatestOmissionDate,
+            );
+    effectiveNow = (sameSchoolYear && !globalLatestOmissionDate.isAfter(wallNow))
+        ? wallNow
+        : globalLatestOmissionDate;
+  }
+
+  // Compute accurate calendar-aware held lesson counts from referenceLessons
+  // (accounting for Tanév rendje breaks/holidays, A/B week parity, cancelled &
+  // future lesson exclusion, and never subtracting/dropping lessons with
+  // igazolt, igazolandó, or igazolatlan omissions).
+  final computedHeldByKey =
+      (referenceLessons != null && referenceLessons.isNotEmpty)
+          ? computeActualHeldLessonsBySubject(
+              lessons: referenceLessons,
+              referenceDate: effectiveNow,
+              prefs: prefs,
+              schoolYearSchedule: schoolYearSchedule,
+              coveredSchoolDates: coveredSchoolDates,
+              omissions: allOmissions ?? omissions,
+            )
+          : const <String, int>{};
+
+  // Precompute true elapsed school weeks (actual non-holiday school days / 5)
+  // for subjects that fall back to cached or heuristic weekly frequencies.
+  final schoolStart = _resolveSchoolYearStartDate(
+    effectiveNow,
+    schedule: schoolYearSchedule,
+  );
+  final calSets = _buildSchoolCalendarDaySets(
+    effectiveNow,
+    schedule: schoolYearSchedule,
+  );
+  final elapsedSchoolDaysCount = _enumerateElapsedSchoolDays(
+    schoolStart: schoolStart,
+    endDay: DateUtils.dateOnly(effectiveNow),
+    nonSchoolDays: calSets.nonSchoolDays,
+    workingSaturdays: calSets.workingSaturdays,
+  ).length;
+  final effectiveSchoolWeeks = elapsedSchoolDaysCount > 0
+      ? (elapsedSchoolDaysCount / 5.0).clamp(1.0, 38.0)
+      : 1.0;
+
   final result = <SubjectAbsenceGroup>[];
   for (final entry in byKey.entries) {
-    final normKey = entry.key;
-    final subjectName = displayNames[normKey]!;
-    final rawSubjectName = rawNames[normKey] ?? subjectName;
-    final subjectUid = uids[normKey] ?? normKey;
+    final groupKey = entry.key;
+    final subjectName = displayNames[groupKey]!;
+    final subjectUid = rawUids[groupKey] ?? groupKey;
+    final rawName = rawNames[groupKey] ?? '';
+    final isUnknownGroup = groupKey == kUnknownAbsenceSubjectKey;
+    final normDisplay = _normalizeAbsenceSubjectName(subjectName);
+    final normRaw = _normalizeAbsenceSubjectName(rawName);
+    final lookupKeys = isUnknownGroup
+        ? const <String>[]
+        : <String>[
+            if (rawUids.containsKey(groupKey))
+              'uid:${rawUids[groupKey]!.toLowerCase()}',
+            if (normRaw.isNotEmpty) 'name:$normRaw',
+            if (normDisplay.isNotEmpty) 'name:$normDisplay',
+          ];
+
     final sortedItems = List<Omission>.from(entry.value)
       ..sort((a, b) {
         final dateCmp = b.date.compareTo(a.date);
@@ -356,13 +1164,8 @@ List<SubjectAbsenceGroup> groupOmissionsBySubject(
     var pending = 0;
     var tardinessCount = 0;
     var tardinessMinutes = 0;
-    DateTime latestDate = sortedItems.first.date.toLocal();
 
     for (final o in sortedItems) {
-      final localDate = o.date.toLocal();
-      if (localDate.isAfter(latestDate)) {
-        latestDate = localDate;
-      }
       if (OmissionsSummary.isTardiness(o)) {
         tardinessCount++;
         tardinessMinutes += o.lateForMin ?? 0;
@@ -379,36 +1182,49 @@ List<SubjectAbsenceGroup> groupOmissionsBySubject(
     }
 
     final explicitHeld = heldLessonsBySubject?[subjectUid] ??
-        heldLessonsBySubject?[rawSubjectName] ??
+        heldLessonsBySubject?[groupKey] ??
         heldLessonsBySubject?[subjectName] ??
-        heldLessonsBySubject?[normKey] ??
+        (heldLessonsBySubject == null || rawName.isEmpty
+            ? null
+            : heldLessonsBySubject[rawName]) ??
+        heldLessonsBySubject?[normDisplay] ??
         heldLessonsResult?.countFor(
-          subjectUid: uids[normKey],
-          rawSubjectName: rawSubjectName,
+          subjectUid: rawUids[groupKey],
+          rawSubjectName: rawName.isNotEmpty ? rawName : subjectName,
           resolvedSubjectName: subjectName,
         );
+
+    int? computedActualHeld;
+    for (final key in lookupKeys) {
+      final v = computedHeldByKey[key];
+      if (v != null && v > 0) {
+        computedActualHeld = v;
+        break;
+      }
+    }
 
     late final int totalHeld;
     if (explicitHeld != null && explicitHeld > 0) {
       totalHeld = math.max(explicitHeld, missed);
+    } else if (computedActualHeld != null && computedActualHeld > 0) {
+      totalHeld = math.max(computedActualHeld, missed);
     } else {
-      final ref = referenceDate ?? latestDate;
-      final schoolStart = KretaClient.getFirstSchoolDay(ref);
-      final elapsedDays = ref.difference(schoolStart).inDays;
-      final elapsedWeeks =
-          elapsedDays > 0 ? (elapsedDays / 7.0).clamp(1.0, 38.0) : 10.0;
-      final dayMap = countsBySubjectAndDate[normKey];
-      final maxObservedDay = (dayMap != null && dayMap.isNotEmpty)
-          ? dayMap.values.reduce(math.max)
-          : null;
+      final observedAvg = computeObservedWeeklyAvg(lookupKeys);
+      final cachedAvg = lookupCachedWeeklyFreq(lookupKeys);
+      final effectiveAvg = sampledSchoolWeekdays >= 4
+          ? (observedAvg ?? cachedAvg)
+          : (cachedAvg ?? observedAvg);
+      final effectiveSampledDays = sampledSchoolWeekdays >= 4
+          ? sampledSchoolWeekdays
+          : (cachedAvg != null ? 5 : sampledSchoolWeekdays);
       final weeklyFreq = _estimateSubjectWeeklyFrequency(
-        normKey,
+        normDisplay,
         subjectOmissions: sortedItems,
-        observedCount: maxObservedDay,
-        sampledWeekdays: sampledSchoolWeekdays,
-        observedWeeklyAvg: computeObservedWeeklyAvg(normKey),
+        observedCount: computeMaxObservedDay(lookupKeys),
+        sampledWeekdays: effectiveSampledDays,
+        observedWeeklyAvg: effectiveAvg,
       );
-      final estimatedHeld = (elapsedWeeks * weeklyFreq).round();
+      final estimatedHeld = (effectiveSchoolWeeks * weeklyFreq).round();
       totalHeld = math.max(
         missed + tardinessCount,
         math.max(weeklyFreq, estimatedHeld),
@@ -593,6 +1409,7 @@ void _showOmissionDetailModal(
   required DateFormat dateFormat,
   required Omission omission,
   String? heroTag,
+  List<Lesson>? referenceLessons,
 }) {
   final isLate = OmissionsSummary.isTardiness(omission);
   final isExcused = omission.state == OmissionState.excused;
@@ -606,13 +1423,14 @@ void _showOmissionDetailModal(
       : isUnexcused
           ? 'Igazolatlan'
           : 'Igazolandó';
-  final subjDisplay = prefs.resolveSubjectName(
-    omission.subject.name,
-    omission.subject.uid,
-  );
+  final subjDisplay = resolveOmissionSubjectDisplayName(omission, prefs: prefs);
   final teacherClean = prefs.resolveTeacherName(omission.teacher).trim();
   final classNo = omission.lesson?.classNo;
   final proofDesc = omission.proofType?.description.trim() ?? '';
+  final enriched = referenceLessons != null && referenceLessons.isNotEmpty
+      ? enrichAbsenceWithTimetable(omission, referenceLessons)
+      : null;
+  final roomClean = enriched?.roomName ?? '';
 
   showFrostedModal(
     context: context,
@@ -638,6 +1456,11 @@ void _showOmissionDetailModal(
         FrostedDetailRow(
           label: 'Óra',
           value: '$classNo. óra',
+        ),
+      if (roomClean.isNotEmpty)
+        FrostedDetailRow(
+          label: 'Terem',
+          value: roomClean,
         ),
       FrostedDetailRow(
         label: 'Státusz',
@@ -689,11 +1512,13 @@ class _SubjectAbsenceCard extends StatelessWidget {
   final SubjectAbsenceGroup group;
   final UserProfilePrefs prefs;
   final DateFormat dateFormat;
+  final List<Lesson>? referenceLessons;
 
   const _SubjectAbsenceCard({
     required this.group,
     required this.prefs,
     required this.dateFormat,
+    this.referenceLessons,
   });
 
   @override
@@ -709,8 +1534,7 @@ class _SubjectAbsenceCard extends StatelessWidget {
     final hasPendingItems = group.pendingHours > 0 ||
         group.items.any((o) => OmissionsSummary.isPendingExcuse(o));
 
-    final parts = <String>[
-      '${group.missedHours} / ${group.totalHeldLessons} óra',
+    final secondaryMeta = <String>[
       if (group.uncertifiedHours > 0) '${group.uncertifiedHours} igazolatlan',
       if (group.pendingHours > 0) '${group.pendingHours} igazolandó',
       if (group.tardinessCount > 0)
@@ -727,6 +1551,7 @@ class _SubjectAbsenceCard extends StatelessWidget {
         group: group,
         prefs: prefs,
         dateFormat: dateFormat,
+        referenceLessons: referenceLessons,
       ),
       child: SoftGlassCard(
         prefs: prefs,
@@ -744,15 +1569,21 @@ class _SubjectAbsenceCard extends StatelessWidget {
             children: [
               Padding(
                 padding: min.enabled
-                    ? const EdgeInsets.fromLTRB(10, 7, 10, 6)
-                    : const EdgeInsets.fromLTRB(16, 14, 14, 12),
-                child: Row(
+                    ? const EdgeInsets.fromLTRB(10, 8, 10, 7)
+                    : const EdgeInsets.fromLTRB(16, 13, 14, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
+                    Row(
+                      children: [
+                        SubjectIcon.forSubject(
+                          group.subjectName,
+                          size: min.enabled ? 14 : 17,
+                          color: scheme.onSurface.withValues(alpha: 0.72),
+                        ),
+                        SizedBox(width: min.enabled ? 6 : 8),
+                        Expanded(
+                          child: Text(
                             uwuLabel(
                               group.subjectName,
                               enabled: prefs.uwuModeEnabled,
@@ -766,91 +1597,165 @@ class _SubjectAbsenceCard extends StatelessWidget {
                               color: scheme.onSurface,
                             ),
                           ),
-                          SizedBox(height: min.enabled ? 2 : 4),
-                          Text(
-                            uwuLabel(
-                              parts.join(' • '),
-                              enabled: prefs.uwuModeEnabled,
+                        ),
+                        if (hasPendingItems) ...[
+                          SizedBox(width: min.enabled ? 5 : 8),
+                          Container(
+                            key: ValueKey<String>(
+                              'subject-pending-badge-${group.subjectKey}',
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontSize: min.enabled ? 11 : 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.onSurface.withValues(alpha: 0.60),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: min.enabled ? 6 : 8,
+                              vertical: min.enabled ? 2 : 3.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: pendingOrange.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(
+                                min.enabled ? 6 : 9,
+                              ),
+                              border: Border.all(
+                                color: pendingOrange.withValues(alpha: 0.40),
+                              ),
+                            ),
+                            child: Text(
+                              uwuLabel(
+                                'Igazolandó',
+                                enabled: prefs.uwuModeEnabled,
+                              ),
+                              style: TextStyle(
+                                fontSize: min.enabled ? 10 : 11,
+                                fontWeight: FontWeight.w800,
+                                color: pendingOrange,
+                              ),
+                            ),
+                          ),
+                        ],
+                        SizedBox(width: min.enabled ? 6 : 8),
+                        Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: min.enabled ? 7 : 9.5,
+                            vertical: min.enabled ? 2.5 : 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: pctColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(
+                              min.enabled ? 7 : 10,
+                            ),
+                            border: Border.all(
+                              color: pctColor.withValues(alpha: 0.34),
+                            ),
+                          ),
+                          child: Text(
+                            '${group.absencePercentage.toStringAsFixed(1)}%',
+                            style: TextStyle(
+                              fontSize: min.enabled ? 11.5 : 13,
+                              fontWeight: FontWeight.w800,
+                              color: pctColor,
                               fontFeatures: const [
                                 FontFeature.tabularFigures(),
                               ],
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: min.enabled ? 16 : 18,
+                          color: scheme.onSurface.withValues(alpha: 0.42),
+                        ),
+                      ],
                     ),
-                    if (hasPendingItems) ...[
-                      SizedBox(width: min.enabled ? 5 : 8),
-                      Container(
-                        key: ValueKey<String>(
-                          'subject-pending-badge-${group.subjectKey}',
-                        ),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: min.enabled ? 6 : 8,
-                          vertical: min.enabled ? 2.5 : 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: pendingOrange.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(
-                            min.enabled ? 6 : 9,
+                    SizedBox(height: min.enabled ? 5 : 8),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Expanded(
+                          child: Text.rich(
+                            key: ValueKey<String>(
+                              'subject-missed-count-${group.subjectKey}',
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            TextSpan(
+                              children: [
+                                TextSpan(
+                                  text: '${group.missedHours}',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontSize: min.enabled ? 12.5 : 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: group.missedHours > 0
+                                        ? scheme.onSurface
+                                        : scheme.onSurface
+                                            .withValues(alpha: 0.65),
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: uwuLabel(
+                                    ' hiányzott óra',
+                                    enabled: prefs.uwuModeEnabled,
+                                  ),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontSize: min.enabled ? 11 : 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.onSurface
+                                        .withValues(alpha: 0.72),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                          border: Border.all(
-                            color: pendingOrange.withValues(alpha: 0.40),
+                        ),
+                        const SizedBox(width: 10),
+                        Flexible(
+                          flex: 0,
+                          child: Text(
+                            uwuLabel(
+                              'Összesen: ${group.totalHeldLessons} óra',
+                              enabled: prefs.uwuModeEnabled,
+                            ),
+                            key: ValueKey<String>(
+                              'subject-held-total-${group.subjectKey}',
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: min.enabled ? 11 : 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onSurface.withValues(alpha: 0.62),
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
-                        child: Text(
-                          uwuLabel(
-                            'Igazolandó',
-                            enabled: prefs.uwuModeEnabled,
-                          ),
-                          style: TextStyle(
-                            fontSize: min.enabled ? 10 : 11,
-                            fontWeight: FontWeight.w800,
-                            color: pendingOrange,
-                          ),
+                      ],
+                    ),
+                    if (secondaryMeta.isNotEmpty) ...[
+                      SizedBox(height: min.enabled ? 2 : 3.5),
+                      Text(
+                        uwuLabel(
+                          secondaryMeta.join(' • '),
+                          enabled: prefs.uwuModeEnabled,
                         ),
-                      ),
-                    ],
-                    SizedBox(width: min.enabled ? 6 : 8),
-                    Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: min.enabled ? 7 : 10,
-                        vertical: min.enabled ? 3 : 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: pctColor.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(
-                          min.enabled ? 7 : 10,
-                        ),
-                        border: Border.all(
-                          color: pctColor.withValues(alpha: 0.34),
-                        ),
-                      ),
-                      child: Text(
-                        '${group.absencePercentage.toStringAsFixed(1)}%',
-                        style: TextStyle(
-                          fontSize: min.enabled ? 11.5 : 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: pctColor,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: min.enabled ? 10.5 : 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: group.uncertifiedHours > 0
+                              ? scheme.error.withValues(alpha: 0.85)
+                              : scheme.onSurface.withValues(alpha: 0.54),
                           fontFeatures: const [
                             FontFeature.tabularFigures(),
                           ],
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: min.enabled ? 16 : 18,
-                      color: scheme.onSurface.withValues(alpha: 0.45),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -875,6 +1780,7 @@ Future<void> _showSubjectAbsencesSheet(
   required SubjectAbsenceGroup group,
   required UserProfilePrefs prefs,
   required DateFormat dateFormat,
+  List<Lesson>? referenceLessons,
 }) {
   HapticFeedback.lightImpact();
   final timeFmt = DateFormat('HH:mm');
@@ -976,9 +1882,16 @@ Future<void> _showSubjectAbsencesSheet(
                       final classNo = o.lesson?.classNo;
                       final periodLabel = classNo != null ? '$classNo.' : '-';
                       final dayText = formatHungarianOmissionDay(o.date);
-                      final timeRange = o.lesson != null
-                          ? '${timeFmt.format(o.lesson!.start.toLocal())} - ${timeFmt.format(o.lesson!.end.toLocal())}'
-                          : '';
+                      final enriched = referenceLessons != null &&
+                              referenceLessons.isNotEmpty
+                          ? enrichAbsenceWithTimetable(o, referenceLessons)
+                          : null;
+                      final timeRange = enriched != null
+                          ? '${timeFmt.format(enriched.start)} - ${timeFmt.format(enriched.end)}'
+                          : (o.lesson != null
+                              ? '${timeFmt.format(o.lesson!.start.toLocal())} - ${timeFmt.format(o.lesson!.end.toLocal())}'
+                              : '');
+                      final roomMeta = enriched?.roomName ?? '';
 
                       return InkWell(
                         borderRadius: BorderRadius.circular(12),
@@ -987,6 +1900,7 @@ Future<void> _showSubjectAbsencesSheet(
                           prefs: prefs,
                           dateFormat: dateFormat,
                           omission: o,
+                          referenceLessons: referenceLessons,
                         ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 11),
@@ -1030,13 +1944,15 @@ Future<void> _showSubjectAbsencesSheet(
                                         fontWeight: FontWeight.w700,
                                       ),
                                     ),
-                                    if (timeRange.isNotEmpty) ...[
+                                    if (timeRange.isNotEmpty || roomMeta.isNotEmpty) ...[
                                       const SizedBox(height: 2),
                                       Text(
                                         uwuLabel(
-                                          classNo != null
-                                              ? '$classNo. óra • $timeRange'
-                                              : timeRange,
+                                          [
+                                            if (classNo != null) '$classNo. óra',
+                                            if (timeRange.isNotEmpty) timeRange,
+                                            if (roomMeta.isNotEmpty) roomMeta,
+                                          ].join(' • '),
                                           enabled: prefs.uwuModeEnabled,
                                         ),
                                         style:
@@ -1124,8 +2040,7 @@ class _CompactDayOmissionCard extends StatelessWidget {
     final subjectNames = <String>[];
     final seenSubjects = <String>{};
     for (final o in group.entries) {
-      final resolved = prefs.resolveSubjectName(o.subject.name, o.subject.uid);
-      final clean = resolved.trim();
+      final clean = resolveOmissionSubjectDisplayName(o, prefs: prefs).trim();
       if (clean.isNotEmpty && seenSubjects.add(clean.toLowerCase())) {
         subjectNames.add(clean);
       }
@@ -1312,8 +2227,8 @@ class DayTimetableSlot {
 }
 
 /// Merges a calendar day's timetable [dayLessons] with all [omissions] for
-/// that date without dropping unnumbered lessons or missed periods absent
-/// from the timetable response, sorted chronologically (`1.`, `2.`, `3.`...).
+/// that exact calendar date (`yyyy-MM-dd`) without crossing dates or
+/// misattributing an omission to an unrelated subject, sorted chronologically.
 List<DayTimetableSlot> mergeDayTimetableWithOmissions({
   required DateTime day,
   required List<Omission> omissions,
@@ -1321,7 +2236,14 @@ List<DayTimetableSlot> mergeDayTimetableWithOmissions({
   required UserProfilePrefs prefs,
 }) {
   final timeFmt = DateFormat('HH:mm');
-  final sortedLessons = List<Lesson>.from(dayLessons)
+  final targetDateKey = _calendarDateYmd(day);
+  final sortedLessons = dayLessons
+      .where(
+        (l) =>
+            !isInactivePlaceholderLesson(l) &&
+            _calendarDateYmd(l.start) == targetDateKey,
+      )
+      .toList()
     ..sort((a, b) {
       if (a.lessonNumber != null && b.lessonNumber != null) {
         final cmp = a.lessonNumber!.compareTo(b.lessonNumber!);
@@ -1335,37 +2257,56 @@ List<DayTimetableSlot> mergeDayTimetableWithOmissions({
   final matchedOmissions = List<Omission?>.filled(sortedLessons.length, null);
   final unmatchedOmissions = <Omission>[];
 
-  for (final om in omissions) {
-    final targetNo = om.lesson?.classNo;
-    final omStart = om.lesson?.start.toLocal();
-    final omSubjNorm = prefs
-        .resolveSubjectName(om.subject.name, om.subject.uid)
+  bool lessonMatchesOmissionSubject(Lesson lesson, Omission om) {
+    final omUid = sanitizeKretaString(om.subject.uid).toLowerCase();
+    final lessonUid = sanitizeKretaString(lesson.subject?.uid).toLowerCase();
+    if (omUid.isNotEmpty && lessonUid.isNotEmpty && omUid == lessonUid) {
+      return true;
+    }
+    final omSubjNorm =
+        resolveOmissionSubjectDisplayName(om, prefs: prefs).trim().toLowerCase();
+    final lessonSubjNorm = prefs
+        .resolveSubjectName(
+          lesson.subject?.name ?? lesson.name,
+          lesson.subject?.uid,
+        )
         .trim()
         .toLowerCase();
+    return omSubjNorm.isNotEmpty && lessonSubjNorm == omSubjNorm;
+  }
+
+  for (final om in omissions) {
+    if (_calendarDateYmd(om.date) != targetDateKey) continue;
+    final targetNo = om.lesson?.classNo;
+    final omStart = om.lesson?.start.toLocal();
+    final omHasExplicitSubject =
+        resolveOmissionSubjectGroupKey(om) != kUnknownAbsenceSubjectKey;
 
     int? bestIdx;
-    // 1. Match by period number (prefer subject match on split lessons).
+    // 1. Strict exact-date + period number (`Oraszam`) match.
     if (targetNo != null && targetNo >= 0) {
+      int? fallbackIdx;
       for (int i = 0; i < sortedLessons.length; i++) {
         if (matchedOmissions[i] != null) continue;
         if (sortedLessons[i].lessonNumber != targetNo) continue;
-        bestIdx ??= i;
-        final lessonSubjNorm = prefs
-            .resolveSubjectName(
-              sortedLessons[i].subject?.name ?? sortedLessons[i].name,
-              sortedLessons[i].subject?.uid,
-            )
-            .trim()
-            .toLowerCase();
-        if (lessonSubjNorm == omSubjNorm && omSubjNorm.isNotEmpty) {
+        if (lessonMatchesOmissionSubject(sortedLessons[i], om)) {
           bestIdx = i;
           break;
         }
+        // Only fall back to a period-only match when the omission has no
+        // explicit subject, preventing cross-subject misattribution.
+        if (!omHasExplicitSubject) {
+          fallbackIdx ??= i;
+        }
       }
+      bestIdx ??= fallbackIdx;
     }
 
-    // 2. Fallback match by start time proximity (<= 15 minutes).
-    if (bestIdx == null && omStart != null) {
+    // 2. Same-date start time proximity fallback (<= 15 min) for unnumbered lessons.
+    if (bestIdx == null &&
+        targetNo == null &&
+        omStart != null &&
+        _calendarDateYmd(omStart) == targetDateKey) {
       int bestDiff = 999999;
       for (int i = 0; i < sortedLessons.length; i++) {
         if (matchedOmissions[i] != null) continue;
@@ -1376,16 +2317,9 @@ List<DayTimetableSlot> mergeDayTimetableWithOmissions({
             .inMinutes
             .abs();
         if (diff <= 15) {
-          final lessonSubjNorm = prefs
-              .resolveSubjectName(
-                sortedLessons[i].subject?.name ?? sortedLessons[i].name,
-                sortedLessons[i].subject?.uid,
-              )
-              .trim()
-              .toLowerCase();
           final subjectMatches =
-              omSubjNorm.isNotEmpty && lessonSubjNorm == omSubjNorm;
-          if (subjectMatches || diff < bestDiff) {
+              omHasExplicitSubject && lessonMatchesOmissionSubject(sortedLessons[i], om);
+          if (subjectMatches || (!omHasExplicitSubject && diff < bestDiff)) {
             bestIdx = i;
             bestDiff = diff;
             if (subjectMatches && diff == 0) break;
@@ -1394,21 +2328,14 @@ List<DayTimetableSlot> mergeDayTimetableWithOmissions({
       }
     }
 
-    // 3. Fallback match by subject name when period/time metadata is absent.
+    // 3. Same-date subject match when period/time metadata is absent.
     if (bestIdx == null &&
         targetNo == null &&
         om.lesson == null &&
-        omSubjNorm.isNotEmpty) {
+        omHasExplicitSubject) {
       for (int i = 0; i < sortedLessons.length; i++) {
         if (matchedOmissions[i] != null) continue;
-        final lessonSubjNorm = prefs
-            .resolveSubjectName(
-              sortedLessons[i].subject?.name ?? sortedLessons[i].name,
-              sortedLessons[i].subject?.uid,
-            )
-            .trim()
-            .toLowerCase();
-        if (lessonSubjNorm == omSubjNorm) {
+        if (lessonMatchesOmissionSubject(sortedLessons[i], om)) {
           bestIdx = i;
           break;
         }
@@ -1426,13 +2353,12 @@ List<DayTimetableSlot> mergeDayTimetableWithOmissions({
   for (int i = 0; i < sortedLessons.length; i++) {
     final lesson = sortedLessons[i];
     final om = matchedOmissions[i];
-    final rawSubj = (om != null && om.subject.name.trim().isNotEmpty)
-        ? om.subject.name
-        : (lesson.subject?.name ?? lesson.name);
-    final rawUid = (om != null && om.subject.uid.trim().isNotEmpty)
-        ? om.subject.uid
-        : lesson.subject?.uid;
-    final subj = prefs.resolveSubjectName(rawSubj, rawUid);
+    final subj = om != null
+        ? resolveOmissionSubjectDisplayName(om, prefs: prefs)
+        : prefs.resolveSubjectName(
+            lesson.subject?.name ?? lesson.name,
+            lesson.subject?.uid,
+          );
     final startLocal = lesson.start.toLocal();
     final endLocal = lesson.end.toLocal();
     final timeSpan =
@@ -1442,7 +2368,7 @@ List<DayTimetableSlot> mergeDayTimetableWithOmissions({
         classNo: om?.lesson?.classNo ?? lesson.lessonNumber,
         subjectName: subj,
         timeRange: timeSpan,
-        roomName: (lesson.roomName ?? '').trim(),
+        roomName: sanitizeKretaString(lesson.roomName),
         sortTime: startLocal,
         omission: om,
       ),
@@ -1450,18 +2376,21 @@ List<DayTimetableSlot> mergeDayTimetableWithOmissions({
   }
 
   for (final om in unmatchedOmissions) {
-    final subj = prefs.resolveSubjectName(om.subject.name, om.subject.uid);
+    final subj = resolveOmissionSubjectDisplayName(om, prefs: prefs);
     final omLesson = om.lesson;
-    final timeSpan = omLesson != null
-        ? '${timeFmt.format(omLesson.start.toLocal())} - ${timeFmt.format(omLesson.end.toLocal())}'
-        : '';
+    final enriched = enrichAbsenceWithTimetable(om, sortedLessons);
+    final timeSpan = enriched != null
+        ? '${timeFmt.format(enriched.start)} - ${timeFmt.format(enriched.end)}'
+        : (omLesson != null
+            ? '${timeFmt.format(omLesson.start.toLocal())} - ${timeFmt.format(omLesson.end.toLocal())}'
+            : '');
     slots.add(
       DayTimetableSlot(
         classNo: omLesson?.classNo,
         subjectName: subj,
         timeRange: timeSpan,
-        roomName: '',
-        sortTime: omLesson?.start.toLocal() ?? om.date.toLocal(),
+        roomName: enriched?.roomName ?? '',
+        sortTime: enriched?.start ?? omLesson?.start.toLocal() ?? om.date.toLocal(),
         omission: om,
       ),
     );
@@ -1581,61 +2510,63 @@ class _DayTimetableOmissionsSheetState
     final fill = scheme.onSurface.withValues(alpha: isDark ? 0.05 : 0.04);
     final border = scheme.onSurface.withValues(alpha: 0.06);
     final pill = scheme.onSurface.withValues(alpha: isDark ? 0.12 : 0.09);
-    return ListView.separated(
+    return Column(
       key: const ValueKey<String>('day-timetable-loading'),
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: 5,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
-      itemBuilder: (_, idx) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: border),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: pill,
-                shape: BoxShape.circle,
-              ),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (int idx = 0; idx < 5; idx++) ...[
+          if (idx > 0) const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: border),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FractionallySizedBox(
-                    widthFactor: idx.isEven ? 0.58 : 0.72,
-                    child: Container(
-                      height: 13,
-                      decoration: BoxDecoration(
-                        color: pill,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                    ),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: pill,
+                    shape: BoxShape.circle,
                   ),
-                  const SizedBox(height: 6),
-                  FractionallySizedBox(
-                    widthFactor: 0.36,
-                    child: Container(
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: pill.withValues(alpha: 0.7),
-                        borderRadius: BorderRadius.circular(6),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      FractionallySizedBox(
+                        widthFactor: idx.isEven ? 0.58 : 0.72,
+                        child: Container(
+                          height: 13,
+                          decoration: BoxDecoration(
+                            color: pill,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 6),
+                      FractionallySizedBox(
+                        widthFactor: 0.36,
+                        child: Container(
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: pill.withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -2018,9 +2949,10 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
     if (scope == null) {
       return buildScaffold(_prefs);
     }
-    return ListenableBuilder(
+    return ProviderSelector<SettingsProvider, UserProfilePrefs>(
       listenable: scope.settings,
-      builder: (context, _) => buildScaffold(scope.settings.prefs),
+      selector: (s) => s.prefs,
+      builder: (context, prefs, _) => buildScaffold(prefs),
     );
   }
 }
@@ -2106,6 +3038,24 @@ class _MoreScreenState extends State<MoreScreen>
   bool _isAnimatingAttendancePage = false;
   int _attendancePageAnimEpoch = 0;
   List<Lesson> _cachedWeekLessons = const <Lesson>[];
+  Map<String, double>? _cachedWeeklyFrequencies;
+  bool _isHydratingAttendanceDenominators = false;
+  int _attendanceHydrationEpoch = 0;
+  int _lastObservedPrefsVersion = -1;
+  List<Omission>? _memoSummaryOmissionsRef;
+  int _memoSummaryOmissionsLen = -1;
+  OmissionsSummary? _memoOmissionsSummary;
+  List<Lesson>? _memoRefLessonsRef;
+  Map<String, double>? _memoFreqsRef;
+  UserProfilePrefs? _memoGroupsPrefsRef;
+  SchoolYearSchedule? _attendanceSchoolYearSchedule;
+  SchoolYearSchedule? _memoScheduleRef;
+  HeldLessonsResult? _heldLessonsResult;
+  HeldLessonsResult? _memoHeldLessonsRef;
+  Set<DateTime> _cachedCoveredSchoolDates = const <DateTime>{};
+  int _memoCoveredDatesCount = 0;
+  final Map<_AttendanceFilter, List<SubjectAbsenceGroup>> _memoSubjectGroups =
+      <_AttendanceFilter, List<SubjectAbsenceGroup>>{};
   bool _showSentMessages = false;
   late final PageController _messagesPageController =
       PageController(initialPage: _showSentMessages ? 1 : 0);
@@ -2114,8 +3064,6 @@ class _MoreScreenState extends State<MoreScreen>
   bool _isLoadingModules = false;
   bool _markingAllRead = false;
   String _appVersion = GitHubUpdaterService.fallbackAppVersion;
-  bool _initialEntrancePlayed = false;
-  bool _entranceActive = false;
 
   static const MethodChannel _fileChannel =
       MethodChannel('hu.mlnlbrt.tintanaplo/updater');
@@ -2154,12 +3102,6 @@ class _MoreScreenState extends State<MoreScreen>
     }).catchError((_) {});
     _omissions = List<Omission>.from(widget.initialOmissions);
     _messages = List<KretaMessage>.from(widget.initialMessages);
-    if (_messages.isNotEmpty || _omissions.isNotEmpty) {
-      // Cached content already available on first frame: avoid playing staggered
-      // entrance animations on open / background refresh to eliminate flicker.
-      _initialEntrancePlayed = true;
-      _entranceActive = false;
-    }
     _loadPersistedReadIds();
     if (isAndroidPlatform) {
       _loadCalendarSyncSettings();
@@ -2176,12 +3118,53 @@ class _MoreScreenState extends State<MoreScreen>
         widget.kretaClient != null &&
         (widget.messagesOnly || (_omissions.isEmpty && _messages.isEmpty))) {
       _refreshModules();
-    } else if (widget.isActiveTab) {
-      _armInitialEntranceIfNeeded();
     }
     if (!widget.settingsOnly && !widget.messagesOnly) {
+      _seedAttendanceDenominatorsSynchronously();
       unawaited(_hydrateReferenceLessonsForAttendance());
     }
+  }
+
+  bool get _hasFullAttendanceDenominators {
+    if (AbsenceWeeklyFrequencyCache.countSampledSchoolWeekdays(
+          _effectiveReferenceLessons,
+        ) >=
+        4) {
+      return true;
+    }
+    return _cachedWeeklyFrequencies != null &&
+        _cachedWeeklyFrequencies!.isNotEmpty;
+  }
+
+  void _seedAttendanceDenominatorsSynchronously() {
+    final client = widget.kretaClient;
+    final fromCache = client != null
+        ? client.getAllCachedTimetableLessons(widget.session)
+        : const <Lesson>[];
+    if (client != null) {
+      _cachedCoveredSchoolDates = client.getCachedTimetableDates(widget.session);
+    }
+    final combined = <Lesson>[
+      ...fromCache,
+      ...?widget.dashboardData?.todaysLessons,
+    ];
+    if (combined.isNotEmpty) {
+      _cachedWeekLessons = combined;
+      final computed = AbsenceWeeklyFrequencyCache.computeFromLessons(
+        combined,
+        prefs: _currentPrefs,
+      );
+      if (computed != null && computed.isNotEmpty) {
+        _cachedWeeklyFrequencies = computed;
+      }
+    }
+    _cachedWeeklyFrequencies ??= AbsenceWeeklyFrequencyCache.getMemory(
+      widget.session,
+      isDemo: _currentPrefs.demoModeEnabled,
+    );
+    _isHydratingAttendanceDenominators = !_hasFullAttendanceDenominators &&
+        client != null &&
+        _omissions.isNotEmpty;
   }
 
   List<Lesson>? get _effectiveReferenceLessons {
@@ -2198,73 +3181,161 @@ class _MoreScreenState extends State<MoreScreen>
     return merged.isEmpty ? null : merged.values.toList();
   }
 
-  HeldLessonsResult? _heldLessonsResult;
-  int _heldLessonsEpoch = 0;
-
-  Future<void> _hydrateReferenceLessonsForAttendance() async {
+  Future<void> _hydrateReferenceLessonsForAttendance({
+    bool forceFullYearRefresh = false,
+  }) async {
+    final epoch = ++_attendanceHydrationEpoch;
     final client = widget.kretaClient;
-    if (client == null) return;
-    final fromCache = client.getAllCachedTimetableLessons(widget.session);
-    final combined = <Lesson>[
-      ...fromCache,
-      ...?widget.dashboardData?.todaysLessons,
-    ];
-    if (combined.isNotEmpty && mounted) {
-      setState(() => _cachedWeekLessons = combined);
+    if (client == null) {
+      if (mounted && _isHydratingAttendanceDenominators) {
+        setState(() => _isHydratingAttendanceDenominators = false);
+      }
+      return;
     }
-
-    final epoch = ++_heldLessonsEpoch;
     try {
-      SchoolYearSchedule? schedule;
+      // Load cached Tanév rendje schedule first (fast local lookup) so exact
+      // school breaks, holidays, and working Saturdays inform held-lesson counts.
+      SchoolYearSchedule? schedule = _attendanceSchoolYearSchedule;
       try {
-        schedule = await SchoolYearScheduleService().loadCachedOrFallback(
-          student: widget.student,
-          instituteCode: widget.session.instituteCode,
-        );
+        schedule = await SchoolYearScheduleService.instance
+            .loadCachedOrFallback(
+              student: widget.student,
+              instituteCode: widget.session.instituteCode,
+            )
+            .timeout(const Duration(milliseconds: 350));
+        if (mounted && epoch == _attendanceHydrationEpoch) {
+          setState(() => _attendanceSchoolYearSchedule = schedule);
+        }
       } catch (_) {}
 
-      final result = await HeldLessonsService.instance.computeHeldLessons(
+      final fromCache = client.getAllCachedTimetableLessons(widget.session);
+      final combined = <Lesson>[
+        ...fromCache,
+        ...?widget.dashboardData?.todaysLessons,
+      ];
+      final cachedWeekdays =
+          AbsenceWeeklyFrequencyCache.countSampledSchoolWeekdays(combined);
+      if (cachedWeekdays >= 4) {
+        final computed = AbsenceWeeklyFrequencyCache.storeInMemoryFromLessons(
+          widget.session,
+          combined,
+          prefs: _currentPrefs,
+          isDemo: _currentPrefs.demoModeEnabled,
+        );
+        unawaited(
+          AbsenceWeeklyFrequencyCache.recordFromLessons(
+            widget.session,
+            combined,
+            prefs: _currentPrefs,
+            isDemo: _currentPrefs.demoModeEnabled,
+          ),
+        );
+        if (mounted && epoch == _attendanceHydrationEpoch) {
+          setState(() {
+            _cachedWeekLessons = combined;
+            _cachedCoveredSchoolDates =
+                client.getCachedTimetableDates(widget.session);
+            if (computed != null) _cachedWeeklyFrequencies = computed;
+            _isHydratingAttendanceDenominators = false;
+          });
+        }
+      } else {
+        unawaited(
+          AbsenceWeeklyFrequencyCache.loadPersisted(
+            widget.session,
+            isDemo: _currentPrefs.demoModeEnabled,
+          ).then((persisted) {
+            if (!mounted ||
+                epoch != _attendanceHydrationEpoch ||
+                persisted == null ||
+                persisted.isEmpty) {
+              return;
+            }
+            if (_cachedWeeklyFrequencies != null &&
+                _cachedWeeklyFrequencies!.isNotEmpty) {
+              return;
+            }
+            setState(() {
+              if (combined.isNotEmpty && _cachedWeekLessons.isEmpty) {
+                _cachedWeekLessons = combined;
+              }
+              _cachedWeeklyFrequencies = persisted;
+              _isHydratingAttendanceDenominators = false;
+            });
+          }),
+        );
+      }
+
+      if (forceFullYearRefresh) {
+        await HeldLessonsService.instance.clearCacheForSession(widget.session);
+      }
+
+      // Hydrate exact deduplicated, persisted weekly held-lesson totals from
+      // Sept 1 up to DateTime.now() via HeldLessonsService + SubjectLessonCounter.
+      // Pad the upper `datumIg` query bound by +1 day so KRÉTA's timezone-
+      // sensitive upper bound never drops Friday/Saturday lessons.
+      final heldResult = await HeldLessonsService.instance.computeHeldLessons(
         session: widget.session,
         schedule: schedule,
         inMemoryLessons: combined,
-        fetchWeekLessons: (from, to) =>
-            client.fetchTimetableForRange(widget.session, from: from, to: to),
+        fetchWeekLessons: (from, to) => client.fetchTimetableForRange(
+          widget.session,
+          from: from,
+          to: to.add(const Duration(days: 1)),
+        ),
         onUpdate: (partial) {
-          if (!mounted || epoch != _heldLessonsEpoch) return;
-          setState(() => _heldLessonsResult = partial);
+          if (!mounted || epoch != _attendanceHydrationEpoch) return;
+          final refreshed = client.getAllCachedTimetableLessons(widget.session);
+          setState(() {
+            _heldLessonsResult = partial;
+            if (refreshed.isNotEmpty) _cachedWeekLessons = refreshed;
+            _cachedCoveredSchoolDates =
+                client.getCachedTimetableDates(widget.session);
+            _isHydratingAttendanceDenominators = false;
+          });
         },
       );
-      if (!mounted || epoch != _heldLessonsEpoch) return;
-      final refreshedCache = client.getAllCachedTimetableLessons(widget.session);
+
+      if (!mounted || epoch != _attendanceHydrationEpoch) return;
+      final fullCached = client.getAllCachedTimetableLessons(widget.session);
+      final computed = fullCached.isNotEmpty
+          ? AbsenceWeeklyFrequencyCache.storeInMemoryFromLessons(
+              widget.session,
+              fullCached,
+              prefs: _currentPrefs,
+              isDemo: _currentPrefs.demoModeEnabled,
+            )
+          : null;
+      if (fullCached.isNotEmpty) {
+        unawaited(
+          AbsenceWeeklyFrequencyCache.recordFromLessons(
+            widget.session,
+            fullCached,
+            prefs: _currentPrefs,
+            isDemo: _currentPrefs.demoModeEnabled,
+          ),
+        );
+      }
       setState(() {
-        _heldLessonsResult = result;
-        if (refreshedCache.isNotEmpty) {
-          _cachedWeekLessons = refreshedCache;
-        }
+        _heldLessonsResult = heldResult;
+        if (fullCached.isNotEmpty) _cachedWeekLessons = fullCached;
+        _cachedCoveredSchoolDates =
+            client.getCachedTimetableDates(widget.session);
+        if (computed != null) _cachedWeeklyFrequencies = computed;
+        _isHydratingAttendanceDenominators = false;
       });
     } catch (_) {
-      // Fallback: ensure at least the current school week is hydrated if
-      // historical hydration encountered an unexpected failure.
-      final weekdays = combined
-          .map((l) => l.start.toLocal().weekday)
-          .where((w) => w >= 1 && w <= 5)
-          .toSet();
-      if (weekdays.length >= 4) return;
-      try {
-        final now = DateTime.now();
-        final monday =
-            DateUtils.dateOnly(now).subtract(Duration(days: now.weekday - 1));
-        final friday = monday.add(const Duration(days: 4));
-        final weekLessons = await client
-            .fetchTimetableForRange(widget.session, from: monday, to: friday)
-            .timeout(const Duration(seconds: 10));
-        if (!mounted || epoch != _heldLessonsEpoch) return;
-        final refreshed = client.getAllCachedTimetableLessons(widget.session);
-        final next = refreshed.isNotEmpty ? refreshed : weekLessons;
-        if (next.isNotEmpty) {
-          setState(() => _cachedWeekLessons = next);
-        }
-      } catch (_) {}
+      if (mounted &&
+          epoch == _attendanceHydrationEpoch &&
+          _isHydratingAttendanceDenominators) {
+        setState(() => _isHydratingAttendanceDenominators = false);
+      }
+    } finally {
+      if (mounted &&
+          epoch == _attendanceHydrationEpoch &&
+          _isHydratingAttendanceDenominators) {
+        setState(() => _isHydratingAttendanceDenominators = false);
+      }
     }
   }
 
@@ -2311,17 +3382,6 @@ class _MoreScreenState extends State<MoreScreen>
     }).catchError((_) {});
   }
 
-  void _armInitialEntranceIfNeeded() {
-    if (_initialEntrancePlayed) return;
-    _initialEntrancePlayed = true;
-    _entranceActive = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _entranceActive = false;
-      }
-    });
-  }
-
   @override
   void didUpdateWidget(covariant MoreScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -2341,8 +3401,21 @@ class _MoreScreenState extends State<MoreScreen>
             (m) => !m.isRead && _isMessageRead(m) ? m.copyWith(isRead: true) : m,
           )
           .toList();
+      if (!widget.settingsOnly && !widget.messagesOnly) {
+        _cachedWeekLessons = const <Lesson>[];
+        _cachedWeeklyFrequencies = null;
+        _seedAttendanceDenominatorsSynchronously();
+        unawaited(_hydrateReferenceLessonsForAttendance());
+      }
     } else if (widget.initialOmissions.isNotEmpty && _omissions.isEmpty) {
       _omissions = List<Omission>.from(widget.initialOmissions);
+      if (!widget.settingsOnly &&
+          !widget.messagesOnly &&
+          !_hasFullAttendanceDenominators &&
+          widget.kretaClient != null) {
+        _seedAttendanceDenominatorsSynchronously();
+        unawaited(_hydrateReferenceLessonsForAttendance());
+      }
     }
     if (widget.initialMessages != oldWidget.initialMessages &&
         widget.initialMessages.isNotEmpty) {
@@ -2351,21 +3424,19 @@ class _MoreScreenState extends State<MoreScreen>
         _messages = merged;
       }
     }
-    if (widget.isActiveTab && !oldWidget.isActiveTab && !_isLoadingModules) {
-      if (_messages.isEmpty && _omissions.isEmpty) {
-        setState(() {
-          _armInitialEntranceIfNeeded();
-        });
-      }
-    }
   }
 
   void _handleSettingsProviderChanged() {
     if (!mounted) return;
-    final latest = _settingsProvider?.prefs;
-    if (latest != null) {
-      _currentPrefsStorage = latest;
+    final provider = _settingsProvider;
+    if (provider == null) return;
+    final nextVer = provider.prefsVersion;
+    if (nextVer == _lastObservedPrefsVersion &&
+        identical(provider.prefs, _currentPrefsStorage)) {
+      return;
     }
+    _lastObservedPrefsVersion = nextVer;
+    _currentPrefsStorage = provider.prefs;
     setState(() {});
   }
 
@@ -2379,6 +3450,7 @@ class _MoreScreenState extends State<MoreScreen>
       _settingsProvider?.addListener(_handleSettingsProviderChanged);
     }
     if (_settingsProvider != null) {
+      _lastObservedPrefsVersion = _settingsProvider!.prefsVersion;
       _currentPrefsStorage = _settingsProvider!.prefs;
     }
   }
@@ -2627,9 +3699,6 @@ class _MoreScreenState extends State<MoreScreen>
         if (changed) {
           setState(() {
             _messages = merged;
-            if (!hasCachedData && widget.isActiveTab) {
-              _armInitialEntranceIfNeeded();
-            }
           });
           widget.onMessagesChanged?.call(List<KretaMessage>.of(_messages));
         }
@@ -2660,15 +3729,11 @@ class _MoreScreenState extends State<MoreScreen>
         setState(() {
           _omissions = fetchedOmissions;
           _messages = merged;
-          if (!hasCachedData && widget.isActiveTab) {
-            _armInitialEntranceIfNeeded();
-          }
         });
         if (messagesChanged) {
           widget.onMessagesChanged?.call(List<KretaMessage>.of(_messages));
         }
       }
-      unawaited(_hydrateReferenceLessonsForAttendance());
       unawaited(
         KretaNotificationService.instance
             .processOmissionsAndMessagesDiff(
@@ -2686,9 +3751,6 @@ class _MoreScreenState extends State<MoreScreen>
       if (mounted && _isLoadingModules) {
         setState(() {
           _isLoadingModules = false;
-          if (!hasCachedData && widget.isActiveTab) {
-            _armInitialEntranceIfNeeded();
-          }
         });
       }
     }
@@ -4340,10 +5402,9 @@ class _MoreScreenState extends State<MoreScreen>
     // EXCLUSIVELY via the top-right Profile sheet (`AppSettingsScreen`).
     if (!widget.settingsOnly) {
       if (widget.messagesOnly) {
-        return RefreshIndicator(
-          displacement: 44,
-          edgeOffset: 8,
-          strokeWidth: 2.6,
+        return TintaPullToRefresh(
+          displacement: 64.0,
+          edgeOffset: 8.0,
           notificationPredicate: nestedScrollRefreshNotificationPredicate,
           onRefresh: _refreshModules,
           child: ElasticOverscrollStretchWrapper(
@@ -4376,52 +5437,56 @@ class _MoreScreenState extends State<MoreScreen>
           ),
         );
       }
-      return RefreshIndicator(
-        displacement: 44,
-        edgeOffset: 8,
-        strokeWidth: 2.6,
-        notificationPredicate: nestedScrollRefreshNotificationPredicate,
-        onRefresh: _refreshModules,
-        child: ElasticOverscrollStretchWrapper(
-          child: NestedScrollView(
-            floatHeaderSlivers: true,
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-          headerSliverBuilder: (context, _) =>
-              _buildAttendanceHeaderSlivers(theme, scheme),
-          body: HorizontalSubTabSwipeDetector(
-            key: const ValueKey<String>('attendance-subtab-swipe'),
-            enabled: _currentPrefs.horizontalSwipeTarget ==
-                HorizontalSwipeTarget.subTabs,
-            currentIndex: _AttendanceFilter.values
-                .indexOf(_attendanceFilter)
-                .clamp(0, _AttendanceFilter.values.length - 1),
-            itemCount: _AttendanceFilter.values.length,
-            pageController: _attendancePageController,
-            onUserDragStart: () {
-              if (_isAnimatingAttendancePage && mounted) {
-                setState(() => _isAnimatingAttendancePage = false);
-              }
-            },
-            onIndexChanged: (idx) => _selectAttendanceFilter(
-              _AttendanceFilter.values[idx],
-              animatePage: false,
-            ),
-            pageBuilder: (pageCtx, pageIdx) {
-              final pageFilter = _AttendanceFilter.values[pageIdx];
-              final isActivePage = pageFilter == _attendanceFilter;
-              return HeroMode(
-                enabled: isActivePage,
-                child: _buildAttendancePageViewBody(
-                  theme,
-                  scheme,
-                  pageFilter,
-                  isActivePage: isActivePage,
+      return ClipRect(
+        child: TintaPullToRefresh(
+          displacement: 64.0,
+          edgeOffset: 8.0,
+          notificationPredicate: nestedScrollRefreshNotificationPredicate,
+          onRefresh: _refreshModules,
+          child: ElasticOverscrollStretchWrapper(
+            child: NestedScrollView(
+              floatHeaderSlivers: true,
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              headerSliverBuilder: (context, _) =>
+                  _buildAttendanceHeaderSlivers(theme, scheme),
+              body: HorizontalSubTabSwipeDetector(
+                key: const ValueKey<String>('attendance-subtab-swipe'),
+                enabled: _currentPrefs.horizontalSwipeTarget ==
+                    HorizontalSwipeTarget.subTabs,
+                currentIndex: _AttendanceFilter.values
+                    .indexOf(_attendanceFilter)
+                    .clamp(0, _AttendanceFilter.values.length - 1),
+                itemCount: _AttendanceFilter.values.length,
+                pageController: _attendancePageController,
+                onUserDragStart: () {
+                  if (_isAnimatingAttendancePage && mounted) {
+                    setState(() => _isAnimatingAttendancePage = false);
+                  }
+                },
+                onIndexChanged: (idx) => _selectAttendanceFilter(
+                  _AttendanceFilter.values[idx],
+                  animatePage: false,
                 ),
-              );
-            },
-          ),
+                pageBuilder: (pageCtx, pageIdx) {
+                  final pageFilter = _AttendanceFilter.values[pageIdx];
+                  final isActivePage = pageFilter == _attendanceFilter;
+                  return _KeepAliveAttendanceSubPage(
+                    key: ValueKey<String>('attendance-subpage-${pageFilter.name}'),
+                    child: HeroMode(
+                      enabled: isActivePage,
+                      child: _buildAttendancePageViewBody(
+                        theme,
+                        scheme,
+                        pageFilter,
+                        isActivePage: isActivePage,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
           ),
         ),
       );
@@ -4836,29 +5901,6 @@ class _MoreScreenState extends State<MoreScreen>
             'elmosas',
             'blur',
             'felulet',
-          ],
-          onTap: () => _pushSettingsSubScreen(
-            'Megjelenés és témák',
-            _buildAppearanceSettingsChildren,
-          ),
-        ),
-        _SettingsSearchEntry(
-          icon: Icons.lens_blur_rounded,
-          title: 'Valódi Liquid Glass (Shader)',
-          category: 'Megjelenés és témák',
-          description: 'Fizikai fénytörés, kromatikus színszóródás és dinamikus élfény',
-          keywords: const [
-            'shader',
-            'gpu',
-            'optika',
-            'fenytores',
-            'fénytörés',
-            'kromatikus',
-            'valodi',
-            'valódi',
-            'liquid',
-            'glass',
-            'beta',
           ],
           onTap: () => _pushSettingsSubScreen(
             'Megjelenés és témák',
@@ -5455,21 +6497,50 @@ class _MoreScreenState extends State<MoreScreen>
     final isClassicIcon = resolvedIcon.id == 'classic';
     final isChristmasIcon = resolvedIcon.id == 'icon_christmas';
     final isChristmasOledIcon = resolvedIcon.id == 'icon_christmas_oled';
-    final isDefaultIcon =
-        !isClassicIcon && !isChristmasIcon && !isChristmasOledIcon;
+    final isChristmasCookiesOledIcon =
+        resolvedIcon.id == 'icon_christmas_cookies_oled';
+    final isChristmasCookiesRedIcon =
+        resolvedIcon.id == 'icon_christmas_cookies_red';
+    final isChristmasLightsIcon = resolvedIcon.id == 'icon_christmas_lights';
+    final isDefaultIcon = !isClassicIcon &&
+        !isChristmasIcon &&
+        !isChristmasOledIcon &&
+        !isChristmasCookiesOledIcon &&
+        !isChristmasCookiesRedIcon &&
+        !isChristmasLightsIcon;
 
     void selectAppIcon(String presetKey) {
       HapticFeedback.selectionClick();
+      final current = _livePrefs(subCtx);
       final effectivePreset =
-          (presetKey == 'default' && _livePrefs(subCtx).christmasModeEnabled)
+          (presetKey == 'default' && current.christmasModeEnabled)
               ? 'icon_normal'
               : presetKey;
-      _updatePrefs(_livePrefs(subCtx).copyWith(appIconPreset: effectivePreset));
-      unawaited(DynamicIconService.setAppIcon(effectivePreset));
+      var updated = current.copyWith(appIconPreset: effectivePreset);
+      if (!UserProfilePrefs.isChristmasIconId(effectivePreset)) {
+        updated = updated.withPreviousNormalIcon(effectivePreset);
+      }
+      _updatePrefs(updated);
+      unawaited(DynamicIconService.setAppIcon(effectivePreset, mode: 'manual'));
       TintaToast.dismissCurrent();
       TintaToast.info(
         subCtx,
         uwu('Alkalmazás ikon frissítve (a kezdőképernyő ikonja pár másodperc alatt frissül)'),
+      );
+    }
+
+    void toggleChristmasMode(bool val) {
+      HapticFeedback.selectionClick();
+      final next = _livePrefs(subCtx).withChristmasMode(
+        val,
+        userExplicit: true,
+      );
+      _updatePrefs(next);
+      unawaited(
+        DynamicIconService.syncIconWithPrefs(
+          next,
+          mode: val ? 'christmas_auto' : 'manual',
+        ).catchError((_) {}),
       );
     }
 
@@ -6157,12 +7228,105 @@ class _MoreScreenState extends State<MoreScreen>
                 ),
               ),
               value: activePrefs.christmasModeEnabled,
-              onChanged: (val) {
-                HapticFeedback.selectionClick();
-                _updatePrefs(
-                  _livePrefs(subCtx).withChristmasMode(val, userExplicit: true),
-                );
-              },
+              onChanged: toggleChristmasMode,
+            ),
+            const SizedBox(height: 8),
+            Divider(
+              height: 1,
+              color: theme.dividerColor.withValues(alpha: 0.45),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              uwuLabel(
+                'Alkalmazás ikon (iOS)',
+                enabled: activePrefs.uwuModeEnabled,
+              ),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: scheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: buildIconOptionCard(
+                    presetKey: 'default',
+                    assetPath: AppIconPresetInfo.defaultIconAsset,
+                    title: uwuLabel(
+                      'Alapértelmezett',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    subtitle: uwuLabel(
+                      'Új Tinta ikon',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    selected: isDefaultIcon,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: buildIconOptionCard(
+                    presetKey: 'icon_christmas_lights',
+                    assetPath: AppIconPresetInfo.christmasLightsIconAsset,
+                    title: uwuLabel(
+                      'Karácsonyi Fényfüzér',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    subtitle: uwuLabel(
+                      'Színes fényfüzér',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    selected: isChristmasLightsIcon,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: buildIconOptionCard(
+                    presetKey: 'icon_christmas_cookies_oled',
+                    assetPath: AppIconPresetInfo.christmasCookiesOledIconAsset,
+                    title: uwuLabel(
+                      'Karácsonyi Süti (OLED)',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    subtitle: uwuLabel(
+                      'Tejes toll & süti, OLED',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    selected: isChristmasCookiesOledIcon,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: buildIconOptionCard(
+                    presetKey: 'icon_christmas_cookies_red',
+                    assetPath: AppIconPresetInfo.christmasCookiesRedIconAsset,
+                    title: uwuLabel(
+                      'Karácsonyi Süti (Piros)',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    subtitle: uwuLabel(
+                      'Tejes toll & süti, bíbor',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    selected: isChristmasCookiesRedIcon,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Divider(
+              height: 1,
+              color: theme.dividerColor.withValues(alpha: 0.45),
+            ),
+            const SizedBox(height: 10),
+            _AppearanceLiveActivitySection(
+              prefs: activePrefs,
+              onPrefsChanged: _updatePrefs,
             ),
             const SizedBox(height: 4),
             Divider(
@@ -6460,12 +7624,7 @@ class _MoreScreenState extends State<MoreScreen>
               ),
             ),
             value: activePrefs.christmasModeEnabled,
-            onChanged: (val) {
-              HapticFeedback.selectionClick();
-              _updatePrefs(
-                _livePrefs(subCtx).withChristmasMode(val, userExplicit: true),
-              );
-            },
+            onChanged: toggleChristmasMode,
           ),
         ],
       ),
@@ -6497,83 +7656,34 @@ class _MoreScreenState extends State<MoreScreen>
             onChanged: (v) =>
                 _updatePrefs(activePrefs.copyWith(liquidGlassEnabled: v)),
           ),
-          if (isAndroidPlatform && !activePrefs.minimalistModeEnabled) ...[
+          if (!activePrefs.liquidGlassEnabled) ...[
             Divider(
               height: 1,
               color: theme.dividerColor.withValues(alpha: 0.45),
             ),
             SwitchListTile.adaptive(
               key: const ValueKey<String>(
-                'appearance-real-liquid-glass-switch',
+                'appearance-m3-bubble-physics-switch',
               ),
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  Text(
-                    uwuLabel(
-                      'Valódi Liquid Glass (Shader)',
-                      enabled: activePrefs.uwuModeEnabled,
-                    ),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: scheme.primary.withValues(alpha: 0.36),
-                        width: 0.8,
-                      ),
-                    ),
-                    child: Text(
-                      'BETA',
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.4,
-                        color: scheme.primary,
-                      ),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.secondary.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: scheme.secondary.withValues(alpha: 0.32),
-                        width: 0.8,
-                      ),
-                    ),
-                    child: Text(
-                      'GPU',
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.4,
-                        color: scheme.secondary,
-                      ),
-                    ),
-                  ),
-                ],
+              secondary: Icon(
+                Icons.bubble_chart_rounded,
+                color: activePrefs.liquidGlassBubblePhysicsEnabled
+                    ? scheme.primary
+                    : scheme.onSurface.withValues(alpha: 0.62),
+              ),
+              title: Text(
+                uwuLabel(
+                  'Liquid Glass buborék fizika',
+                  enabled: activePrefs.uwuModeEnabled,
+                ),
+                style:
+                    const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
               ),
               subtitle: Text(
                 uwuLabel(
-                  'Fizikai fénytörés, kromatikus színszóródás és dinamikus élfény az üvegkártyákon (erősebb GPU ajánlott).',
+                  'Csak a rugalmas buborék- és nyomásfizika Material 3 felületeken — üveg áttetszőség, elmosás és színmódosítás nélkül',
                   enabled: activePrefs.uwuModeEnabled,
                 ),
                 style: TextStyle(
@@ -6581,17 +7691,14 @@ class _MoreScreenState extends State<MoreScreen>
                   color: scheme.onSurface.withValues(alpha: 0.68),
                 ),
               ),
-              value: activePrefs.realLiquidGlassEnabled,
-              onChanged: (v) {
+              value: activePrefs.liquidGlassBubblePhysicsEnabled,
+              onChanged: (val) {
                 HapticFeedback.selectionClick();
                 _updatePrefs(
-                  _livePrefs(subCtx).withRealLiquidGlass(v),
+                  _livePrefs(subCtx).withLiquidGlassBubblePhysicsEnabled(val),
                 );
               },
             ),
-            const SizedBox(height: 8),
-            _RealLiquidGlassMiniPreview(prefs: activePrefs),
-            const SizedBox(height: 8),
           ],
           _FullBleedChild(
             child: AnimatedSize(
@@ -7142,6 +8249,22 @@ class _MoreScreenState extends State<MoreScreen>
       ),
       const _StandaloneSettingsChild(child: SizedBox(height: 16)),
 
+      // Section 3b: Élő tevékenység (Live Activity / Now Bar)
+      buildSectionGroup(
+        icon: Icons.bolt_rounded,
+        title: uwuLabel(
+          'Élő tevékenység (Now Bar)',
+          enabled: activePrefs.uwuModeEnabled,
+        ),
+        cardChildren: [
+          _AppearanceLiveActivitySection(
+            prefs: activePrefs,
+            onPrefsChanged: _updatePrefs,
+          ),
+        ],
+      ),
+      const _StandaloneSettingsChild(child: SizedBox(height: 16)),
+
       // Section 4: Ikon & Betűtípus
       buildSectionGroup(
         icon: Icons.apps_rounded,
@@ -7198,6 +8321,58 @@ class _MoreScreenState extends State<MoreScreen>
             children: [
               Expanded(
                 child: buildIconOptionCard(
+                  presetKey: 'icon_christmas_lights',
+                  assetPath: AppIconPresetInfo.christmasLightsIconAsset,
+                  title: uwuLabel(
+                    'Karácsonyi Fényfüzér',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  subtitle: uwuLabel(
+                    'Színes fényfüzér',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  selected: isChristmasLightsIcon,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: buildIconOptionCard(
+                  presetKey: 'icon_christmas_cookies_oled',
+                  assetPath: AppIconPresetInfo.christmasCookiesOledIconAsset,
+                  title: uwuLabel(
+                    'Karácsonyi Süti (OLED)',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  subtitle: uwuLabel(
+                    'Tejes toll & süti, OLED',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  selected: isChristmasCookiesOledIcon,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: buildIconOptionCard(
+                  presetKey: 'icon_christmas_cookies_red',
+                  assetPath: AppIconPresetInfo.christmasCookiesRedIconAsset,
+                  title: uwuLabel(
+                    'Karácsonyi Süti (Piros)',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  subtitle: uwuLabel(
+                    'Tejes toll & süti, bíbor',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  selected: isChristmasCookiesRedIcon,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: buildIconOptionCard(
                   presetKey: 'icon_christmas',
                   assetPath: AppIconPresetInfo.christmasIconAsset,
                   title: uwuLabel(
@@ -7211,7 +8386,11 @@ class _MoreScreenState extends State<MoreScreen>
                   selected: isChristmasIcon,
                 ),
               ),
-              const SizedBox(width: 10),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
               Expanded(
                 child: buildIconOptionCard(
                   presetKey: 'icon_christmas_oled',
@@ -7227,6 +8406,8 @@ class _MoreScreenState extends State<MoreScreen>
                   selected: isChristmasOledIcon,
                 ),
               ),
+              const SizedBox(width: 10),
+              const Expanded(child: SizedBox.shrink()),
             ],
           ),
           const SizedBox(height: 8),
@@ -7702,31 +8883,87 @@ class _MoreScreenState extends State<MoreScreen>
           color: scheme.onSurface.withValues(alpha: 0.72),
         ),
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: 14),
       Row(
         children: [
           Expanded(
-            child: FilledButton.tonalIcon(
+            child: FilledButton.tonal(
+              key: const ValueKey<String>('settings-export-json-btn'),
               onPressed: _exportSettingsJson,
-              icon: const Icon(Icons.download_rounded, size: 18),
-              label: Text(
-                uwuLabel(
-                  'Exportálás (JSON)',
-                  enabled: activePrefs.uwuModeEnabled,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 52),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 14,
                 ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.download_rounded, size: 19),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        uwuLabel(
+                          'Exportálás (JSON)',
+                          enabled: activePrefs.uwuModeEnabled,
+                        ),
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
-            child: FilledButton.icon(
+            child: FilledButton(
+              key: const ValueKey<String>('settings-import-json-btn'),
               onPressed: _importSettingsJson,
-              icon: const Icon(Icons.upload_file_rounded, size: 18),
-              label: Text(
-                uwuLabel(
-                  'Importálás (JSON)',
-                  enabled: activePrefs.uwuModeEnabled,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 52),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 14,
                 ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.upload_file_rounded, size: 19),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        uwuLabel(
+                          'Importálás (JSON)',
+                          enabled: activePrefs.uwuModeEnabled,
+                        ),
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -8546,68 +9783,90 @@ class _MoreScreenState extends State<MoreScreen>
                     ],
                   ),
                   SizedBox(height: min.enabled ? 8 : 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildStatPill(
-                          theme,
-                          scheme,
-                          label: uwuLabel(
-                            'Összes óra',
-                            enabled: _currentPrefs.uwuModeEnabled,
-                          ),
-                          value: uwuLabel(
-                            '${summary.totalMissedHours} óra',
-                            enabled: _currentPrefs.uwuModeEnabled,
-                          ),
-                          color: scheme.primary,
-                        ),
-                      ),
-                      SizedBox(width: min.enabled ? 4 : 8),
-                      Expanded(
-                        child: _buildStatPill(
-                          theme,
-                          scheme,
-                          label: uwuLabel(
-                            'Igazolt',
-                            enabled: _currentPrefs.uwuModeEnabled,
-                          ),
-                          value: uwuLabel(
-                            '${summary.certifiedHours} óra',
-                            enabled: _currentPrefs.uwuModeEnabled,
-                          ),
-                          color: OledTheme.omissionExcusedColor(theme.brightness),
-                        ),
-                      ),
-                      SizedBox(width: min.enabled ? 4 : 8),
-                      Expanded(
-                        child: _buildStatPill(
-                          theme,
-                          scheme,
-                          label: uwuLabel(
-                            'Igazolatlan',
-                            enabled: _currentPrefs.uwuModeEnabled,
-                          ),
-                          value: uwuLabel(
-                            '${summary.uncertifiedHours} óra',
-                            enabled: _currentPrefs.uwuModeEnabled,
-                          ),
-                          color:
-                              OledTheme.omissionUnexcusedRedColor(theme.brightness),
-                        ),
-                      ),
-                      if (summary.pendingHours > 0) ...[
-                        SizedBox(width: min.enabled ? 4 : 8),
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
                         Expanded(
                           child: _buildStatPill(
                             theme,
                             scheme,
                             label: uwuLabel(
-                              'Igazolandó',
+                              'Összes óra',
                               enabled: _currentPrefs.uwuModeEnabled,
                             ),
                             value: uwuLabel(
-                              '${summary.pendingHours} óra',
+                              '${summary.totalMissedHours} óra',
+                              enabled: _currentPrefs.uwuModeEnabled,
+                            ),
+                            color: scheme.primary,
+                          ),
+                        ),
+                        SizedBox(width: min.enabled ? 4 : 6),
+                        Expanded(
+                          child: _buildStatPill(
+                            theme,
+                            scheme,
+                            label: uwuLabel(
+                              'Igazolt',
+                              enabled: _currentPrefs.uwuModeEnabled,
+                            ),
+                            value: uwuLabel(
+                              '${summary.certifiedHours} óra',
+                              enabled: _currentPrefs.uwuModeEnabled,
+                            ),
+                            color: OledTheme.omissionExcusedColor(theme.brightness),
+                          ),
+                        ),
+                        SizedBox(width: min.enabled ? 4 : 6),
+                        Expanded(
+                          child: _buildStatPill(
+                            theme,
+                            scheme,
+                            label: uwuLabel(
+                              'Igazolatlan',
+                              enabled: _currentPrefs.uwuModeEnabled,
+                            ),
+                            value: uwuLabel(
+                              '${summary.uncertifiedHours} óra',
+                              enabled: _currentPrefs.uwuModeEnabled,
+                            ),
+                            color: OledTheme.omissionUnexcusedRedColor(
+                              theme.brightness,
+                            ),
+                          ),
+                        ),
+                        if (summary.pendingHours > 0) ...[
+                          SizedBox(width: min.enabled ? 4 : 6),
+                          Expanded(
+                            child: _buildStatPill(
+                              theme,
+                              scheme,
+                              label: uwuLabel(
+                                'Igazolandó',
+                                enabled: _currentPrefs.uwuModeEnabled,
+                              ),
+                              value: uwuLabel(
+                                '${summary.pendingHours} óra',
+                                enabled: _currentPrefs.uwuModeEnabled,
+                              ),
+                              color: OledTheme.omissionPendingOrangeColor(
+                                theme.brightness,
+                              ),
+                            ),
+                          ),
+                        ],
+                        SizedBox(width: min.enabled ? 4 : 6),
+                        Expanded(
+                          child: _buildStatPill(
+                            theme,
+                            scheme,
+                            label: uwuLabel(
+                              'Késések',
+                              enabled: _currentPrefs.uwuModeEnabled,
+                            ),
+                            value: uwuLabel(
+                              '${summary.totalTardinessMinutes} perc',
                               enabled: _currentPrefs.uwuModeEnabled,
                             ),
                             color: OledTheme.omissionPendingOrangeColor(
@@ -8616,25 +9875,7 @@ class _MoreScreenState extends State<MoreScreen>
                           ),
                         ),
                       ],
-                      SizedBox(width: min.enabled ? 4 : 8),
-                      Expanded(
-                        child: _buildStatPill(
-                          theme,
-                          scheme,
-                          label: uwuLabel(
-                            'Késések',
-                            enabled: _currentPrefs.uwuModeEnabled,
-                          ),
-                          value: uwuLabel(
-                            '${summary.totalTardinessMinutes} perc',
-                            enabled: _currentPrefs.uwuModeEnabled,
-                          ),
-                          color: OledTheme.omissionPendingOrangeColor(
-                            theme.brightness,
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                   SizedBox(height: min.enabled ? 8 : 14),
                   // B5: Prominent "Összes hiányzás megtekintése" button
@@ -8649,6 +9890,8 @@ class _MoreScreenState extends State<MoreScreen>
                         'Összes hiányzás megtekintése (${summary.allOmissions.length} tétel)',
                         enabled: _currentPrefs.uwuModeEnabled,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: min.enabled ? 12 : 14,
                         fontWeight: FontWeight.w800,
@@ -8668,7 +9911,7 @@ class _MoreScreenState extends State<MoreScreen>
                 ],
               ),
             ),
-          ).staggeredEntrance(0, enabled: _entranceActive),
+          ),
         ),
       ),
       SliverToBoxAdapter(child: SizedBox(height: min.enabled ? 6 : 12)),
@@ -8688,6 +9931,60 @@ class _MoreScreenState extends State<MoreScreen>
     ];
   }
 
+  OmissionsSummary _getMemoizedOmissionsSummary() {
+    if (_memoOmissionsSummary != null &&
+        identical(_memoSummaryOmissionsRef, _omissions) &&
+        _memoSummaryOmissionsLen == _omissions.length) {
+      return _memoOmissionsSummary!;
+    }
+    final summary = OmissionsSummary.fromList(_omissions);
+    _memoSummaryOmissionsRef = _omissions;
+    _memoSummaryOmissionsLen = _omissions.length;
+    _memoOmissionsSummary = summary;
+    _memoSubjectGroups.clear();
+    return summary;
+  }
+
+  List<SubjectAbsenceGroup> _getMemoizedSubjectGroups(
+    _AttendanceFilter pageFilter,
+    List<Omission> filtered,
+    List<Lesson>? refLessons,
+  ) {
+    final depsMatch = identical(_memoSummaryOmissionsRef, _omissions) &&
+        _memoSummaryOmissionsLen == _omissions.length &&
+        identical(_memoRefLessonsRef, _cachedWeekLessons) &&
+        identical(_memoFreqsRef, _cachedWeeklyFrequencies) &&
+        identical(_memoGroupsPrefsRef, _currentPrefs) &&
+        identical(_memoScheduleRef, _attendanceSchoolYearSchedule) &&
+        identical(_memoHeldLessonsRef, _heldLessonsResult) &&
+        _memoCoveredDatesCount == _cachedCoveredSchoolDates.length;
+    if (!depsMatch) {
+      _memoSubjectGroups.clear();
+      _memoRefLessonsRef = _cachedWeekLessons;
+      _memoFreqsRef = _cachedWeeklyFrequencies;
+      _memoGroupsPrefsRef = _currentPrefs;
+      _memoScheduleRef = _attendanceSchoolYearSchedule;
+      _memoHeldLessonsRef = _heldLessonsResult;
+      _memoCoveredDatesCount = _cachedCoveredSchoolDates.length;
+    }
+    return _memoSubjectGroups.putIfAbsent(
+      pageFilter,
+      () => groupOmissionsBySubject(
+        filtered,
+        prefs: _currentPrefs,
+        heldLessonsResult: _heldLessonsResult,
+        referenceLessons: refLessons,
+        cachedWeeklyFrequencyBySubject: _cachedWeeklyFrequencies,
+        referenceDate: DateTime.now(),
+        schoolYearSchedule: _attendanceSchoolYearSchedule,
+        coveredSchoolDates: _cachedCoveredSchoolDates.isEmpty
+            ? null
+            : _cachedCoveredSchoolDates,
+        allOmissions: _omissions,
+      ),
+    );
+  }
+
   Widget _buildAttendancePageViewBody(
     ThemeData theme,
     ColorScheme scheme,
@@ -8695,24 +9992,45 @@ class _MoreScreenState extends State<MoreScreen>
     required bool isActivePage,
   }) {
     final min = MinimalistTokens.of(_currentPrefs);
-    final summary = OmissionsSummary.fromList(_omissions);
+    final summary = _getMemoizedOmissionsSummary();
     final filtered = _filterOmissions(summary, pageFilter);
-    final subjectGroups = groupOmissionsBySubject(
-      filtered,
-      prefs: _currentPrefs,
-      heldLessonsResult: _heldLessonsResult,
-      referenceLessons: _effectiveReferenceLessons,
-    );
+    final showDenominatorSkeleton = _isHydratingAttendanceDenominators &&
+        pageFilter != _AttendanceFilter.tardiness &&
+        filtered.isNotEmpty;
+    final refLessons = _effectiveReferenceLessons;
+    final subjectGroups = showDenominatorSkeleton
+        ? const <SubjectAbsenceGroup>[]
+        : _getMemoizedSubjectGroups(pageFilter, filtered, refLessons);
 
     return CustomScrollView(
-      key: isActivePage
-          ? const ValueKey<String>('attendance-active-scroll')
-          : PageStorageKey<String>('attendance-scroll-${pageFilter.name}'),
+      key: PageStorageKey<String>('attendance-scroll-${pageFilter.name}'),
+      scrollCacheExtent: const ScrollCacheExtent.pixels(500),
       physics: const BouncingScrollPhysics(
         parent: AlwaysScrollableScrollPhysics(),
       ),
       slivers: [
-        if (subjectGroups.isEmpty)
+        if (showDenominatorSkeleton)
+          SliverFadeTransition(
+            opacity: const AlwaysStoppedAnimation<double>(1.0),
+            sliver: SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                min.horizontalPagePadding,
+                0,
+                min.horizontalPagePadding,
+                112,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: SubjectAbsenceSkeletonList(
+                  key: const ValueKey<String>(
+                    'attendance-denominators-skeleton',
+                  ),
+                  prefs: _currentPrefs,
+                  cardCount: filtered.length.clamp(3, 5),
+                ),
+              ),
+            ),
+          )
+        else if (subjectGroups.isEmpty)
           SliverFadeTransition(
             opacity: const AlwaysStoppedAnimation<double>(1.0),
             sliver: SliverPadding(
@@ -8752,6 +10070,7 @@ class _MoreScreenState extends State<MoreScreen>
                         group: subjectGroups[i],
                         prefs: _currentPrefs,
                         dateFormat: _dateFormat,
+                        referenceLessons: refLessons,
                       ),
                     ),
                   ),
@@ -8772,42 +10091,57 @@ class _MoreScreenState extends State<MoreScreen>
     required Color color,
   }) {
     final min = MinimalistTokens.of(_currentPrefs);
-    return Container(
-      padding: EdgeInsets.symmetric(
-        vertical: min.enabled ? 5 : 10,
-        horizontal: min.enabled ? 4 : 6,
-      ),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(min.enabled ? 9 : 16),
-        border: Border.all(
-          color: color.withValues(alpha: 0.55),
-          width: min.borderWidth,
+    final radius = BorderRadius.circular(min.enabled ? 9 : 16);
+    return ClipRRect(
+      borderRadius: radius,
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          vertical: min.enabled ? 5 : 10,
+          horizontal: min.enabled ? 4 : 5,
         ),
-      ),
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: theme.textTheme.labelLarge?.copyWith(
-              fontWeight: FontWeight.w900,
-              color: scheme.onSurface,
-              fontSize: min.enabled ? 11 : 12,
-            ),
-            textAlign: TextAlign.center,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: radius,
+          border: Border.all(
+            color: color.withValues(alpha: 0.55),
+            width: min.borderWidth,
           ),
-          const SizedBox(height: 1),
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurface.withValues(alpha: 0.68),
-              fontSize: min.enabled ? 9 : 10,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                maxLines: 1,
+                softWrap: false,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w900,
+                  color: scheme.onSurface,
+                  fontSize: min.enabled ? 11 : 12,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+                textAlign: TextAlign.center,
+              ),
             ),
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
+            const SizedBox(height: 1),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurface.withValues(alpha: 0.68),
+                  fontSize: min.enabled ? 9 : 10,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -9561,6 +10895,32 @@ class _MoreScreenState extends State<MoreScreen>
 
 /// Dedicated full-screen list view for all past absences, tardiness, and
 /// certifications ("Összes hiányzás megtekintése" - Part B #5).
+class _KeepAliveAttendanceSubPage extends StatefulWidget {
+  final Widget child;
+
+  const _KeepAliveAttendanceSubPage({
+    super.key,
+    required this.child,
+  });
+
+  @override
+  State<_KeepAliveAttendanceSubPage> createState() =>
+      _KeepAliveAttendanceSubPageState();
+}
+
+class _KeepAliveAttendanceSubPageState
+    extends State<_KeepAliveAttendanceSubPage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
 class AllOmissionsScreen extends StatefulWidget {
   final List<Omission> omissions;
   final UserProfilePrefs prefs;
@@ -9643,7 +11003,6 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
             final isDark = theme.brightness == Brightness.dark;
             final effectivePrefs = activePrefs;
           final liquidGlass = resolveLiquidGlassEnabled(effectivePrefs);
-          final realLiquidGlass = resolveRealLiquidGlassEnabled(effectivePrefs);
           final blurSigma = resolveSoftBlurBackdropSigma(effectivePrefs);
           final topPad = adaptiveAppBarTopPadding(bodyContext, extra: 4);
           final borderColor = scheme.outlineVariant.withValues(
@@ -9651,25 +11010,7 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
           );
 
           final Widget headerBackdrop;
-          if (realLiquidGlass) {
-            final tintColor = (isDark
-                    ? scheme.surfaceContainerHigh
-                    : theme.scaffoldBackgroundColor)
-                .withValues(alpha: isDark ? 0.62 : 0.72);
-            headerBackdrop = Positioned.fill(
-              child: RealLiquidGlassSurface(
-                prefs: effectivePrefs,
-                isHeaderStyle: true,
-                borderRadius: BorderRadius.zero,
-                tintColor: tintColor,
-                blurRadiusOverride: blurSigma,
-                border: Border(
-                  bottom: BorderSide(color: borderColor, width: 0.7),
-                ),
-                child: const SizedBox.expand(),
-              ),
-            );
-          } else if (liquidGlass) {
+          if (liquidGlass) {
             final tintColor = (isDark
                     ? scheme.surfaceContainerHigh
                     : theme.scaffoldBackgroundColor)
@@ -9836,9 +11177,10 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
     if (scope == null) {
       return buildScaffold(widget.prefs);
     }
-    return ListenableBuilder(
+    return ProviderSelector<SettingsProvider, UserProfilePrefs>(
       listenable: scope.settings,
-      builder: (context, _) => buildScaffold(scope.settings.prefs),
+      selector: (s) => s.prefs,
+      builder: (context, prefs, _) => buildScaffold(prefs),
     );
   }
 }
@@ -12095,194 +13437,336 @@ int _scoreSettingsSearch(String rawQuery, _SettingsSearchEntry entry) {
   return totalScore;
 }
 
-/// Compact live preview showcasing optical edge refraction, chromatic RGB
-/// dispersion, and specular rim contrast behind a sample glass pill right
-/// inside the Android "Megjelenés és témák" settings card.
-class _RealLiquidGlassMiniPreview extends StatelessWidget {
+/// Cross-platform Live Activity / Samsung Now Bar toggle & preview controls
+/// embedded directly inside the main "Megjelenés és témák" screen.
+class _AppearanceLiveActivitySection extends StatefulWidget {
   final UserProfilePrefs prefs;
+  final ValueChanged<UserProfilePrefs> onPrefsChanged;
 
-  const _RealLiquidGlassMiniPreview({required this.prefs});
+  const _AppearanceLiveActivitySection({
+    required this.prefs,
+    required this.onPrefsChanged,
+  });
+
+  @override
+  State<_AppearanceLiveActivitySection> createState() =>
+      _AppearanceLiveActivitySectionState();
+}
+
+class _AppearanceLiveActivitySectionState
+    extends State<_AppearanceLiveActivitySection>
+    with WidgetsBindingObserver {
+  bool _toggling = false;
+  bool _refreshing = false;
+  bool _canPromote = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (isAndroidPlatform) {
+      unawaited(_refreshPromotionStatus());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && isAndroidPlatform) {
+      unawaited(_refreshPromotionStatus(refreshIfGranted: true));
+    }
+  }
+
+  Future<void> _refreshPromotionStatus({bool refreshIfGranted = false}) async {
+    try {
+      final canPromote =
+          await HomeWidgetSyncService.instance.canPostPromotedNotifications();
+      if (!mounted) return;
+      final wasBlocked = !_canPromote;
+      setState(() => _canPromote = canPromote);
+      if (refreshIfGranted &&
+          wasBlocked &&
+          canPromote &&
+          widget.prefs.liveActivityEnabled) {
+        await HomeWidgetSyncService.instance.refreshLiveUpdateNow();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleLiveActivity(bool enabled) async {
+    if (_toggling) return;
+    HapticFeedback.selectionClick();
+    setState(() => _toggling = true);
+    try {
+      if (isAndroidPlatform) {
+        await HomeWidgetSyncService.instance.setLiveActivityEnabled(
+          enabled,
+          requestPermissionIfNeeded: enabled,
+        );
+      }
+      final next = widget.prefs.withLiveActivityEnabled(enabled);
+      widget.onPrefsChanged(next);
+      if (isAndroidPlatform) {
+        final accent = mounted ? Theme.of(context).colorScheme.primary : null;
+        await HomeWidgetSyncService.instance.syncPreferencesWithCachedLessons(
+          prefs: next,
+          themeAccent: accent,
+        );
+        if (enabled) {
+          await HomeWidgetSyncService.instance.refreshLiveUpdateNow();
+          final canPromote = await HomeWidgetSyncService.instance
+              .canPostPromotedNotifications();
+          if (mounted) {
+            setState(() => _canPromote = canPromote);
+          }
+        }
+      }
+      if (!mounted) return;
+      TintaToast.dismissCurrent();
+      TintaToast.info(
+        context,
+        uwu(
+          enabled
+              ? (isIOSPlatform
+                  ? 'Élő tevékenység (Live Activity) bekapcsolva'
+                  : 'Élő tevékenység (Now Bar) bekapcsolva')
+              : 'Élő tevékenység kikapcsolva',
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _toggling = false);
+    }
+  }
+
+  Future<void> _refreshNow() async {
+    if (_refreshing || !isAndroidPlatform) return;
+    HapticFeedback.lightImpact();
+    setState(() => _refreshing = true);
+    try {
+      final accent = Theme.of(context).colorScheme.primary;
+      await HomeWidgetSyncService.instance.syncPreferencesWithCachedLessons(
+        prefs: widget.prefs,
+        themeAccent: accent,
+      );
+      await HomeWidgetSyncService.instance.refreshLiveUpdateNow();
+      if (!mounted) return;
+      TintaToast.info(context, uwu('Élő értesítés frissítve'));
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final uwuOn = widget.prefs.uwuModeEnabled;
+    final enabled = widget.prefs.liveActivityEnabled;
     final isDark = theme.brightness == Brightness.dark;
-    final realEnabled = resolveRealLiquidGlassEnabled(prefs);
-    final standardEnabled = resolveLiquidGlassEnabled(prefs);
 
-    final bgColor = isDark ? const Color(0xFF090C12) : const Color(0xFFE9EFF7);
-    final fgTextColor = isDark ? Colors.white : const Color(0xFF0F172A);
-    final pillStatusText = realEnabled
-        ? 'Valódi Optikai Üveg'
-        : (standardEnabled ? 'Standard Liquid Glass' : 'Material 3 Felület');
-    final pillIcon = realEnabled
-        ? Icons.auto_awesome_rounded
-        : (standardEnabled ? Icons.blur_on_rounded : Icons.layers_rounded);
-
-    final Widget pillInner = Row(
-      mainAxisSize: MainAxisSize.min,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Icon(
-          pillIcon,
-          size: 16,
-          color: realEnabled ? scheme.primary : fgTextColor,
-        ),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Text(
-            uwuLabel(pillStatusText, enabled: prefs.uwuModeEnabled),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+        SwitchListTile.adaptive(
+          key: const ValueKey<String>('appearance-live-activity-switch'),
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          secondary: Icon(
+            Icons.bolt_rounded,
+            color: enabled
+                ? scheme.primary
+                : scheme.onSurface.withValues(alpha: 0.62),
+          ),
+          title: Text(
+            uwuLabel(
+              isIOSPlatform
+                  ? 'Élő tevékenység (Live Activity)'
+                  : 'Élő tevékenység (Now Bar)',
+              enabled: uwuOn,
+            ),
+            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+          ),
+          subtitle: Text(
+            uwuLabel(
+              isIOSPlatform
+                  ? 'Aktuális óra és haladás megjelenítése a zárolási képernyőn és a Dynamic Island felületen.'
+                  : 'Csendes élő értesítés és Samsung Now Bar kapszula az aktuális óráról — felesleges mm:ss időzítő nélkül.',
+              enabled: uwuOn,
+            ),
             style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w800,
-              color: fgTextColor,
+              fontSize: 12,
+              color: scheme.onSurface.withValues(alpha: 0.68),
             ),
           ),
+          value: enabled,
+          onChanged: _toggling ? null : _toggleLiveActivity,
         ),
-      ],
-    );
-
-    final Widget samplePill;
-    if (realEnabled) {
-      samplePill = RealLiquidGlassSurface(
-        key: const ValueKey<String>('real-liquid-glass-preview-pill'),
-        prefs: prefs,
-        borderRadius: BorderRadius.circular(20),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-        bezelWidthOverride: 16.0,
-        refractionStrengthOverride: 16.5,
-        chromaticAberrationOverride: 0.28,
-        blurRadiusOverride: 8.5,
-        child: pillInner,
-      );
-    } else if (standardEnabled) {
-      samplePill = LiquidGlassSurface(
-        key: const ValueKey<String>('real-liquid-glass-preview-pill'),
-        prefs: prefs,
-        borderRadius: BorderRadius.circular(20),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-        child: pillInner,
-      );
-    } else {
-      samplePill = Container(
-        key: const ValueKey<String>('real-liquid-glass-preview-pill'),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: scheme.outlineVariant),
-        ),
-        child: pillInner,
-      );
-    }
-
-    return Container(
-      key: const ValueKey<String>('real-liquid-glass-preview'),
-      height: 112,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: theme.dividerColor.withValues(alpha: 0.55),
-          width: 1.0,
-        ),
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned(
-            left: -18,
-            top: -20,
-            child: Container(
-              width: 92,
-              height: 92,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    const Color(0xFF4DA3FF).withValues(alpha: 0.90),
-                    const Color(0xFF00BFA5).withValues(alpha: 0.35),
-                    Colors.transparent,
-                  ],
-                ),
+        const SizedBox(height: 8),
+        // Live compact preview capsule illustrating the clean Now Bar / Live Activity layout
+        AnimatedOpacity(
+          duration: const Duration(milliseconds: 200),
+          opacity: enabled ? 1.0 : 0.52,
+          child: Container(
+            key: const ValueKey<String>('appearance-live-activity-preview'),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? scheme.surfaceContainerHigh.withValues(alpha: 0.85)
+                  : scheme.surfaceContainerHighest.withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: enabled
+                    ? scheme.primary.withValues(alpha: 0.40)
+                    : theme.dividerColor.withValues(alpha: 0.45),
               ),
             ),
-          ),
-          Positioned(
-            right: -12,
-            bottom: -24,
-            child: Container(
-              width: 110,
-              height: 110,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    const Color(0xFFFF7043).withValues(alpha: 0.88),
-                    const Color(0xFFEC407A).withValues(alpha: 0.40),
-                    Colors.transparent,
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 24,
-            right: 24,
-            top: 10,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '5.00',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.5,
-                    color: const Color(0xFF38BDF8).withValues(alpha: 0.88),
-                  ),
+                Row(
+                  children: [
+                    Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        Icons.edit_rounded,
+                        size: 15,
+                        color: scheme.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            uwuLabel('3. Matematika', enabled: uwuOn),
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                          Text(
+                            uwuLabel(
+                              '214-es terem • 18 perc hátra',
+                              enabled: uwuOn,
+                            ),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurface.withValues(alpha: 0.70),
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '10:45-ig',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: OledTheme.semanticForeground(
+                            scheme.primary,
+                            theme.brightness,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                Text(
-                  '14:15',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.5,
-                    color: const Color(0xFFFBBF24).withValues(alpha: 0.90),
+                const SizedBox(height: 9),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: 0.62,
+                    minHeight: 4.5,
+                    backgroundColor: scheme.onSurface.withValues(alpha: 0.12),
+                    valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
                   ),
                 ),
               ],
             ),
           ),
-          Positioned(
-            left: 18,
-            right: 18,
-            bottom: 10,
-            child: Text(
-              'TINTA NAPLÓ • OPTIKA • A+',
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.clip,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 2.2,
-                color: (isDark ? Colors.white : const Color(0xFF1E293B))
-                    .withValues(alpha: 0.72),
+        ),
+        if (isAndroidPlatform && enabled && !_canPromote) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: const Color(0xFFF59E0B).withValues(alpha: 0.38),
               ),
             ),
-          ),
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              child: samplePill,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  uwuLabel(
+                    'A Samsung Now Bar / Élő értesítések megjelenítéséhez engedélyezd a "Valós idejű értesítések" opciót a rendszerbeállításokban.',
+                    enabled: uwuOn,
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 12,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                FilledButton.tonalIcon(
+                  onPressed: () => HomeWidgetSyncService.instance
+                      .openPromotedNotificationSettings(),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: Text(
+                    uwuLabel('Now Bar engedélyezése', enabled: uwuOn),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
-      ),
+        if (isAndroidPlatform && enabled) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: const ValueKey<String>(
+                'appearance-live-activity-refresh-btn',
+              ),
+              onPressed: _refreshing ? null : _refreshNow,
+              icon: _refreshing
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh_rounded, size: 16),
+              label: Text(
+                uwuLabel('Élő értesítés frissítése most', enabled: uwuOn),
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
+

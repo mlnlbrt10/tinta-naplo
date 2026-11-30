@@ -10,10 +10,21 @@ import 'package:kreta_api/kreta_api.dart';
 import '../services/token_storage_service.dart';
 import '../utils/uwu_helper.dart';
 
+/// Sanitizes nullable KRÉTA strings, collapsing `null`, whitespace, and
+/// literal `"null"` / `"undefined"` tokens to an empty string.
+String sanitizeKretaString(String? raw) {
+  if (raw == null) return '';
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  final lower = trimmed.toLowerCase();
+  if (lower == 'null' || lower == 'undefined') return '';
+  return trimmed;
+}
+
 /// Returns true if [lesson] is marked as cancelled (`Allapot.Nev == "elmaradt"`).
 bool isLessonCancelled(Lesson lesson) {
-  final stateName = lesson.state.name.toLowerCase().trim();
-  final stateDesc = lesson.state.description.toLowerCase().trim();
+  final stateName = sanitizeKretaString(lesson.state.name).toLowerCase();
+  final stateDesc = sanitizeKretaString(lesson.state.description).toLowerCase();
   return stateName == 'elmaradt' ||
       stateName.contains('elmarad') ||
       stateDesc.contains('elmarad');
@@ -22,6 +33,81 @@ bool isLessonCancelled(Lesson lesson) {
 /// Returns true if [lesson] is a synthesized placeholder for an inactive morning period.
 bool isInactivePlaceholderLesson(Lesson lesson) =>
     lesson.uid.startsWith('inactive_period_');
+
+/// Validates a substitute teacher name, rejecting null, empty, literal `"null"`,
+/// placeholder dashes, or a name identical to [originalTeacher].
+bool isValidSubstituteTeacherName(
+  String? substituteTeacher, {
+  String? originalTeacher,
+}) {
+  final cleanSub = sanitizeKretaString(substituteTeacher);
+  if (cleanSub.isEmpty) return false;
+  final lower = cleanSub.toLowerCase();
+  if (lower == 'n/a' || cleanSub == '-' || cleanSub == '—') {
+    return false;
+  }
+  final cleanOrig = sanitizeKretaString(originalTeacher);
+  if (cleanOrig.isNotEmpty && cleanOrig.toLowerCase() == lower) {
+    return false;
+  }
+  return true;
+}
+
+/// Returns the valid substitute teacher name for [lesson], or `null` when
+/// the lesson is cancelled, a placeholder, or has no valid distinct substitute.
+String? validSubstituteTeacherForLesson(Lesson lesson) {
+  if (isLessonCancelled(lesson) || isInactivePlaceholderLesson(lesson)) {
+    return null;
+  }
+  if (!isValidSubstituteTeacherName(
+    lesson.substituteTeacher,
+    originalTeacher: lesson.teacher,
+  )) {
+    return null;
+  }
+  return sanitizeKretaString(lesson.substituteTeacher);
+}
+
+/// Returns true if [lesson] is a real substitution:
+/// - NEVER cancelled or a free-period placeholder;
+/// - Either has a valid distinct substitute teacher name, OR carries an explicit
+///   KRÉTA substitution flag (`helyettes...`) alongside valid change details.
+bool isLessonSubstituted(Lesson lesson) {
+  if (isLessonCancelled(lesson) || isInactivePlaceholderLesson(lesson)) {
+    return false;
+  }
+  if (validSubstituteTeacherForLesson(lesson) != null) {
+    return true;
+  }
+  final stateName = sanitizeKretaString(lesson.state.name).toLowerCase();
+  final stateDesc = sanitizeKretaString(lesson.state.description).toLowerCase();
+  final hasExplicitFlag =
+      stateName.contains('helyettes') || stateDesc.contains('helyettes');
+  if (!hasExplicitFlag) return false;
+  final cleanRoom = sanitizeKretaString(lesson.roomName);
+  final cleanTheme = sanitizeKretaString(lesson.theme);
+  return cleanRoom.isNotEmpty || cleanTheme.isNotEmpty;
+}
+
+/// Deterministic 32-bit FNV-1a hex hash shared identically between Dart and Kotlin
+/// for deduplicating lesson substitution / cancellation change notifications.
+String fnv1a32Hex(String input) {
+  int hash = 0x811c9dc5;
+  for (final codeUnit in input.codeUnits) {
+    hash ^= codeUnit & 0xff;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
+  return hash.toRadixString(16).padLeft(8, '0');
+}
+
+/// Computes a stable change hash for [lesson] based on its sanitized substitute
+/// teacher, room, and state metadata.
+String computeLessonChangeHash(Lesson lesson) {
+  final sub = validSubstituteTeacherForLesson(lesson)?.toLowerCase() ?? '';
+  final room = sanitizeKretaString(lesson.roomName).toLowerCase();
+  final stateName = sanitizeKretaString(lesson.state.name).toLowerCase();
+  return fnv1a32Hex('$sub|$room|$stateName');
+}
 
 /// Active countdown state for a period number badge on today's schedule.
 enum PeriodCountdownPhase {

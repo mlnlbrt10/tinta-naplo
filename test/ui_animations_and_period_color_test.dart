@@ -954,7 +954,7 @@ void main() {
             );
         expect(noBlueGlowBorder, isFalse);
 
-        // Cancelled period 2 & substituted period 3 keep restrained semantic tints
+        // Cancelled period 2 & substituted period 3 keep restrained high-contrast semantic tints
         final badge2Deco = tester
             .widget<Container>(
               find
@@ -965,7 +965,10 @@ void main() {
         expect(badge2Deco.shape, BoxShape.circle);
         expect(
           badge2Deco.color,
-          const Color(0xFFEF5350).withValues(alpha: 0.14),
+          OledTheme.semanticForeground(
+            const Color(0xFFEF5350),
+            Brightness.dark,
+          ).withValues(alpha: 0.14),
         );
 
         final badge3Deco = tester
@@ -978,7 +981,10 @@ void main() {
         expect(badge3Deco.shape, BoxShape.circle);
         expect(
           badge3Deco.color,
-          const Color(0xFFF59E0B).withValues(alpha: 0.14),
+          OledTheme.semanticForeground(
+            const Color(0xFFF59E0B),
+            Brightness.dark,
+          ).withValues(alpha: 0.14),
         );
 
         // Switching the active theme accent reactively updates the circular lesson badge & modal badge
@@ -1025,7 +1031,7 @@ void main() {
         expect(modalBadgeDeco.shape, BoxShape.circle);
         expect(
           modalBadgeDeco.color,
-          updatedScheme.primary.withValues(alpha: 0.16),
+          OledTheme.semanticBadgeBg(updatedScheme.primary, Brightness.dark),
         );
 
         themeProvider.dispose();

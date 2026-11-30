@@ -6,7 +6,8 @@ import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
-import 'real_liquid_glass_surface.dart';
+import 'christmas_snow_overlay.dart';
+import 'liquid_glass_lens.dart';
 
 /// Backwards-compatible alias for [SoftGlassCard].
 typedef GlassCard = SoftGlassCard;
@@ -16,22 +17,21 @@ typedef GlassCard = SoftGlassCard;
 bool resolveLiquidGlassEnabled([UserProfilePrefs? prefs]) {
   if (isIOSPlatform) return true;
   if (prefs != null) {
-    final effective = prefs.effectiveForPlatform();
-    return effective.liquidGlassEnabled || effective.realLiquidGlassEnabled;
+    return prefs.effectiveForPlatform().liquidGlassEnabled;
   }
-  return UserProfilePrefs.activeLiquidGlassEnabled ||
-      UserProfilePrefs.activeRealLiquidGlassEnabled;
+  return UserProfilePrefs.activeLiquidGlassEnabled;
 }
 
-/// Resolves whether the experimental Android GLSL optical shader "Real Liquid
-/// Glass" rendering mode is active. Strictly `false` on iOS so iOS retains its
-/// locked native Liquid Glass setup.
-bool resolveRealLiquidGlassEnabled([UserProfilePrefs? prefs]) {
-  if (isIOSPlatform) return false;
+/// Resolves whether tactile Liquid Glass bubble spring/droplet physics are
+/// active (either via full Liquid Glass mode OR via the Material 3 physics-only
+/// toggle).
+bool resolveBubblePhysicsEnabled([UserProfilePrefs? prefs]) {
+  if (isIOSPlatform) return true;
   if (prefs != null) {
-    return prefs.effectiveForPlatform().realLiquidGlassEnabled;
+    return prefs.effectiveForPlatform().effectiveBubblePhysicsEnabled;
   }
-  return UserProfilePrefs.activeRealLiquidGlassEnabled;
+  return UserProfilePrefs.activeLiquidGlassBubblePhysicsEnabled ||
+      UserProfilePrefs.activeLiquidGlassEnabled;
 }
 
 /// Backwards-compatible alias for [resolveLiquidGlassEnabled].
@@ -117,7 +117,6 @@ class LiquidGlassSurface extends StatelessWidget {
         prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
     final skin = effectivePrefs?.customSkinConfig ?? UserProfilePrefs.activeCustomSkin;
     final liquidGlassEnabled = resolveLiquidGlassEnabled(effectivePrefs);
-    final realLiquidGlassEnabled = resolveRealLiquidGlassEnabled(effectivePrefs);
     final effectiveRadius = (skin.enabled &&
             skin.cardRadius != null &&
             borderRadius.topLeft.x >= 16.0)
@@ -147,24 +146,6 @@ class LiquidGlassSurface extends StatelessWidget {
             child: rawContent,
           )
         : rawContent;
-
-    if (realLiquidGlassEnabled) {
-      return RealLiquidGlassSurface(
-        prefs: effectivePrefs,
-        borderRadius: effectiveRadius,
-        padding: padding,
-        tintColor: glassTintColor ??
-            (highContrastExpanded ? effectiveSolidColor : null) ??
-            (skin.enabled && skin.surface != null ? skin.surface : null),
-        border: border,
-        boxShadow: boxShadow,
-        isDockStyle: isDockStyle,
-        compactOptics: isDockStyle,
-        highContrast: highContrastExpanded && !isDockStyle,
-        contentOpacityAnimation: contentOpacityAnimation,
-        child: rawContent,
-      );
-    }
 
     if (!liquidGlassEnabled || (highContrastExpanded && !isDockStyle)) {
       final resolvedBorder = border ??
@@ -258,7 +239,38 @@ class LiquidGlassSurface extends StatelessWidget {
           : _scaleBoxBorderAlpha(specularBorder, t);
 
       final Widget glassContent;
-      if (isDockStyle) {
+      final useRealShaderDock = isDockStyle &&
+          LiquidGlassShaderManager.isRealGlassActive(effectivePrefs);
+      if (useRealShaderDock) {
+        glassContent = Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: LiquidGlassLens(
+                  borderRadius: effectiveRadius,
+                  refractionHeight: 20.0,
+                  refractionStrength: 12.0,
+                  dispersion: 1.2,
+                  zoom: 1.0,
+                  vibrancy: 1.14,
+                  blurSigma: 6.0,
+                  fallbackBlurSigma: animatedSigma,
+                  tintColor: isDark
+                      ? const Color(0xFF121620).withValues(alpha: 0.14)
+                      : Colors.white.withValues(alpha: 0.28),
+                  highlightIntensity: 0.55,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+            Padding(
+              padding: padding,
+              child: innerChild,
+            ),
+          ],
+        );
+      } else if (isDockStyle) {
         // Keep the BackdropFilter blur clipped inside the rounded dock capsule
         // while allowing child liquid bubbles to overscroll past left/right ends.
         glassContent = Stack(
@@ -512,6 +524,7 @@ class SoftGlassCard extends StatelessWidget {
   final BoxBorder? border;
   final Color? borderColor;
   final bool isExpanded;
+  final bool enableSnowCap;
 
   const SoftGlassCard({
     super.key,
@@ -523,6 +536,7 @@ class SoftGlassCard extends StatelessWidget {
     this.border,
     this.borderColor,
     this.isExpanded = false,
+    this.enableSnowCap = true,
   });
 
   @override
@@ -569,37 +583,18 @@ class SoftGlassCard extends StatelessWidget {
       child: themedChild,
     );
 
-    if (resolveRealLiquidGlassEnabled(activePrefs) && !isExpanded) {
-      final opacityScale = (skin.enabled && skin.cardOpacity != null)
-          ? skin.cardOpacity!.clamp(0.0, 1.0)
-          : activePrefs.cardOpacity.clamp(0.0, 1.0);
-      final Color? resolvedTint = color ??
-          (skin.enabled && skin.surface != null
-              ? skin.surface!
-              : (hasStudioOrCustomBackdrop ? contrast.cardFill : null));
-      return RealLiquidGlassSurface(
-        prefs: activePrefs,
+    Widget maybeWrapSnowCap(Widget cardWidget) {
+      if (!enableSnowCap ||
+          !activePrefs.christmasModeEnabled ||
+          activePrefs.minimalistModeEnabled ||
+          SnowAccumulatingCard.isInsideSnowCard(context) ||
+          ChristmasSnowOverlay.maybeControllerOf(context) == null) {
+        return cardWidget;
+      }
+      return SnowAccumulatingCard(
+        enabled: true,
         borderRadius: effectiveRadius,
-        padding: padding,
-        tintColor: resolvedTint,
-        border: border ??
-            (skin.enabled && skin.borderColor != null
-                ? Border.all(
-                    color: skin.borderColor!,
-                    width: effectiveBorderWidth,
-                  )
-                : null),
-        opacityScale: opacityScale,
-        boxShadow: !isDark
-            ? [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 14,
-                  offset: const Offset(0, 4),
-                ),
-              ]
-            : null,
-        child: contentChild,
+        child: cardWidget,
       );
     }
 
@@ -621,24 +616,26 @@ class SoftGlassCard extends StatelessWidget {
                   ? Border.all(color: borderColor!, width: effectiveBorderWidth)
                   : null))
           : borderSide;
-      return RepaintBoundary(
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: baseSolid,
-            borderRadius: effectiveRadius,
-            border: effectiveFlatBorder,
-            boxShadow: !isDark
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.04),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                : null,
+      return maybeWrapSnowCap(
+        RepaintBoundary(
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: baseSolid,
+              borderRadius: effectiveRadius,
+              border: effectiveFlatBorder,
+              boxShadow: !isDark
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.04),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: contentChild,
           ),
-          child: contentChild,
         ),
       );
     }
@@ -662,15 +659,17 @@ class SoftGlassCard extends StatelessWidget {
           : (hasStudioOrCustomBackdrop
               ? (color ?? contrast.cardFill.withValues(alpha: 0.95))
               : (color ?? scheme.surfaceContainerHigh).withValues(alpha: 0.96));
-      return RepaintBoundary(
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: expandedFill,
-            borderRadius: effectiveRadius,
-            border: glassBorder,
+      return maybeWrapSnowCap(
+        RepaintBoundary(
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: expandedFill,
+              borderRadius: effectiveRadius,
+              border: glassBorder,
+            ),
+            child: contentChild,
           ),
-          child: contentChild,
         ),
       );
     }
@@ -790,24 +789,26 @@ class SoftGlassCard extends StatelessWidget {
     );
 
     if (!isDark) {
-      return RepaintBoundary(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: effectiveRadius,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.04),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
+      return maybeWrapSnowCap(
+        RepaintBoundary(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: effectiveRadius,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: glassCard,
           ),
-          child: glassCard,
         ),
       );
     }
 
-    return RepaintBoundary(child: glassCard);
+    return maybeWrapSnowCap(RepaintBoundary(child: glassCard));
   }
 }
 

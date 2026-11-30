@@ -13,7 +13,7 @@ import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
 import '../utils/platform_support.dart';
 import 'animated_backdrops.dart';
-import 'real_liquid_glass_surface.dart';
+import 'liquid_glass_lens.dart';
 
 /// Solid Material 3 tonal indicator pill rendered inside segmented bars and
 /// the bottom navigation dock when Liquid Glass mode is disabled.
@@ -42,12 +42,14 @@ class _LiquidPillMotionScope extends InheritedWidget {
   final LiquidGlassMode mode;
   final double rippleProgress;
   final Offset rippleOrigin;
+  final double motionFactor;
 
   const _LiquidPillMotionScope({
     required this.highlightBias,
     this.mode = LiquidGlassMode.classicFrost,
     this.rippleProgress = 0.0,
     this.rippleOrigin = const Offset(0.5, 0.5),
+    this.motionFactor = 0.0,
     required super.child,
   });
 
@@ -64,7 +66,8 @@ class _LiquidPillMotionScope extends InheritedWidget {
       oldWidget.highlightBias != highlightBias ||
       oldWidget.mode != mode ||
       oldWidget.rippleProgress != rippleProgress ||
-      oldWidget.rippleOrigin != rippleOrigin;
+      oldWidget.rippleOrigin != rippleOrigin ||
+      oldWidget.motionFactor != motionFactor;
 }
 
 /// Shared lively underdamped liquid spring parameters (`dampingRatio ~ 0.64`)
@@ -283,7 +286,6 @@ class LiquidGlassPillSurface extends StatelessWidget {
   final bool solidBase;
   final Offset highlightBias;
   final LiquidGlassMode? mode;
-  final bool? realLiquidGlassEnabled;
 
   const LiquidGlassPillSurface({
     super.key,
@@ -293,7 +295,6 @@ class LiquidGlassPillSurface extends StatelessWidget {
     this.solidBase = false,
     this.highlightBias = Offset.zero,
     this.mode,
-    this.realLiquidGlassEnabled,
   });
 
   @override
@@ -302,7 +303,6 @@ class LiquidGlassPillSurface extends StatelessWidget {
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final motionScope = _LiquidPillMotionScope.maybeOf(context);
-    final settingsPrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
     final effectiveMode = mode ?? _LiquidPillMotionScope.modeOf(context);
     final baseColor = accentColor ?? scheme.primary;
     final t = pressProgress.clamp(0.0, 1.0);
@@ -310,11 +310,6 @@ class LiquidGlassPillSurface extends StatelessWidget {
         highlightBias != Offset.zero ? highlightBias : (motionScope?.highlightBias ?? Offset.zero);
     final bx = resolvedBias.dx.clamp(-1.0, 1.0);
     final by = resolvedBias.dy.clamp(-1.0, 1.0);
-    final useRealShaderPill = !isIOSPlatform &&
-        !solidBase &&
-        (realLiquidGlassEnabled ??
-            settingsPrefs?.realLiquidGlassEnabled ??
-            UserProfilePrefs.activeRealLiquidGlassEnabled);
 
     final Color uniformTint;
     final double rimStrokeWidth;
@@ -371,98 +366,89 @@ class LiquidGlassPillSurface extends StatelessWidget {
       }
     }
 
-    if (useRealShaderPill) {
-      final rimPainter = LiquidGlassRimPainter(
+    final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
+    if (!solidBase &&
+        LiquidGlassShaderManager.isRealGlassActive(effectivePrefs)) {
+      final activeT = math.max(t, motionScope?.motionFactor ?? 0.0).clamp(0.0, 1.0);
+      // Local-space sliding glass droplet:
+      // Idle = uZoom 1.0 (zero text ghosting) + flat interior + subtle specular rim;
+      // Dragging/pressed = crisp 1.08x droplet magnification + rim refraction.
+      final dropletTint = isDark
+          ? Colors.white.withValues(alpha: lerpDouble(0.14, 0.08, activeT)!)
+          : Color.lerp(baseColor, Colors.white, 0.72)!
+              .withValues(alpha: lerpDouble(0.24, 0.14, activeT)!);
+      return LiquidGlassLens(
         borderRadius: borderRadius,
-        strokeWidth: rimStrokeWidth,
-        pressProgress: t,
-        highlightBias: Offset(bx, by),
-        isDark: isDark,
-        mode: effectiveMode,
-        rippleProgress: motionScope?.rippleProgress ?? 0.0,
-        rippleOrigin: motionScope?.rippleOrigin ?? const Offset(0.5, 0.5),
-        lightBiasListenable: BackdropMotionCoordinator.lightBiasNotifier,
-      );
-      return RealLiquidGlassSurface(
-        prefs: settingsPrefs,
-        borderRadius: borderRadius,
-        tintColor: uniformTint,
-        opacityScale: (0.28 + 0.24 * t).clamp(0.28, 0.54),
-        compactOptics: true,
-        bezelWidthOverride: 10.0,
-        refractionStrengthOverride: 11.0 + 4.5 * t,
-        blurRadiusOverride: 3.5,
-        modeOverride: effectiveMode,
-        interactiveHighlight: false,
+        isDropletLens: true,
+        refractionHeight: lerpDouble(7.0, 11.0, activeT)!,
+        refractionStrength: lerpDouble(10.0, 18.0, activeT)!,
+        dispersion: lerpDouble(0.8, 2.0, activeT)!,
+        zoom: lerpDouble(1.0, 1.08, activeT)!,
+        vibrancy: lerpDouble(1.10, 1.16, activeT)!,
+        blurSigma: 0.25,
+        fallbackBlurSigma: 0.25,
+        tintColor: dropletTint,
+        highlightIntensity: lerpDouble(0.55, 0.75, activeT)!,
         boxShadow: [
           BoxShadow(
-            color: (effectiveMode == LiquidGlassMode.smokedObsidian
-                    ? Colors.black
-                    : baseColor)
-                .withValues(
-              alpha: lerpDouble(
-                isDark ? 0.16 : 0.10,
-                isDark ? 0.36 : 0.24,
-                t,
-              )!,
+            color: Colors.black.withValues(
+              alpha: lerpDouble(isDark ? 0.14 : 0.06, isDark ? 0.24 : 0.12, activeT)!,
             ),
-            blurRadius: lerpDouble(8.0, 18.0, t)!,
-            spreadRadius: lerpDouble(0.0, 1.0, t)!,
-            offset: Offset(bx * 2.0, lerpDouble(2.0, 3.0, t)! + by * 2.0),
+            blurRadius: lerpDouble(6.0, 14.0, activeT)!,
+            offset: Offset(bx * 1.5, lerpDouble(2.0, 3.5, activeT)! + by * 1.5),
           ),
         ],
-        child: CustomPaint(
-          painter: rimPainter,
-          child: const SizedBox.expand(),
-        ),
+        child: const SizedBox.expand(),
       );
     }
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: uniformTint,
-        borderRadius: borderRadius,
-        boxShadow: [
-          BoxShadow(
-            color: (effectiveMode == LiquidGlassMode.smokedObsidian
-                    ? Colors.black
-                    : baseColor)
-                .withValues(
-              alpha: lerpDouble(
-                isDark ? 0.16 : 0.10,
-                isDark ? 0.36 : 0.24,
-                t,
-              )!,
-            ),
-            blurRadius: lerpDouble(8.0, 18.0, t)!,
-            spreadRadius: lerpDouble(0.0, 1.0, t)!,
-            offset: Offset(bx * 2.0, lerpDouble(2.0, 3.0, t)! + by * 2.0),
-          ),
-          if (t > 0.02)
-            BoxShadow(
-              color: Colors.white.withValues(
-                alpha: (isDark ? 0.14 : 0.24) * t,
-              ),
-              blurRadius: 10.0 * t,
-              spreadRadius: -1.0,
-              offset: Offset(bx * 1.5, by * 2.0),
-            ),
-        ],
-      ),
-      child: CustomPaint(
-        painter: LiquidGlassRimPainter(
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: uniformTint,
           borderRadius: borderRadius,
-          strokeWidth: rimStrokeWidth,
-          pressProgress: t,
-          highlightBias: Offset(bx, by),
-          isDark: isDark,
-          mode: effectiveMode,
-          rippleProgress: motionScope?.rippleProgress ?? 0.0,
-          rippleOrigin: motionScope?.rippleOrigin ?? const Offset(0.5, 0.5),
-          lightBiasListenable:
-              solidBase ? null : BackdropMotionCoordinator.lightBiasNotifier,
+          boxShadow: [
+            BoxShadow(
+              color: (effectiveMode == LiquidGlassMode.smokedObsidian
+                      ? Colors.black
+                      : baseColor)
+                  .withValues(
+                alpha: lerpDouble(
+                  isDark ? 0.16 : 0.10,
+                  isDark ? 0.36 : 0.24,
+                  t,
+                )!,
+              ),
+              blurRadius: lerpDouble(8.0, 18.0, t)!,
+              spreadRadius: lerpDouble(0.0, 1.0, t)!,
+              offset: Offset(bx * 2.0, lerpDouble(2.0, 3.0, t)! + by * 2.0),
+            ),
+            if (t > 0.02)
+              BoxShadow(
+                color: Colors.white.withValues(
+                  alpha: (isDark ? 0.14 : 0.24) * t,
+                ),
+                blurRadius: 10.0 * t,
+                spreadRadius: -1.0,
+                offset: Offset(bx * 1.5, by * 2.0),
+              ),
+          ],
         ),
-        child: const SizedBox.expand(),
+        child: CustomPaint(
+          painter: LiquidGlassRimPainter(
+            borderRadius: borderRadius,
+            strokeWidth: rimStrokeWidth,
+            pressProgress: t,
+            highlightBias: Offset(bx, by),
+            isDark: isDark,
+            mode: effectiveMode,
+            rippleProgress: motionScope?.rippleProgress ?? 0.0,
+            rippleOrigin: motionScope?.rippleOrigin ?? const Offset(0.5, 0.5),
+            lightBiasListenable:
+                solidBase ? null : BackdropMotionCoordinator.lightBiasNotifier,
+          ),
+          child: const SizedBox.expand(),
+        ),
       ),
     );
   }
@@ -1581,13 +1567,25 @@ mixin _LiquidGlassTrackMixin<T extends StatefulWidget> on State<T> {
   SettingsProvider? _settingsProvider;
 
   bool? get explicitLiquidGlassEnabled;
+  bool? get explicitBubblePhysicsEnabled => null;
   LiquidGlassMode? get explicitLiquidGlassMode => null;
   _LiquidInteractivePhysics get trackPhysics;
 
+  /// Controls the visual glass surface (`LiquidGlassPillSurface` vs opaque
+  /// `Material3TonalPillSurface`) and Material 3 color palette.
   bool get resolvedLiquidGlassEnabled =>
       explicitLiquidGlassEnabled ??
       _settingsProvider?.prefs.liquidGlassEnabled ??
       true;
+
+  /// Controls tactile spring/droplet bubble press & drag physics. Active when
+  /// full Liquid Glass is enabled OR when the Material 3 physics-only toggle
+  /// (`liquidGlassBubblePhysicsEnabled`) is enabled.
+  bool get resolvedBubblePhysicsEnabled =>
+      explicitBubblePhysicsEnabled ??
+      (resolvedLiquidGlassEnabled ||
+          (_settingsProvider?.prefs.liquidGlassBubblePhysicsEnabled ??
+              UserProfilePrefs.activeLiquidGlassBubblePhysicsEnabled));
 
   LiquidGlassMode get resolvedLiquidGlassMode =>
       explicitLiquidGlassMode ??
@@ -1595,11 +1593,11 @@ mixin _LiquidGlassTrackMixin<T extends StatefulWidget> on State<T> {
       UserProfilePrefs.activeLiquidGlassMode;
 
   void syncLiquidGlassMode({bool notify = false}) {
-    final enabled = resolvedLiquidGlassEnabled;
+    final bubblePhysics = resolvedBubblePhysicsEnabled;
     final mode = resolvedLiquidGlassMode;
-    final changed = trackPhysics.liquidGlassEnabled != enabled ||
+    final changed = trackPhysics.liquidGlassEnabled != bubblePhysics ||
         trackPhysics.liquidGlassMode != mode;
-    trackPhysics.setLiquidGlassEnabled(enabled);
+    trackPhysics.setLiquidGlassEnabled(bubblePhysics);
     trackPhysics.setLiquidGlassMode(mode);
     if (changed && notify && mounted) {
       setState(() {});
@@ -1644,6 +1642,7 @@ class LiquidSpringPillTrack extends StatefulWidget {
   final ValueChanged<int>? onSelected;
   final double pressScale;
   final bool? liquidGlassEnabled;
+  final bool? bubblePhysicsEnabled;
   final Widget Function(BuildContext context, double velocity) pillBuilder;
   final Widget Function(
     BuildContext context,
@@ -1670,6 +1669,7 @@ class LiquidSpringPillTrack extends StatefulWidget {
     this.onSelected,
     this.pressScale = 1.12,
     this.liquidGlassEnabled,
+    this.bubblePhysicsEnabled,
     required this.pillBuilder,
     this.interactivePillBuilder,
     required this.itemBuilder,
@@ -1687,15 +1687,21 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
   bool? get explicitLiquidGlassEnabled => widget.liquidGlassEnabled;
 
   @override
+  bool? get explicitBubblePhysicsEnabled => widget.bubblePhysicsEnabled;
+
+  @override
   _LiquidInteractivePhysics get trackPhysics => _physics;
 
   @override
   void initState() {
     super.initState();
+    final initialPhysics = widget.bubblePhysicsEnabled ??
+        ((widget.liquidGlassEnabled ?? true) ||
+            UserProfilePrefs.activeLiquidGlassBubblePhysicsEnabled);
     _physics = _LiquidInteractivePhysics(
       vsync: this,
       initialIndex: widget.selectedIndex,
-      liquidGlassEnabled: widget.liquidGlassEnabled ?? true,
+      liquidGlassEnabled: initialPhysics,
       onScheduleUpdate: () {
         if (mounted) setState(() {});
       },
@@ -1741,7 +1747,7 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
   @override
   Widget build(BuildContext context) {
     final topOffset = (widget.height - widget.pillHeight) / 2;
-    final liquidGlass = resolvedLiquidGlassEnabled;
+    final bubblePhysics = resolvedBubblePhysicsEnabled;
 
     return SizedBox(
       height: widget.height,
@@ -1762,13 +1768,23 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
             child: AnimatedBuilder(
               animation: _physics.listenable,
               builder: (context, _) {
+                final effectivePrefs =
+                    AppProvidersScope.maybeOf(context)?.settings.prefs;
+                final isRealGlass = resolvedLiquidGlassEnabled &&
+                    LiquidGlassShaderManager.isRealGlassActive(effectivePrefs);
                 final pos = _physics.pillAnim.value;
-                final offsetY = liquidGlass ? _physics.offsetYAnim.value : 0.0;
-                final pressT = liquidGlass ? _physics.pressProgress : 0.0;
-                final vel = liquidGlass ? _physics.currentVelocity : 0.0;
+                final offsetY =
+                    bubblePhysics ? _physics.offsetYAnim.value : 0.0;
+                final pressT = bubblePhysics ? _physics.pressProgress : 0.0;
+                final vel = bubblePhysics ? _physics.currentVelocity : 0.0;
+                final motionFactor =
+                    (vel.abs() * 0.24).clamp(0.0, 1.0);
+                final effectivePressScale = isRealGlass
+                    ? math.max(widget.pressScale, 1.12)
+                    : (bubblePhysics ? widget.pressScale : 1.0);
                 final dropletTransform = _physics.buildDropletTransform(
                   pos: pos,
-                  pressScale: liquidGlass ? widget.pressScale : 1.0,
+                  pressScale: effectivePressScale,
                   pressProgress: pressT,
                 );
                 final highlightBias = _physics.buildHighlightBias(pos: pos);
@@ -1777,57 +1793,66 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
                   topOffset: topOffset + offsetY,
                 );
 
+                final Widget pillOverlay = Positioned(
+                  left: pillRect.left,
+                  top: pillRect.top,
+                  width: pillRect.width,
+                  height: pillRect.height,
+                  child: IgnorePointer(
+                    child: Transform(
+                      transform: dropletTransform,
+                      alignment: Alignment.center,
+                      child: _LiquidPillMotionScope(
+                        highlightBias: highlightBias,
+                        mode: resolvedLiquidGlassMode,
+                        rippleProgress: _physics.rippleAnim.value,
+                        rippleOrigin: _physics.rippleOrigin,
+                        motionFactor: motionFactor,
+                        child: widget.interactivePillBuilder != null
+                            ? widget.interactivePillBuilder!(
+                                context,
+                                vel,
+                                pressT,
+                              )
+                            : widget.pillBuilder(context, vel),
+                      ),
+                    ),
+                  ),
+                );
+
+                final Widget itemsRow = Row(
+                  children: List.generate(widget.itemCount, (idx) {
+                    final activeProgress = (1.0 - (pos - idx).abs())
+                        .clamp(0.0, 1.0);
+                    return Expanded(
+                      child: widget.itemBuilder(context, idx, activeProgress),
+                    );
+                  }),
+                );
+
+                // CRITICAL LAYERING FOR REAL LIQUID GLASS (Kyant0 LiquidBottomTabs 1:1):
+                // Render tab icons UNDERNEATH the optical droplet so the droplet's
+                // BackdropFilter refracts, magnifies, and disperses the icons AND
+                // scrolling content behind the bar!
                 final stack = Stack(
                   alignment: Alignment.center,
                   clipBehavior:
-                      liquidGlass ? widget.clipBehavior : Clip.hardEdge,
-                  children: [
-                    Positioned(
-                      left: pillRect.left,
-                      top: pillRect.top,
-                      width: pillRect.width,
-                      height: pillRect.height,
-                      child: IgnorePointer(
-                        child: Transform(
-                          transform: dropletTransform,
-                          alignment: Alignment.center,
-                          child: _LiquidPillMotionScope(
-                            highlightBias: highlightBias,
-                            mode: resolvedLiquidGlassMode,
-                            rippleProgress: _physics.rippleAnim.value,
-                            rippleOrigin: _physics.rippleOrigin,
-                            child: widget.interactivePillBuilder != null
-                                ? widget.interactivePillBuilder!(
-                                    context,
-                                    vel,
-                                    pressT,
-                                  )
-                                : widget.pillBuilder(context, vel),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Row(
-                      children: List.generate(widget.itemCount, (idx) {
-                        final activeProgress = (1.0 - (pos - idx).abs())
-                            .clamp(0.0, 1.0);
-                        return Expanded(
-                          child: widget.itemBuilder(context, idx, activeProgress),
-                        );
-                      }),
-                    ),
-                  ],
+                      bubblePhysics ? widget.clipBehavior : Clip.hardEdge,
+                  children: isRealGlass
+                      ? <Widget>[itemsRow, pillOverlay]
+                      : <Widget>[pillOverlay, itemsRow],
                 );
 
                 if (widget.clipBorderRadius != null) {
-                  return RepaintBoundary(
-                    child: ClipRRect(
-                      borderRadius: widget.clipBorderRadius!,
-                      child: stack,
-                    ),
+                  final clipped = ClipRRect(
+                    borderRadius: widget.clipBorderRadius!,
+                    child: stack,
                   );
+                  return isRealGlass
+                      ? clipped
+                      : RepaintBoundary(child: clipped);
                 }
-                return RepaintBoundary(child: stack);
+                return isRealGlass ? stack : RepaintBoundary(child: stack);
               },
             ),
           );
@@ -1875,6 +1900,7 @@ class LiquidBubbleTabBar extends StatefulWidget {
   final bool ignorePageController;
   final bool equalFlex;
   final bool? liquidGlassEnabled;
+  final bool? bubblePhysicsEnabled;
 
   const LiquidBubbleTabBar({
     super.key,
@@ -1891,6 +1917,7 @@ class LiquidBubbleTabBar extends StatefulWidget {
     this.ignorePageController = false,
     this.equalFlex = false,
     this.liquidGlassEnabled,
+    this.bubblePhysicsEnabled,
   });
 
   @override
@@ -1905,6 +1932,9 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
   bool? get explicitLiquidGlassEnabled => widget.liquidGlassEnabled;
 
   @override
+  bool? get explicitBubblePhysicsEnabled => widget.bubblePhysicsEnabled;
+
+  @override
   _LiquidInteractivePhysics get trackPhysics => _physics;
 
   static int _flexForItem(LiquidBubbleTabItem item) {
@@ -1917,10 +1947,13 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
   @override
   void initState() {
     super.initState();
+    final initialPhysics = widget.bubblePhysicsEnabled ??
+        ((widget.liquidGlassEnabled ?? true) ||
+            UserProfilePrefs.activeLiquidGlassBubblePhysicsEnabled);
     _physics = _LiquidInteractivePhysics(
       vsync: this,
       initialIndex: widget.selectedIndex,
-      liquidGlassEnabled: widget.liquidGlassEnabled ?? true,
+      liquidGlassEnabled: initialPhysics,
       onScheduleUpdate: () {
         if (mounted) setState(() {});
       },
@@ -1975,6 +2008,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final liquidGlass = resolvedLiquidGlassEnabled;
+    final bubblePhysics = resolvedBubblePhysicsEnabled;
     final activeTextColor = liquidGlass
         ? (isDark
             ? Colors.white
@@ -1990,40 +2024,81 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
         : [for (final item in widget.items) _flexForItem(item)];
     final pillHeight = math.max(24.0, widget.height - 8.0);
 
+    final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
+    final useRealShaderTrack = liquidGlass &&
+        LiquidGlassShaderManager.isRealGlassActive(effectivePrefs);
+
+    Widget wrapTrackShell(Widget trackChild) {
+      if (useRealShaderTrack) {
+        return SizedBox(
+          height: widget.height,
+          child: Stack(
+            clipBehavior: bubblePhysics ? Clip.none : Clip.hardEdge,
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: LiquidGlassLens(
+                    borderRadius: BorderRadius.circular(999),
+                    refractionHeight: 16.0,
+                    refractionStrength: 11.0,
+                    dispersion: 1.2,
+                    zoom: 1.0,
+                    vibrancy: 1.12,
+                    blurSigma: 6.0,
+                    fallbackBlurSigma: 10.0,
+                    tintColor: isDark
+                        ? const Color(0xFF141822).withValues(alpha: 0.14)
+                        : Colors.white.withValues(alpha: 0.28),
+                    highlightIntensity: 0.55,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(3),
+                child: trackChild,
+              ),
+            ],
+          ),
+        );
+      }
+      return Container(
+        height: widget.height,
+        clipBehavior: bubblePhysics ? Clip.none : Clip.hardEdge,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: liquidGlass
+              ? (isDark
+                  ? scheme.surfaceContainerHigh.withValues(alpha: 0.72)
+                  : Colors.white.withValues(alpha: 0.88))
+              : (isDark ? scheme.surfaceContainer : scheme.surfaceContainer),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: liquidGlass
+                ? (isDark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.black.withValues(alpha: 0.06))
+                : scheme.outlineVariant,
+          ),
+          boxShadow: !isDark
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : null,
+        ),
+        child: trackChild,
+      );
+    }
+
     return RepaintBoundary(
       child: Padding(
         padding: widget.padding,
-        child: Container(
-          height: widget.height,
-          clipBehavior: liquidGlass ? Clip.none : Clip.hardEdge,
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: liquidGlass
-                ? (isDark
-                    ? scheme.surfaceContainerHigh.withValues(alpha: 0.72)
-                    : Colors.white.withValues(alpha: 0.88))
-                : (isDark
-                    ? scheme.surfaceContainer
-                    : scheme.surfaceContainer),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: liquidGlass
-                  ? (isDark
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.black.withValues(alpha: 0.06))
-                  : scheme.outlineVariant,
-            ),
-            boxShadow: !isDark
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.04),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ]
-                : null,
-          ),
-          child: LayoutBuilder(
+        child: wrapTrackShell(
+          LayoutBuilder(
             builder: (context, constraints) {
               _physics.slotRects = _LiquidInteractivePhysics.buildSlotRects(
                 totalWidth: constraints.maxWidth,
@@ -2040,11 +2115,16 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                   builder: (context, _) {
                     final pos = _physics.pillAnim.value;
                     final offsetY =
-                        liquidGlass ? _physics.offsetYAnim.value : 0.0;
-                    final pressT = liquidGlass ? _physics.pressProgress : 0.0;
+                        bubblePhysics ? _physics.offsetYAnim.value : 0.0;
+                    final pressT = bubblePhysics ? _physics.pressProgress : 0.0;
+                    final vel = bubblePhysics ? _physics.currentVelocity : 0.0;
+                    final motionFactor = (vel.abs() * 0.24).clamp(0.0, 1.0);
+                    final effectivePressScale = useRealShaderTrack
+                        ? math.max(widget.pressScale, 1.12)
+                        : (bubblePhysics ? widget.pressScale : 1.0);
                     final dropletTransform = _physics.buildDropletTransform(
                       pos: pos,
-                      pressScale: liquidGlass ? widget.pressScale : 1.0,
+                      pressScale: effectivePressScale,
                       pressProgress: pressT,
                     );
                     final highlightBias = _physics.buildHighlightBias(pos: pos);
@@ -2056,158 +2136,158 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       widget.selectedIndex,
                     );
 
-                    return Stack(
-                      clipBehavior: liquidGlass ? Clip.none : Clip.hardEdge,
-                      alignment: Alignment.centerLeft,
-                      children: [
-                        Positioned(
-                          left: pillRect.left,
-                          top: pillRect.top,
-                          width: pillRect.width,
-                          height: pillRect.height,
-                          child: IgnorePointer(
-                            child: Transform(
-                              transform: dropletTransform,
+                    final Widget pillWidget = Positioned(
+                      left: pillRect.left,
+                      top: pillRect.top,
+                      width: pillRect.width,
+                      height: pillRect.height,
+                      child: IgnorePointer(
+                        child: Transform(
+                          transform: dropletTransform,
+                          alignment: Alignment.center,
+                          child: _LiquidPillMotionScope(
+                            highlightBias: highlightBias,
+                            mode: resolvedLiquidGlassMode,
+                            rippleProgress: _physics.rippleAnim.value,
+                            rippleOrigin: _physics.rippleOrigin,
+                            motionFactor: motionFactor,
+                            child: liquidGlass
+                                ? LiquidGlassPillSurface(
+                                    pressProgress: pressT,
+                                    highlightBias: highlightBias,
+                                    mode: resolvedLiquidGlassMode,
+                                  )
+                                : const Material3TonalPillSurface(),
+                          ),
+                        ),
+                      ),
+                    );
+
+                    final Widget labelsRow = Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: List.generate(widget.items.length, (idx) {
+                        final item = widget.items[idx];
+                        final selected = hoverIdx == idx;
+                        final activeProgress = (1.0 - (pos - idx).abs())
+                            .clamp(0.0, 1.0);
+                        final fgColor = Color.lerp(
+                          inactiveTextColor,
+                          activeTextColor,
+                          activeProgress,
+                        )!;
+
+                        return Expanded(
+                          flex: flexWeights[idx],
+                          child: KeyedSubtree(
+                            key: item.key,
+                            child: Container(
+                              height: pillHeight,
+                              margin: item.isHighlighted
+                                  ? const EdgeInsets.symmetric(
+                                      horizontal: 1.5,
+                                      vertical: 1.0,
+                                    )
+                                  : null,
+                              decoration: item.isHighlighted
+                                  ? BoxDecoration(
+                                      borderRadius: BorderRadius.circular(999),
+                                      color: scheme.primary.withValues(
+                                        alpha: (0.09 *
+                                                (1.0 - activeProgress * 0.6))
+                                            .clamp(0.0, 0.12),
+                                      ),
+                                      border: Border.all(
+                                        color: scheme.primary.withValues(
+                                          alpha: (0.50 *
+                                                  (1.0 -
+                                                      activeProgress * 0.65))
+                                              .clamp(0.14, 0.55),
+                                        ),
+                                        width: 1.15,
+                                      ),
+                                      boxShadow: activeProgress < 0.85
+                                          ? [
+                                              BoxShadow(
+                                                color: scheme.primary
+                                                    .withValues(
+                                                  alpha: 0.16 *
+                                                      (1.0 - activeProgress),
+                                                ),
+                                                blurRadius: 8,
+                                                spreadRadius: 0,
+                                              ),
+                                            ]
+                                          : null,
+                                    )
+                                  : null,
+                              padding: widget.itemPadding,
                               alignment: Alignment.center,
-                              child: _LiquidPillMotionScope(
-                                highlightBias: highlightBias,
-                                mode: resolvedLiquidGlassMode,
-                                rippleProgress: _physics.rippleAnim.value,
-                                rippleOrigin: _physics.rippleOrigin,
-                                child: liquidGlass
-                                    ? LiquidGlassPillSurface(
-                                        pressProgress: pressT,
-                                        highlightBias: highlightBias,
-                                        mode: resolvedLiquidGlassMode,
-                                      )
-                                    : const Material3TonalPillSurface(),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.center,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (item.icon != null) ...[
+                                      Icon(
+                                        item.icon,
+                                        size: 14,
+                                        color: fgColor,
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    Text(
+                                      item.label,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      style: TextStyle(
+                                        fontSize: widget.fontSize,
+                                        fontWeight: selected
+                                            ? FontWeight.w800
+                                            : FontWeight.w600,
+                                        color: fgColor,
+                                      ),
+                                    ),
+                                    if (item.subLabel != null) ...[
+                                      const SizedBox(width: 2.5),
+                                      Text(
+                                        item.subLabel!,
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: TextStyle(
+                                          fontSize: math.max(
+                                            9.5,
+                                            widget.fontSize - 1.8,
+                                          ),
+                                          fontWeight: selected
+                                              ? FontWeight.w700
+                                              : FontWeight.w600,
+                                          color: liquidGlass
+                                              ? fgColor.withValues(
+                                                  alpha: fgColor.a *
+                                                      (0.72 +
+                                                          (0.20 *
+                                                              activeProgress)),
+                                                )
+                                              : fgColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: List.generate(widget.items.length, (idx) {
-                            final item = widget.items[idx];
-                            final selected = hoverIdx == idx;
-                            final activeProgress = (1.0 - (pos - idx).abs())
-                                .clamp(0.0, 1.0);
-                            final fgColor = Color.lerp(
-                              inactiveTextColor,
-                              activeTextColor,
-                              activeProgress,
-                            )!;
+                        );
+                      }),
+                    );
 
-                            return Expanded(
-                              flex: flexWeights[idx],
-                              child: KeyedSubtree(
-                                key: item.key,
-                                child: Container(
-                                  height: pillHeight,
-                                  margin: item.isHighlighted
-                                      ? const EdgeInsets.symmetric(
-                                          horizontal: 1.5,
-                                          vertical: 1.0,
-                                        )
-                                      : null,
-                                  decoration: item.isHighlighted
-                                      ? BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                          color: scheme.primary.withValues(
-                                            alpha: (0.09 *
-                                                    (1.0 -
-                                                        activeProgress * 0.6))
-                                                .clamp(0.0, 0.12),
-                                          ),
-                                          border: Border.all(
-                                            color: scheme.primary.withValues(
-                                              alpha: (0.50 *
-                                                      (1.0 -
-                                                          activeProgress *
-                                                              0.65))
-                                                  .clamp(0.14, 0.55),
-                                            ),
-                                            width: 1.15,
-                                          ),
-                                          boxShadow: activeProgress < 0.85
-                                              ? [
-                                                  BoxShadow(
-                                                    color: scheme.primary
-                                                        .withValues(
-                                                      alpha: 0.16 *
-                                                          (1.0 -
-                                                              activeProgress),
-                                                    ),
-                                                    blurRadius: 8,
-                                                    spreadRadius: 0,
-                                                  ),
-                                                ]
-                                              : null,
-                                        )
-                                      : null,
-                                  padding: widget.itemPadding,
-                                  alignment: Alignment.center,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.center,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (item.icon != null) ...[
-                                          Icon(
-                                            item.icon,
-                                            size: 14,
-                                            color: fgColor,
-                                          ),
-                                          const SizedBox(width: 4),
-                                        ],
-                                        Text(
-                                          item.label,
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          style: TextStyle(
-                                            fontSize: widget.fontSize,
-                                            fontWeight: selected
-                                                ? FontWeight.w800
-                                                : FontWeight.w600,
-                                            color: fgColor,
-                                          ),
-                                        ),
-                                        if (item.subLabel != null) ...[
-                                          const SizedBox(width: 2.5),
-                                          Text(
-                                            item.subLabel!,
-                                            maxLines: 1,
-                                            softWrap: false,
-                                            style: TextStyle(
-                                              fontSize: math.max(
-                                                9.5,
-                                                widget.fontSize - 1.8,
-                                              ),
-                                              fontWeight: selected
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w600,
-                                              color: liquidGlass
-                                                  ? fgColor.withValues(
-                                                      alpha: fgColor.a *
-                                                          (0.72 +
-                                                              (0.20 *
-                                                                  activeProgress)),
-                                                    )
-                                                  : fgColor,
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          }),
-                        ),
-                      ],
+                    return Stack(
+                      clipBehavior: bubblePhysics ? Clip.none : Clip.hardEdge,
+                      alignment: Alignment.centerLeft,
+                      children: useRealShaderTrack
+                          ? <Widget>[labelsRow, pillWidget]
+                          : <Widget>[pillWidget, labelsRow],
                     );
                   },
                 ),
@@ -2385,6 +2465,14 @@ class _TactileBounceState extends State<TactileBounce> {
 
   @override
   Widget build(BuildContext context) {
+    final bubblePhysics = AppProvidersScope.maybeOf(context)
+            ?.settings
+            .prefs
+            .effectiveBubblePhysicsEnabled ??
+        UserProfilePrefs.activeLiquidGlassBubblePhysicsEnabled;
+    final effectivePressedScale = bubblePhysics
+        ? (widget.pressedScale - 0.015).clamp(0.90, 0.98)
+        : widget.pressedScale;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: _handleTapDown,
@@ -2392,8 +2480,10 @@ class _TactileBounceState extends State<TactileBounce> {
       onTapCancel: _handleTapCancel,
       onTap: _handleTap,
       child: AnimatedScale(
-        scale: _isPressed ? widget.pressedScale : 1.0,
-        duration: Duration(milliseconds: _isPressed ? 105 : 190),
+        scale: _isPressed ? effectivePressedScale : 1.0,
+        duration: Duration(
+          milliseconds: _isPressed ? 105 : (bubblePhysics ? 230 : 190),
+        ),
         curve: _isPressed ? Curves.easeOutCubic : Curves.easeOutBack,
         child: widget.child,
       ),
@@ -2736,19 +2826,13 @@ class HorizontalSubTabSwipeDetector extends StatefulWidget {
 }
 
 class _HorizontalSubTabSwipeDetectorState
-    extends State<HorizontalSubTabSwipeDetector>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _snapCtrl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-  );
+    extends State<HorizontalSubTabSwipeDetector> {
   PageController? _internalPageController;
   final _SubTabDragTracker _dragTracker = _SubTabDragTracker();
   final Map<int, double> _pageHeights = <int, double>{};
   final ValueNotifier<int> _heightVersion = ValueNotifier<int>(0);
   int? _lastEmittedIndex;
   double _dragDx = 0.0;
-  double _snapStartDx = 0.0;
 
   PageController? get _effectivePageController {
     if (widget.pageBuilder == null) return null;
@@ -2757,18 +2841,6 @@ class _HorizontalSubTabSwipeDetectorState
       initialPage:
           widget.currentIndex.clamp(0, math.max(0, widget.itemCount - 1)),
     );
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _snapCtrl.addListener(() {
-      if (!mounted) return;
-      final t = Curves.easeOutCubic.transform(_snapCtrl.value);
-      setState(() {
-        _dragDx = _snapStartDx * (1.0 - t);
-      });
-    });
   }
 
   @override
@@ -2808,7 +2880,6 @@ class _HorizontalSubTabSwipeDetectorState
   void dispose() {
     _internalPageController?.dispose();
     _heightVersion.dispose();
-    _snapCtrl.dispose();
     super.dispose();
   }
 
@@ -2822,21 +2893,22 @@ class _HorizontalSubTabSwipeDetectorState
   }
 
   void _onDragStart(DragStartDetails details) {
-    if (_snapCtrl.isAnimating) {
-      _snapCtrl.stop();
-    }
+    _dragDx = 0.0;
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
     if (!widget.enabled || widget.itemCount <= 1) return;
+    // Clamp gesture accumulation cleanly without translating or bouncing the
+    // outer page container horizontally.
     final nextRaw = _dragDx + details.delta.dx;
     final atLeftEdge = widget.currentIndex <= 0 && nextRaw > 0.0;
     final atRightEdge =
         widget.currentIndex >= widget.itemCount - 1 && nextRaw < 0.0;
-    final damping = (atLeftEdge || atRightEdge) ? 0.22 : 0.82;
-    setState(() {
-      _dragDx = (_dragDx + details.delta.dx * damping).clamp(-160.0, 160.0);
-    });
+    if (atLeftEdge || atRightEdge) {
+      _dragDx = 0.0;
+      return;
+    }
+    _dragDx = nextRaw.clamp(-160.0, 160.0);
   }
 
   void _onDragEnd(DragEndDetails details) {
@@ -2852,18 +2924,11 @@ class _HorizontalSubTabSwipeDetectorState
         widget.onIndexChanged(widget.currentIndex - 1);
       }
     }
-    _snapBack();
+    _dragDx = 0.0;
   }
 
-  void _snapBack() {
-    if (_dragDx.abs() < 0.5) {
-      if (_dragDx != 0.0) {
-        setState(() => _dragDx = 0.0);
-      }
-      return;
-    }
-    _snapStartDx = _dragDx;
-    _snapCtrl.forward(from: 0.0);
+  void _onDragCancel() {
+    _dragDx = 0.0;
   }
 
   @override
@@ -2878,9 +2943,7 @@ class _HorizontalSubTabSwipeDetectorState
       final effectivePhysics = widget.pagePhysics ??
           _SubTabPageScrollPhysics(
             tracker: _dragTracker,
-            parent: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
+            parent: const ClampingScrollPhysics(),
           );
       final pageView = ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
@@ -3015,11 +3078,8 @@ class _HorizontalSubTabSwipeDetectorState
       onHorizontalDragStart: _onDragStart,
       onHorizontalDragUpdate: _onDragUpdate,
       onHorizontalDragEnd: _onDragEnd,
-      onHorizontalDragCancel: _snapBack,
-      child: Transform.translate(
-        offset: Offset(_dragDx, 0.0),
-        child: widget.child,
-      ),
+      onHorizontalDragCancel: _onDragCancel,
+      child: widget.child,
     );
   }
 }
@@ -3056,35 +3116,38 @@ class ElasticOverscrollStretchWrapper extends StatefulWidget {
 
 class _ElasticOverscrollStretchWrapperState
     extends State<ElasticOverscrollStretchWrapper> {
-  double _topOverscroll = 0.0;
-  double _bottomOverscroll = 0.0;
+  final ValueNotifier<({double top, double bottom})> _overscroll =
+      ValueNotifier<({double top, double bottom})>((top: 0.0, bottom: 0.0));
+
+  @override
+  void dispose() {
+    _overscroll.dispose();
+    super.dispose();
+  }
 
   bool _onScrollNotification(ScrollNotification notification) {
     if (!widget.enabled || notification.metrics.axis != Axis.vertical) {
       return false;
     }
+    final cur = _overscroll.value;
     if (notification is ScrollEndNotification) {
-      if (_topOverscroll != 0.0 || _bottomOverscroll != 0.0) {
-        setState(() {
-          _topOverscroll = 0.0;
-          _bottomOverscroll = 0.0;
-        });
+      if (cur.top != 0.0 || cur.bottom != 0.0) {
+        _overscroll.value = (top: 0.0, bottom: 0.0);
       }
       return false;
     }
     if (notification is ScrollUpdateNotification ||
         notification is OverscrollNotification) {
       final metrics = notification.metrics;
-      final topOver = (metrics.minScrollExtent - metrics.pixels).clamp(0.0, 260.0);
-      final bottomOver = (metrics.pixels - metrics.maxScrollExtent).clamp(0.0, 260.0);
-      if ((topOver - _topOverscroll).abs() > 0.5 ||
-          (bottomOver - _bottomOverscroll).abs() > 0.5 ||
-          (topOver == 0.0 && _topOverscroll != 0.0) ||
-          (bottomOver == 0.0 && _bottomOverscroll != 0.0)) {
-        setState(() {
-          _topOverscroll = topOver;
-          _bottomOverscroll = bottomOver;
-        });
+      final topOver =
+          (metrics.minScrollExtent - metrics.pixels).clamp(0.0, 260.0);
+      final bottomOver =
+          (metrics.pixels - metrics.maxScrollExtent).clamp(0.0, 260.0);
+      if ((topOver - cur.top).abs() > 0.5 ||
+          (bottomOver - cur.bottom).abs() > 0.5 ||
+          (topOver == 0.0 && cur.top != 0.0) ||
+          (bottomOver == 0.0 && cur.bottom != 0.0)) {
+        _overscroll.value = (top: topOver, bottom: bottomOver);
       }
     }
     return false;
@@ -3092,17 +3155,23 @@ class _ElasticOverscrollStretchWrapperState
 
   @override
   Widget build(BuildContext context) {
-    final isTop = _topOverscroll >= _bottomOverscroll;
-    final activeOver = isTop ? _topOverscroll : _bottomOverscroll;
-    final stretchY = activeOver <= 0.5
-        ? 1.0
-        : 1.0 + ((activeOver / (activeOver + 240.0)) * 0.055);
     return NotificationListener<ScrollNotification>(
       onNotification: _onScrollNotification,
-      child: Transform(
-        alignment: isTop ? Alignment.topCenter : Alignment.bottomCenter,
-        transform: Matrix4.diagonal3Values(1.0, stretchY, 1.0),
+      child: ValueListenableBuilder<({double top, double bottom})>(
+        valueListenable: _overscroll,
         child: widget.child,
+        builder: (context, ov, child) {
+          final isTop = ov.top >= ov.bottom;
+          final activeOver = isTop ? ov.top : ov.bottom;
+          final stretchY = activeOver <= 0.5
+              ? 1.0
+              : 1.0 + ((activeOver / (activeOver + 240.0)) * 0.055);
+          return Transform(
+            alignment: isTop ? Alignment.topCenter : Alignment.bottomCenter,
+            transform: Matrix4.diagonal3Values(1.0, stretchY, 1.0),
+            child: child,
+          );
+        },
       ),
     );
   }

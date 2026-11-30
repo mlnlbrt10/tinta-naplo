@@ -114,6 +114,48 @@
         </activity-alias>
 
         <activity-alias
+            android:name=".MainActivityIconChristmasCookiesOled"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/icon_christmas_cookies_oled"
+            android:roundIcon="@mipmap/icon_christmas_cookies_oled"
+            android:label="Tinta Napló">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".MainActivityIconChristmasCookiesRed"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/icon_christmas_cookies_red"
+            android:roundIcon="@mipmap/icon_christmas_cookies_red"
+            android:label="Tinta Napló">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".MainActivityIconChristmasLights"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/icon_christmas_lights"
+            android:roundIcon="@mipmap/icon_christmas_lights"
+            android:label="Tinta Napló">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
             android:name=".MainActivityFityma"
             android:targetActivity=".MainActivity"
             android:enabled="false"

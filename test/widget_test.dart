@@ -340,27 +340,46 @@ void main() {
       themeStyle: AppThemeStyle.oledPureBlack,
       christmasModeEnabled: true,
     );
-    expect(AppIconPresetInfo.resolve(christmasOledPrefs).id, 'icon_christmas_oled');
+    expect(AppIconPresetInfo.resolve(christmasOledPrefs).id, 'icon_christmas_lights');
     expect(
       AppIconPresetInfo.resolve(christmasOledPrefs).assetPath,
-      'assets/images/icon_christmas_oled.png',
+      'assets/icons/icon_christmas_lights.png',
     );
     expect(
       AppIconPresetInfo.resolve(christmasOledPrefs).activityAlias,
-      '.MainActivityIconChristmasOled',
+      '.MainActivityIconChristmasLights',
     );
 
-    const christmasNormalPrefs = UserProfilePrefs(
+    const christmasCookiesOledPrefs = UserProfilePrefs(
+      themeStyle: AppThemeStyle.oledPureBlack,
+      christmasModeEnabled: true,
+      appIconPreset: 'icon_christmas_cookies_oled',
+    );
+    expect(
+      AppIconPresetInfo.resolve(christmasCookiesOledPrefs).id,
+      'icon_christmas_cookies_oled',
+    );
+    expect(
+      AppIconPresetInfo.resolve(christmasCookiesOledPrefs).assetPath,
+      'assets/icons/icon_christmas_cookies_oled.png',
+    );
+    expect(
+      AppIconPresetInfo.resolve(christmasCookiesOledPrefs).activityAlias,
+      '.MainActivityIconChristmasCookiesOled',
+    );
+
+    const christmasLegacyPrefs = UserProfilePrefs(
       themeStyle: AppThemeStyle.standardDark,
       christmasModeEnabled: true,
+      appIconPreset: 'icon_christmas',
     );
-    expect(AppIconPresetInfo.resolve(christmasNormalPrefs).id, 'icon_christmas');
+    expect(AppIconPresetInfo.resolve(christmasLegacyPrefs).id, 'icon_christmas');
     expect(
-      AppIconPresetInfo.resolve(christmasNormalPrefs).assetPath,
+      AppIconPresetInfo.resolve(christmasLegacyPrefs).assetPath,
       'assets/images/icon_christmas.png',
     );
     expect(
-      AppIconPresetInfo.resolve(christmasNormalPrefs).activityAlias,
+      AppIconPresetInfo.resolve(christmasLegacyPrefs).activityAlias,
       '.MainActivityIconChristmas',
     );
 
@@ -1092,7 +1111,7 @@ void main() {
       await tester.tap(find.text('Megjelenés és témák'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Karácsonyi mód'), findsNothing);
+      expect(find.textContaining('Karácsonyi mód'), findsWidgets);
       expect(find.textContaining('Alkalmazás ikon választó'), findsNothing);
       expect(find.text('Liquid Glass'), findsOneWidget);
       expect(
@@ -1384,7 +1403,8 @@ void main() {
       expect(find.text('Matematika'), findsOneWidget);
       expect(find.text('Történelem'), findsOneWidget);
       expect(find.text('Irodalom'), findsOneWidget);
-      expect(find.textContaining(' / '), findsAtLeastNWidgets(4));
+      expect(find.textContaining('hiányzott óra'), findsAtLeastNWidgets(4));
+      expect(find.textContaining('Összesen:'), findsAtLeastNWidgets(4));
       expect(find.textContaining('%'), findsAtLeastNWidgets(4));
       expect(find.byType(LinearProgressIndicator), findsAtLeastNWidgets(4));
 

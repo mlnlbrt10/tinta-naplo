@@ -459,10 +459,12 @@ void main() {
 
           final appBarFinder = find.byType(AppBar);
           final titleFinder = find.text('Tanév rendje');
-          final nestedFinder = find.byType(NestedScrollView);
+          final scrollFinder = find.byKey(
+            const ValueKey<String>('school-year-scroll-view'),
+          );
           expect(appBarFinder, findsOneWidget);
           expect(titleFinder, findsOneWidget);
-          expect(nestedFinder, findsOneWidget);
+          expect(scrollFinder, findsOneWidget);
 
           final appBarRect = tester.getRect(appBarFinder);
           expect(appBarRect.top, closeTo(0.0, 0.5));
@@ -471,7 +473,7 @@ void main() {
           final bodyClipRect = tester.getRect(
             find
                 .ancestor(
-                  of: nestedFinder,
+                  of: scrollFinder,
                   matching: find.byType(ClipRect),
                 )
                 .first,
@@ -490,14 +492,14 @@ void main() {
             tester.getTopLeft(countdownBtn).dy,
             greaterThanOrEqualTo(appBarRect.bottom),
           );
-          await tester.fling(nestedFinder, const Offset(0, -500), 1800);
+          await tester.fling(scrollFinder, const Offset(0, -500), 1800);
           await tester.pumpAndSettle();
 
           expect(tester.getRect(appBarFinder), appBarRect);
           final afterClipRect = tester.getRect(
             find
                 .ancestor(
-                  of: nestedFinder,
+                  of: scrollFinder,
                   matching: find.byType(ClipRect),
                 )
                 .first,
@@ -651,15 +653,16 @@ END:VCALENDAR
         );
         final listScroll = find
             .descendant(
-              of: find.byKey(const ValueKey<String>('school-year-subtab-swipe')),
+              of: find.byKey(const ValueKey<String>('school-year-scroll-view')),
               matching: find.byType(Scrollable),
             )
-            .last;
+            .first;
         await tester.scrollUntilVisible(
           springCard,
           240,
           scrollable: listScroll,
         );
+        await tester.pumpAndSettle();
         expect(springCard, findsOneWidget);
         await tester.tap(springCard);
         await tester.pumpAndSettle();

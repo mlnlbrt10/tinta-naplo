@@ -27,21 +27,37 @@ class DynamicIconService {
 
   /// Resolves the active icon preset for [prefs] and updates the native
   /// launcher icon when supported by the current platform.
-  static Future<void> syncIconWithPrefs(UserProfilePrefs prefs) async {
+  static Future<void> syncIconWithPrefs(
+    UserProfilePrefs prefs, {
+    String? mode,
+  }) async {
     final preset = AppIconPresetInfo.resolve(prefs);
-    await setAppIcon(preset.id);
+    final resolvedMode = mode ??
+        (prefs.christmasModeEnabled &&
+                UserProfilePrefs.isChristmasIconId(preset.id)
+            ? 'christmas_auto'
+            : 'manual');
+    await setAppIcon(preset.id, mode: resolvedMode);
   }
 
   static bool _isSupportedOnIOS(String normalizedId) =>
       normalizedId == 'icon_normal' ||
       normalizedId == 'default' ||
       normalizedId == 'icon_christmas' ||
-      normalizedId == 'icon_christmas_oled';
+      normalizedId == 'icon_christmas_oled' ||
+      normalizedId == 'icon_christmas_cookies_oled' ||
+      normalizedId == 'icon_christmas_cookies_red' ||
+      normalizedId == 'icon_christmas_lights';
 
   /// Switches the active launcher icon to [iconId]
-  /// (`default` / `icon_normal`, `classic`, `icon_oled`, `icon_christmas`,
-  /// `icon_christmas_oled`, or `icon_fityma`).
-  static Future<String?> setAppIcon(String iconId) async {
+  /// (`default` / `icon_normal`, `classic`, `icon_oled`,
+  /// `icon_christmas_cookies_oled`, `icon_christmas_cookies_red`,
+  /// `icon_christmas_lights`, `icon_christmas`, `icon_christmas_oled`, or
+  /// `icon_fityma`).
+  static Future<String?> setAppIcon(
+    String iconId, {
+    String mode = 'manual',
+  }) async {
     final preset = AppIconPresetInfo.fromId(iconId);
     final isFityma =
         iconId == 'icon_fityma' || iconId == '.MainActivityFityma';
@@ -76,6 +92,7 @@ class DynamicIconService {
           'alias': isFityma
               ? '.MainActivityFityma'
               : (isClassic ? '.MainActivityClassic' : preset.activityAlias),
+          'mode': mode,
         },
       );
       if (epoch == _requestEpoch) {

@@ -125,7 +125,10 @@ class HomeWidgetSyncService {
       themeAccent: themeAccent,
       now: now,
     );
-    return _pushTimetablePayload(payload);
+    return _pushTimetablePayload(
+      payload,
+      preserveExistingLessonsIfEmpty: consolidated.isEmpty,
+    );
   }
 
   /// Synchronizes immediately using [dashboard.todaysLessons], and asynchronously
@@ -243,7 +246,10 @@ class HomeWidgetSyncService {
       themeAccent: themeAccent,
       now: now,
     );
-    return _pushTimetablePayload(payload);
+    return _pushTimetablePayload(
+      payload,
+      preserveExistingLessonsIfEmpty: consolidated.isEmpty,
+    );
   }
 
   /// Builds the serialized JSON payload for Android `"tinta_home_widget_prefs"`.
@@ -317,19 +323,15 @@ class HomeWidgetSyncService {
   }) {
     final startLocal = lesson.start.toLocal();
     final endLocal = lesson.end.toLocal();
-    final rawSubject = (lesson.subject?.name ?? lesson.name).trim();
+    final rawSubject = sanitizeKretaString(lesson.subject?.name ?? lesson.name);
     final subject =
         prefs.resolveSubjectName(rawSubject, lesson.subject?.uid).trim();
+    final validSubRaw = validSubstituteTeacherForLesson(lesson);
     final subTeacher =
-        prefs.resolveTeacherName(lesson.substituteTeacher).trim();
+        validSubRaw != null ? prefs.resolveTeacherName(validSubRaw).trim() : '';
     final teacher = prefs.resolveTeacherName(lesson.teacher).trim();
-    final stateName = lesson.state.name.toLowerCase();
-    final stateDesc = lesson.state.description.toLowerCase();
     final cancelled = isLessonCancelled(lesson);
-    final substituted = !cancelled &&
-        (subTeacher.isNotEmpty ||
-            stateName.contains('helyettes') ||
-            stateDesc.contains('helyettes'));
+    final substituted = isLessonSubstituted(lesson);
     final day = DateUtils.dateOnly(startLocal);
     final dateKey =
         '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
@@ -338,7 +340,7 @@ class HomeWidgetSyncService {
       'uid': lesson.uid,
       'period': lesson.lessonNumber ?? 0,
       'subject': subject.isEmpty ? 'Óra' : subject,
-      'room': lesson.roomName?.trim() ?? '',
+      'room': sanitizeKretaString(lesson.roomName),
       'teacher': substituted && subTeacher.isNotEmpty ? subTeacher : teacher,
       'originalTeacher': teacher,
       'substituteTeacher': subTeacher,
@@ -350,7 +352,10 @@ class HomeWidgetSyncService {
     };
   }
 
-  Future<bool> _pushTimetablePayload(Map<String, Object?> payload) async {
+  Future<bool> _pushTimetablePayload(
+    Map<String, Object?> payload, {
+    bool preserveExistingLessonsIfEmpty = true,
+  }) async {
     if (!isAndroidPlatform) return false;
     try {
       final ok = await _channel.invokeMethod<bool>(
@@ -360,6 +365,7 @@ class HomeWidgetSyncService {
           'accentColorArgb': payload['accentColorArgb'],
           'liveActivityEnabled': payload['liveActivityEnabled'],
           'updatedAtMs': payload['updatedAtMs'],
+          'preserveExistingLessonsIfEmpty': preserveExistingLessonsIfEmpty,
         },
       );
       return ok ?? true;

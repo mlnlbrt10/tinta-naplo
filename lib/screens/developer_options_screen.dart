@@ -13,8 +13,10 @@ import '../providers/app_providers.dart';
 import '../services/demo_data_service.dart';
 import '../services/dynamic_icon_service.dart';
 import '../services/github_updater_service.dart';
+import '../services/held_lessons_service.dart';
 import '../services/home_widget_sync_service.dart';
 import '../services/kreta_client.dart';
+import '../services/kreta_notification_service.dart';
 import '../services/menetrend_service.dart';
 import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
@@ -26,6 +28,7 @@ import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/liquid_glass_lens.dart';
 import '../widgets/tinta_toast.dart';
 
 /// Shared rounded icon bubble matching the Tinta Napló landing page aesthetic
@@ -101,8 +104,12 @@ class _DevSectionHeader extends StatelessWidget {
   }
 }
 
-/// Reusable 5-item menu launcher list shared between the standalone
-/// [DeveloperOptionsHubScreen] and the unlocked section in [AboutAppScreen].
+/// Reorganized Developer Options menu grouped into 4 clean collapsible
+/// sections:
+/// 1. `Diagnosztika és naplók`
+/// 2. `Gyorsítótár és szinkronizáció`
+/// 3. `Kísérleti funkciók`
+/// 4. `Értesítés tesztelés`
 class DeveloperOptionsMenuList extends StatelessWidget {
   final UserProfilePrefs prefs;
   final ValueChanged<UserProfilePrefs> onPrefsChanged;
@@ -130,6 +137,51 @@ class DeveloperOptionsMenuList extends StatelessWidget {
     );
   }
 
+  Future<void> _sendTestNotification(
+    BuildContext context, {
+    required KretaNotificationCategory category,
+    required String title,
+    required String body,
+  }) async {
+    HapticFeedback.lightImpact();
+    try {
+      await KretaNotificationService.instance.showNotification(
+        notificationId: 9800 + category.index,
+        category: category,
+        title: title,
+        body: body,
+      );
+      if (!context.mounted) return;
+      TintaToast.dismissCurrent();
+      TintaToast.success(context, uwu('Teszt értesítés elküldve: $title'));
+    } catch (e) {
+      if (!context.mounted) return;
+      TintaToast.error(context, uwu('Értesítés teszt sikertelen: $e'));
+    }
+  }
+
+  Future<void> _clearHeldLessonsCache(BuildContext context) async {
+    HapticFeedback.lightImpact();
+    try {
+      final storage = tokenStorage ?? const TokenStorageService();
+      final session = await storage.loadSession();
+      if (session != null) {
+        await HeldLessonsService.instance.clearCacheForSession(session);
+      }
+      if (!context.mounted) return;
+      TintaToast.success(
+        context,
+        uwu('Megtartott órák gyorsítótára törölve'),
+      );
+    } catch (_) {
+      if (!context.mounted) return;
+      TintaToast.error(
+        context,
+        uwu('Nem sikerült törölni a megtartott órák cache-ét'),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -140,105 +192,669 @@ class DeveloperOptionsMenuList extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _DevSectionHeader('Felület és Testreszabás', icon: Icons.palette_outlined),
-        _DeveloperCategoryCard(
-          key: const ValueKey<String>('dev-hub-tile-appearance'),
+        // 1. Diagnosztika és naplók
+        _DevCollapsibleSection(
+          key: const ValueKey<String>('dev-section-diagnostics'),
           prefs: prefs,
-          icon: Icons.palette_outlined,
-          accent: scheme.primary,
-          title: uwu('Megjelenés és UI'),
-          subtitle: uwu(
-            isIOSPlatform
-                ? 'Kísérleti szöveg és elnevezés opciók'
-                : 'Saját háttérkép, egyéni CSS skin és kísérleti módok',
-          ),
-          statusBadge: appearanceActive ? 'Aktív' : null,
-          onTap: () => _pushSubPage(
-            context,
-            DeveloperAppearanceSubPage(
-              initialPrefs: prefs,
-              onPrefsChanged: onPrefsChanged,
-              customImagePicker: customImagePicker,
-              backdropDirectoryProvider: backdropDirectoryProvider,
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        const _DevSectionHeader('Tesztelés és Adatkészlet', icon: Icons.science_outlined),
-        _DeveloperCategoryCard(
-          key: const ValueKey<String>('dev-hub-tile-demo'),
-          prefs: prefs,
-          icon: Icons.auto_awesome_rounded,
-          accent: const Color(0xFF22C55E),
-          title: uwu('Demó mód és Tesztadatok'),
-          subtitle: uwu('Kovács Bence elszigetelt bemutató adatkészlet'),
-          statusBadge: prefs.demoModeEnabled ? 'Aktív' : null,
-          onTap: () => _pushSubPage(
-            context,
-            DeveloperDemoModeSubPage(
-              initialPrefs: prefs,
-              onPrefsChanged: onPrefsChanged,
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        const _DevSectionHeader('Hálózat, Hitelesítés és Eszközök', icon: Icons.hub_outlined),
-        _DeveloperCategoryCard(
-          key: const ValueKey<String>('dev-hub-tile-auth'),
-          prefs: prefs,
-          icon: Icons.verified_user_outlined,
+          icon: Icons.monitor_heart_outlined,
           accent: const Color(0xFF38BDF8),
-          title: uwu('KRÉTA Auth és Hálózat'),
-          subtitle: uwu('Token állapot, frissítés teszt és API diagnosztika'),
-          statusBadge: prefs.demoModeEnabled ? 'Demó' : null,
-          onTap: () => _pushSubPage(
-            context,
-            DeveloperAuthNetworkSubPage(
-              initialPrefs: prefs,
-              tokenStorage: tokenStorage,
-              kretaClient: kretaClient,
+          title: uwu('Diagnosztika és naplók'),
+          subtitle: uwu('KRÉTA hitelesítés, API diagnosztika és hibanaplók'),
+          initiallyExpanded: true,
+          children: [
+            _DeveloperCategoryCard(
+              key: const ValueKey<String>('dev-hub-tile-auth'),
+              prefs: prefs,
+              icon: Icons.verified_user_outlined,
+              accent: const Color(0xFF38BDF8),
+              title: uwu('KRÉTA Auth és Hálózat'),
+              subtitle: uwu('Token állapot, frissítés teszt és API diagnosztika'),
+              statusBadge: prefs.demoModeEnabled ? 'Demó' : null,
+              onTap: () => _pushSubPage(
+                context,
+                DeveloperAuthNetworkSubPage(
+                  initialPrefs: prefs,
+                  tokenStorage: tokenStorage,
+                  kretaClient: kretaClient,
+                ),
+              ),
             ),
-          ),
+            const SizedBox(height: 10),
+            _DeveloperCategoryCard(
+              key: const ValueKey<String>('dev-hub-tile-system'),
+              prefs: prefs,
+              icon: Icons.memory_rounded,
+              accent: OledTheme.uwuPastelLavender,
+              title: uwu('Rendszer, Cache és Naplók'),
+              subtitle: uwu('Verzió, OS telemetria, OTA előnézet és karbantartás'),
+              onTap: () => _pushSubPage(
+                context,
+                DeveloperSystemCacheSubPage(
+                  initialPrefs: prefs,
+                  tokenStorage: tokenStorage,
+                ),
+              ),
+            ),
+          ],
         ),
-        if (isAndroidPlatform) ...[
-          const SizedBox(height: 10),
-          _DeveloperCategoryCard(
-            key: const ValueKey<String>('dev-hub-tile-integrations'),
-            prefs: prefs,
-            icon: Icons.watch_rounded,
-            accent: const Color(0xFFF59E0B),
-            title: uwu('Wear OS és Külső Integrációk'),
-            subtitle: uwu('Okosóra szinkron állapot, Now Bar és MenetrendGO'),
-            statusBadge: prefs.liveActivityEnabled ? 'Aktív' : null,
-            onTap: () => _pushSubPage(
-              context,
-              DeveloperIntegrationsSubPage(
-                initialPrefs: prefs,
-                onPrefsChanged: onPrefsChanged,
-                tokenStorage: tokenStorage,
-                wearSyncService: wearSyncService,
+        const SizedBox(height: 14),
+
+        // 2. Gyorsítótár és szinkronizáció
+        _DevCollapsibleSection(
+          key: const ValueKey<String>('dev-section-cache-sync'),
+          prefs: prefs,
+          icon: Icons.sync_rounded,
+          accent: const Color(0xFFF59E0B),
+          title: uwu('Gyorsítótár és szinkronizáció'),
+          subtitle: uwu('Óraszám cache, Wear OS, MenetrendGO és külső eszközök'),
+          initiallyExpanded: true,
+          children: [
+            if (isAndroidPlatform) ...[
+              _DeveloperCategoryCard(
+                key: const ValueKey<String>('dev-hub-tile-integrations'),
+                prefs: prefs,
+                icon: Icons.watch_rounded,
+                accent: const Color(0xFFF59E0B),
+                title: uwu('Wear OS és Külső Integrációk'),
+                subtitle: uwu('Okosóra szinkron állapot, Now Bar és MenetrendGO'),
+                statusBadge: prefs.liveActivityEnabled ? 'Aktív' : null,
+                onTap: () => _pushSubPage(
+                  context,
+                  DeveloperIntegrationsSubPage(
+                    initialPrefs: prefs,
+                    onPrefsChanged: onPrefsChanged,
+                    tokenStorage: tokenStorage,
+                    wearSyncService: wearSyncService,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            OutlinedButton.icon(
+              key: const ValueKey<String>('dev-clear-held-lessons-cache-btn'),
+              onPressed: () => _clearHeldLessonsCache(context),
+              icon: const Icon(Icons.event_repeat_rounded, size: 17),
+              label: Text(
+                uwu('Megtartott órák (Hiányzások) cache törlése'),
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // 3. Kísérleti funkciók
+        _DevCollapsibleSection(
+          key: const ValueKey<String>('dev-section-experimental'),
+          prefs: prefs,
+          icon: Icons.science_outlined,
+          accent: const Color(0xFF22C55E),
+          title: uwu('Kísérleti funkciók'),
+          subtitle: uwu('Valódi Liquid Glass shader, CSS skin, háttérkép és demó mód'),
+          initiallyExpanded: true,
+          children: [
+            _DevRealLiquidGlassToggleCard(
+              prefs: prefs,
+              onPrefsChanged: onPrefsChanged,
+            ),
+            const SizedBox(height: 10),
+            _DeveloperCategoryCard(
+              key: const ValueKey<String>('dev-hub-tile-appearance'),
+              prefs: prefs,
+              icon: Icons.palette_outlined,
+              accent: scheme.primary,
+              title: uwu('Megjelenés és UI'),
+              subtitle: uwu(
+                isIOSPlatform
+                    ? 'Kísérleti szöveg és elnevezés opciók'
+                    : 'Saját háttérkép, egyéni CSS skin és kísérleti módok',
+              ),
+              statusBadge: appearanceActive ? 'Aktív' : null,
+              onTap: () => _pushSubPage(
+                context,
+                DeveloperAppearanceSubPage(
+                  initialPrefs: prefs,
+                  onPrefsChanged: onPrefsChanged,
+                  customImagePicker: customImagePicker,
+                  backdropDirectoryProvider: backdropDirectoryProvider,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            _DeveloperCategoryCard(
+              key: const ValueKey<String>('dev-hub-tile-demo'),
+              prefs: prefs,
+              icon: Icons.auto_awesome_rounded,
+              accent: const Color(0xFF22C55E),
+              title: uwu('Demó mód és Tesztadatok'),
+              subtitle: uwu('Kovács Bence elszigetelt bemutató adatkészlet'),
+              statusBadge: prefs.demoModeEnabled ? 'Aktív' : null,
+              onTap: () => _pushSubPage(
+                context,
+                DeveloperDemoModeSubPage(
+                  initialPrefs: prefs,
+                  onPrefsChanged: onPrefsChanged,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // 4. Értesítés tesztelés
+        _DevCollapsibleSection(
+          key: const ValueKey<String>('dev-section-notifications-test'),
+          prefs: prefs,
+          icon: Icons.notifications_active_outlined,
+          accent: const Color(0xFFEC4899),
+          title: uwu('Értesítés tesztelés'),
+          subtitle: uwu('Helyi próbaértesítések és élő tevékenység tesztelése'),
+          initiallyExpanded: false,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const ValueKey<String>('dev-test-notif-grade'),
+                  onPressed: () => _sendTestNotification(
+                    context,
+                    category: KretaNotificationCategory.newGrade,
+                    title: 'Új jegy: Matematika',
+                    body: 'Jeles (5) • Témazáró dolgozat (200%)',
+                  ),
+                  icon: const Icon(Icons.grade_rounded, size: 16),
+                  label: Text(uwu('Új jegy')),
+                ),
+                FilledButton.tonalIcon(
+                  key: const ValueKey<String>('dev-test-notif-exam'),
+                  onPressed: () => _sendTestNotification(
+                    context,
+                    category: KretaNotificationCategory.newExam,
+                    title: 'Új számonkérés: Fizika',
+                    body: 'Mechanika témazáró • Holnap 3. óra',
+                  ),
+                  icon: const Icon(Icons.assignment_late_rounded, size: 16),
+                  label: Text(uwu('Számonkérés')),
+                ),
+                FilledButton.tonalIcon(
+                  key: const ValueKey<String>('dev-test-notif-cancel'),
+                  onPressed: () => _sendTestNotification(
+                    context,
+                    category: KretaNotificationCategory.cancelledLesson,
+                    title: 'Elmaradt óra: Történelem',
+                    body: 'Ma • 6. óra • Terem: 208',
+                  ),
+                  icon: const Icon(Icons.event_busy_rounded, size: 16),
+                  label: Text(uwu('Elmaradt óra')),
+                ),
+                FilledButton.tonalIcon(
+                  key: const ValueKey<String>('dev-test-notif-sub'),
+                  onPressed: () => _sendTestNotification(
+                    context,
+                    category: KretaNotificationCategory.substitution,
+                    title: 'Helyettesítés: Angol nyelv',
+                    body: '4. óra • Helyettesítő: Kiss Anna • Terem: 112',
+                  ),
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                  label: Text(uwu('Helyettesítés')),
+                ),
+                if (isAndroidPlatform)
+                  OutlinedButton.icon(
+                    key: const ValueKey<String>('dev-test-nowbar-refresh'),
+                    onPressed: () async {
+                      HapticFeedback.lightImpact();
+                      await HomeWidgetSyncService.instance
+                          .refreshLiveUpdateNow();
+                      if (context.mounted) {
+                        TintaToast.info(
+                          context,
+                          uwu('Now Bar élő frissítés elindítva'),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.bolt_rounded, size: 16),
+                    label: Text(uwu('Now Bar frissítés')),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Clean, consistently spaced collapsible section container for Developer Options.
+class _DevCollapsibleSection extends StatefulWidget {
+  final UserProfilePrefs prefs;
+  final IconData icon;
+  final Color accent;
+  final String title;
+  final String subtitle;
+  final bool initiallyExpanded;
+  final List<Widget> children;
+
+  const _DevCollapsibleSection({
+    super.key,
+    required this.prefs,
+    required this.icon,
+    required this.accent,
+    required this.title,
+    required this.subtitle,
+    required this.initiallyExpanded,
+    required this.children,
+  });
+
+  @override
+  State<_DevCollapsibleSection> createState() => _DevCollapsibleSectionState();
+}
+
+class _DevCollapsibleSectionState extends State<_DevCollapsibleSection> {
+  late bool _expanded = widget.initiallyExpanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final fgAccent = OledTheme.semanticForeground(
+      widget.accent,
+      theme.brightness,
+    );
+
+    return SoftGlassCard(
+      prefs: widget.prefs,
+      padding: EdgeInsets.zero,
+      borderRadius: OledTheme.largeRadius,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: OledTheme.largeRadius,
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() => _expanded = !_expanded);
+            },
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+              child: Row(
+                children: [
+                  DeveloperIconBubble(
+                    icon: widget.icon,
+                    accentColor: fgAccent,
+                    size: 38,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.title,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 14.5,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          widget.subtitle,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurface.withValues(alpha: 0.68),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      Icons.expand_more_rounded,
+                      color: scheme.onSurface.withValues(alpha: 0.65),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-        ],
-        const SizedBox(height: 16),
-        const _DevSectionHeader('Rendszer és Karbantartás', icon: Icons.memory_rounded),
-        _DeveloperCategoryCard(
-          key: const ValueKey<String>('dev-hub-tile-system'),
-          prefs: prefs,
-          icon: Icons.memory_rounded,
-          accent: OledTheme.uwuPastelLavender,
-          title: uwu('Rendszer, Cache és Naplók'),
-          subtitle: uwu('Verzió, OS telemetria, cache és új jegy ragyogás'),
-          onTap: () => _pushSubPage(
-            context,
-            DeveloperSystemCacheSubPage(
-              initialPrefs: prefs,
-              tokenStorage: tokenStorage,
+          AnimatedCrossFade(
+            firstChild: const SizedBox.shrink(),
+            secondChild: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Divider(
+                    height: 1,
+                    color: theme.dividerColor.withValues(alpha: 0.40),
+                  ),
+                  const SizedBox(height: 12),
+                  ...widget.children,
+                ],
+              ),
             ),
+            crossFadeState: _expanded
+                ? CrossFadeState.showSecond
+                : CrossFadeState.showFirst,
+            duration: const Duration(milliseconds: 200),
+            sizeCurve: Curves.easeOutCubic,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DevRealLiquidGlassToggleCard extends StatelessWidget {
+  final UserProfilePrefs prefs;
+  final ValueChanged<UserProfilePrefs> onPrefsChanged;
+
+  const _DevRealLiquidGlassToggleCard({
+    required this.prefs,
+    required this.onPrefsChanged,
+  });
+
+  void _updateTuning({
+    double? refraction,
+    double? dispersion,
+    double? blur,
+    double? highlight,
+  }) {
+    final nextPrefs = prefs.withDevLiquidGlassTuning(
+      refraction: refraction,
+      dispersion: dispersion,
+      blur: blur,
+      highlight: highlight,
+    );
+    LiquidGlassShaderManager.syncTuning(
+      LiquidGlassTuning.fromJson(nextPrefs.devLiquidGlassTuningMap),
+    );
+    onPrefsChanged(nextPrefs);
+  }
+
+  Widget _buildTuningSlider({
+    required BuildContext context,
+    required Key sliderKey,
+    required String label,
+    required String formattedValue,
+    required double value,
+    required double min,
+    required double max,
+    required int divisions,
+    required ValueChanged<double> onChanged,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                uwu(label),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface.withValues(alpha: 0.86),
+                ),
+              ),
+            ),
+            Text(
+              formattedValue,
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: scheme.primary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        LiquidGlassSlider(
+          key: sliderKey,
+          value: value.clamp(min, max),
+          min: min,
+          max: max,
+          divisions: divisions,
+          prefs: prefs,
+          onChanged: onChanged,
         ),
       ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isSupported = LiquidGlassShaderManager.isShaderSupported;
+    final accent = isSupported ? const Color(0xFF38BDF8) : const Color(0xFFF59E0B);
+    final fgAccent = OledTheme.semanticForeground(accent, theme.brightness);
+    final tuning = LiquidGlassTuning.fromJson(prefs.devLiquidGlassTuningMap);
+
+    return SoftGlassCard(
+      key: const ValueKey<String>('dev-real-liquid-glass-card'),
+      prefs: prefs,
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      borderRadius: OledTheme.largeRadius,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              DeveloperIconBubble(
+                icon: Icons.blur_on_rounded,
+                accentColor: fgAccent,
+                size: 38,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      uwu('Valódi Liquid Glass (Kyant0 1:1)'),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      uwu(
+                        'Kísérleti több-lépcsős GPU fénytöréses üveg effekt (Impeller ImageFilter.compose + TileMode.mirror)',
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurface.withValues(alpha: 0.70),
+                        fontSize: 11.5,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              LiquidGlassToggle(
+                key: const ValueKey<String>('dev-real-liquid-glass-switch'),
+                value: prefs.devRealLiquidGlassEnabled,
+                prefs: prefs,
+                onChanged: (enabled) {
+                  HapticFeedback.selectionClick();
+                  if (enabled) {
+                    unawaited(LiquidGlassShaderManager.ensureLoaded());
+                  }
+                  var next = prefs.withDevRealLiquidGlassEnabled(enabled);
+                  if (enabled && !next.liquidGlassEnabled) {
+                    next = next.copyWith(liquidGlassEnabled: true);
+                  }
+                  LiquidGlassShaderManager.syncTuning(
+                    LiquidGlassTuning.fromJson(next.devLiquidGlassTuningMap),
+                  );
+                  onPrefsChanged(next);
+                  TintaToast.info(
+                    context,
+                    uwu(
+                      enabled
+                          ? 'Valódi Liquid Glass (Kyant0 1:1) engedélyezve'
+                          : 'Valódi Liquid Glass kikapcsolva',
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Container(
+                key: const ValueKey<String>(
+                  'dev-real-liquid-glass-support-badge',
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: OledTheme.semanticBadgeBg(accent, theme.brightness),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: OledTheme.semanticBadgeBorder(
+                      accent,
+                      theme.brightness,
+                    ),
+                    width: 0.9,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isSupported
+                          ? Icons.check_circle_rounded
+                          : Icons.info_outline_rounded,
+                      size: 13,
+                      color: fgAccent,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      uwu(
+                        isSupported
+                            ? 'Impeller Shader: Aktív'
+                            : 'Impeller Shader: Nem támogatott',
+                      ),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: fgAccent,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (prefs.devRealLiquidGlassEnabled) ...[
+            const SizedBox(height: 12),
+            Divider(
+              height: 1,
+              color: theme.dividerColor.withValues(alpha: 0.40),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    uwu('Élő optikai finomhangolás'),
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  key: const ValueKey<String>('dev-lg-tuning-reset'),
+                  onPressed: tuning.isDefault
+                      ? null
+                      : () {
+                          HapticFeedback.selectionClick();
+                          _updateTuning(
+                            refraction: LiquidGlassTuning.defaultRefraction,
+                            dispersion: LiquidGlassTuning.defaultDispersion,
+                            blur: LiquidGlassTuning.defaultBlur,
+                            highlight: LiquidGlassTuning.defaultHighlight,
+                          );
+                        },
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                  ),
+                  icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                  label: Text(
+                    uwu('Visszaállítás'),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            _buildTuningSlider(
+              context: context,
+              sliderKey: const ValueKey<String>('dev-lg-slider-refraction'),
+              label: 'Fénytörés (Refraction)',
+              formattedValue: '${tuning.refraction.toStringAsFixed(1)} px',
+              value: tuning.refraction,
+              min: LiquidGlassTuning.minRefraction,
+              max: LiquidGlassTuning.maxRefraction,
+              divisions: 48,
+              onChanged: (v) => _updateTuning(refraction: v),
+            ),
+            const SizedBox(height: 4),
+            _buildTuningSlider(
+              context: context,
+              sliderKey: const ValueKey<String>('dev-lg-slider-dispersion'),
+              label: 'Diszperzió (RGB)',
+              formattedValue: '${tuning.dispersion.toStringAsFixed(1)} px',
+              value: tuning.dispersion,
+              min: LiquidGlassTuning.minDispersion,
+              max: LiquidGlassTuning.maxDispersion,
+              divisions: 30,
+              onChanged: (v) => _updateTuning(dispersion: v),
+            ),
+            const SizedBox(height: 4),
+            _buildTuningSlider(
+              context: context,
+              sliderKey: const ValueKey<String>('dev-lg-slider-blur'),
+              label: 'Elmosás (Blur)',
+              formattedValue: '${tuning.blur.toStringAsFixed(1)} σ',
+              value: tuning.blur,
+              min: LiquidGlassTuning.minBlur,
+              max: LiquidGlassTuning.maxBlur,
+              divisions: 40,
+              onChanged: (v) => _updateTuning(blur: v),
+            ),
+            const SizedBox(height: 4),
+            _buildTuningSlider(
+              context: context,
+              sliderKey: const ValueKey<String>('dev-lg-slider-highlight'),
+              label: 'Perem fényesség',
+              formattedValue: '${(tuning.highlight * 100).round()}%',
+              value: tuning.highlight,
+              min: LiquidGlassTuning.minHighlight,
+              max: LiquidGlassTuning.maxHighlight,
+              divisions: 20,
+              onChanged: (v) => _updateTuning(highlight: v),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
