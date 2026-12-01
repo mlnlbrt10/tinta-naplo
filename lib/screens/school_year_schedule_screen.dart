@@ -17,7 +17,7 @@ import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
-import '../widgets/liquid_glass_lens.dart';
+import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_pull_to_refresh.dart';
 import '../widgets/tinta_toast.dart';
 

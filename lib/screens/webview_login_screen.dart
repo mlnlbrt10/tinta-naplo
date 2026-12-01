@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -50,6 +52,10 @@ class _WebViewLoginScreenState extends State<WebViewLoginScreen> {
       instituteCode: widget.initialInstituteCode,
       loginHint: widget.initialUsername,
     );
+
+    if (widget.initialInstituteCode == null && widget.initialUsername == null) {
+      unawaited(WebViewCookieManager().clearCookies().catchError((_) => false));
+    }
 
     _webViewController = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)

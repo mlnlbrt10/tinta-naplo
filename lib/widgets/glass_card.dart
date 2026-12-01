@@ -7,7 +7,7 @@ import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
 import 'christmas_snow_overlay.dart';
-import 'liquid_glass_lens.dart';
+import 'tinta_liquid_glass.dart';
 
 /// Backwards-compatible alias for [SoftGlassCard].
 typedef GlassCard = SoftGlassCard;
@@ -240,26 +240,20 @@ class LiquidGlassSurface extends StatelessWidget {
 
       final Widget glassContent;
       final useRealShaderDock = isDockStyle &&
-          LiquidGlassShaderManager.isRealGlassActive(effectivePrefs);
+          TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
       if (useRealShaderDock) {
         glassContent = Stack(
           clipBehavior: Clip.none,
           children: [
             Positioned.fill(
               child: IgnorePointer(
-                child: LiquidGlassLens(
+                child: TintaLiquidGlassBox(
                   borderRadius: effectiveRadius,
-                  refractionHeight: 20.0,
-                  refractionStrength: 12.0,
-                  dispersion: 1.2,
-                  zoom: 1.0,
-                  vibrancy: 1.14,
+                  refractionHeight: 18.0,
                   blurSigma: 6.0,
-                  fallbackBlurSigma: animatedSigma,
                   tintColor: isDark
-                      ? const Color(0xFF121620).withValues(alpha: 0.14)
+                      ? const Color(0xFF121620).withValues(alpha: 0.16)
                       : Colors.white.withValues(alpha: 0.28),
-                  highlightIntensity: 0.55,
                   child: const SizedBox.expand(),
                 ),
               ),
@@ -788,27 +782,45 @@ class SoftGlassCard extends StatelessWidget {
       ),
     );
 
+    Widget wrapLightweightStretch(Widget cardWidget) {
+      // Lightweight LiquidStretch press feedback on scrolling feed/timetable
+      // cards without adding heavy per-card shader BackdropFilter passes (120Hz).
+      if (isExpanded || !TintaLiquidGlassManager.isRealGlassActive(activePrefs)) {
+        return cardWidget;
+      }
+      return LiquidStretch(
+        interactionScale: 1.018,
+        stretch: 0.22,
+        resistance: 0.12,
+        child: cardWidget,
+      );
+    }
+
     if (!isDark) {
-      return maybeWrapSnowCap(
-        RepaintBoundary(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: effectiveRadius,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.04),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+      return wrapLightweightStretch(
+        maybeWrapSnowCap(
+          RepaintBoundary(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: effectiveRadius,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: glassCard,
             ),
-            child: glassCard,
           ),
         ),
       );
     }
 
-    return maybeWrapSnowCap(RepaintBoundary(child: glassCard));
+    return wrapLightweightStretch(
+      maybeWrapSnowCap(RepaintBoundary(child: glassCard)),
+    );
   }
 }
 

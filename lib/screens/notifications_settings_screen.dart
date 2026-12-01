@@ -11,7 +11,7 @@ import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/glass_card.dart';
-import '../widgets/liquid_glass_lens.dart';
+import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_toast.dart';
 
 /// Dedicated Notifications (`Értesítések`) settings screen allowing per-category
@@ -685,23 +685,15 @@ class _NotificationsSettingsScreenState
                         height: 22,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: OledTheme.gradeColor(previewGrade, activePrefs)
-                              .withValues(alpha: 0.22),
+                          color: OledTheme.gradeColor(previewGrade, activePrefs),
                           shape: BoxShape.circle,
-                          border: Border.all(
-                            color: OledTheme.gradeColor(previewGrade, activePrefs)
-                                .withValues(alpha: 0.7),
-                          ),
                         ),
                         child: Text(
                           '$previewGrade',
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w900,
-                            color: OledTheme.gradeColor(
-                              previewGrade,
-                              activePrefs,
-                            ),
+                            color: Colors.white,
                           ),
                         ),
                       ),

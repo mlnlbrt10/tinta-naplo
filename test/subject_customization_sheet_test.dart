@@ -149,6 +149,9 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('Tantárgy testreszabása'), findsNothing);
       expect(find.text('Matek emelt'), findsNWidgets(2));
+      // Scroll past the new SubjectGradeTrendChart so both grade cards are onscreen in the 600px test viewport.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -240));
+      await tester.pumpAndSettle();
       expect(find.textContaining('Tanár Úr'), findsNWidgets(2));
       expect(
         settingsProvider.prefs.subjectCustomNames['Matematika'],

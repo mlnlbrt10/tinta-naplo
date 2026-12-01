@@ -19,13 +19,13 @@ import 'services/wear_sync_service.dart';
 import 'theme/oled_theme.dart';
 import 'utils/platform_support.dart';
 import 'utils/uwu_helper.dart';
-import 'widgets/liquid_glass_lens.dart';
+import 'widgets/tinta_liquid_glass.dart';
 import 'widgets/tinta_splash_overlay.dart';
 import 'widgets/tinta_toast.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await LiquidGlassShaderManager.preload();
+  await TintaLiquidGlassManager.precache();
   runApp(const TintaNaploApp());
 }
 
@@ -95,6 +95,9 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     WidgetsBinding.instance.addObserver(this);
     _settingsProvider.addListener(_onProviderPrefsChanged);
     TokenStorageService.sessionNotifier.addListener(_onGlobalSessionChanged);
+    _settingsProvider.onSwitchAccount = _handleSwitchAccount;
+    _settingsProvider.onAddAccount = _handleAddAccount;
+    _settingsProvider.onRemoveAccount = _handleRemoveAccount;
     if (isAndroidPlatform) {
       TokenStorageService.externalSessionFallbackLoader =
           WearSyncService.instance.loadCachedSessionFromNative;
@@ -110,6 +113,11 @@ class _TintaNaploAppState extends State<TintaNaploApp>
         },
         onSessionUpdatedFromWatch: (rotated) {
           unawaited(_ingestRotatedWatchSession(rotated));
+        },
+        onWatchChristmasModeChanged: (enabled) {
+          if (mounted && _prefs.christmasModeEnabled != enabled) {
+            unawaited(_settingsProvider.setChristmasMode(enabled));
+          }
         },
       );
     }
@@ -266,9 +274,35 @@ class _TintaNaploAppState extends State<TintaNaploApp>
       }
     } catch (_) {}
 
+    if (restoredSession != null) {
+      final acctKey = TokenStorageService.accountKeyForSession(restoredSession);
+      unawaited(
+        _settingsProvider.setActiveAccountKey(acctKey).catchError((_) {}),
+      );
+      unawaited(
+        _tokenStorage
+            .loadSavedAccounts(activeFallback: restoredSession)
+            .then(_settingsProvider.updateSavedAccounts)
+            .catchError((_) {}),
+      );
+    }
+
     if (!mounted) return;
     if (restoredCache != null) {
       _commuteProvider.setLessons(restoredCache.todaysLessons);
+      if (restoredSession != null && restoredCache.student != null) {
+        unawaited(
+          _tokenStorage
+              .upsertSavedAccount(
+                restoredSession,
+                studentName: restoredCache.student!.name,
+                instituteName: restoredCache.student!.instituteName,
+                setAsActive: false,
+              )
+              .then(_settingsProvider.updateSavedAccounts)
+              .catchError((_) {}),
+        );
+      }
     }
     _set(() {
       _session = restoredSession;
@@ -426,6 +460,7 @@ class _TintaNaploAppState extends State<TintaNaploApp>
         (nextPrefs.seedColorValue != prevPrefs.seedColorValue ||
             nextPrefs.themeStyle != prevPrefs.themeStyle ||
             nextPrefs.uwuModeEnabled != prevPrefs.uwuModeEnabled ||
+            nextPrefs.christmasModeEnabled != prevPrefs.christmasModeEnabled ||
             nextPrefs.liveActivityEnabled != prevPrefs.liveActivityEnabled ||
             nextPrefs.demoModeEnabled != prevPrefs.demoModeEnabled ||
             nextPrefs.hideCancelledLessons != prevPrefs.hideCancelledLessons ||
@@ -485,11 +520,21 @@ class _TintaNaploAppState extends State<TintaNaploApp>
           caller: 'TintaNaploApp._launchWebViewLoginWithNavigator',
           action: preserveCache ? 'in_place_reauth_succeeded' : 'login_succeeded',
         );
+        final savedList = await _tokenStorage.upsertSavedAccount(
+          session,
+          setAsActive: true,
+        );
+        final acctKey = TokenStorageService.accountKeyForSession(session);
+        await _settingsProvider.setActiveAccountKey(acctKey);
+        _settingsProvider.updateSavedAccounts(savedList);
+        _kretaClient.clearLocalState();
+        final cached = preserveCache
+            ? _cachedDashboard
+            : await _kretaClient.loadCachedDashboard(session);
+        if (!mounted) return session;
         _set(() {
           _session = session;
-          if (!preserveCache) {
-            _cachedDashboard = null;
-          }
+          _cachedDashboard = cached;
         });
         if (isAndroidPlatform) {
           unawaited(
@@ -517,9 +562,100 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     }
   }
 
+  /// Switches immediately to another saved KRÉTA account with per-account
+  /// cache, widget, Wear OS, and notification isolation.
+  Future<void> _handleSwitchAccount(String accountKey) async {
+    final switched = await _tokenStorage.switchActiveAccount(accountKey);
+    if (switched == null || !mounted) return;
+    _kretaClient.clearLocalState();
+    await _settingsProvider.setActiveAccountKey(accountKey);
+    final saved = await _tokenStorage.loadSavedAccounts(activeFallback: switched);
+    _settingsProvider.updateSavedAccounts(saved);
+    DashboardData? cached;
+    try {
+      cached = await _kretaClient.loadCachedDashboard(switched);
+    } catch (_) {}
+    if (isAndroidPlatform) {
+      HomeWidgetSyncService.instance.clearMemoryCache();
+      if (cached != null) {
+        unawaited(
+          HomeWidgetSyncService.instance
+              .syncFromLessons(cached.todaysLessons, prefs: _prefs)
+              .catchError((_) => false),
+        );
+      }
+      unawaited(
+        WearSyncService.instance
+            .syncSessionToWatch(
+              session: switched,
+              student: cached?.student,
+              nickname: _prefs.nickname,
+              forceSync: true,
+              recentGrades: cached?.allGrades,
+              upcomingExams: cached?.tests,
+            )
+            .catchError((_) => false),
+      );
+    }
+    if (!mounted) return;
+    _set(() {
+      _session = switched;
+      _cachedDashboard = cached;
+    });
+    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+  }
+
+  /// Launches a clean WebView login flow to add an additional KRÉTA account.
+  Future<void> _handleAddAccount() async {
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null) return;
+    await _launchWebViewLoginWithNavigator(navigator, preserveCache: false);
+    if (mounted) {
+      _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    }
+  }
+
+  /// Removes a single saved KRÉTA account and its isolated cache/snapshot.
+  /// If another account remains, switches to it seamlessly; otherwise logs out.
+  Future<void> _handleRemoveAccount(String accountKey) async {
+    final currentKey = _session != null
+        ? TokenStorageService.accountKeyForSession(_session)
+        : null;
+    final nextSession = await _tokenStorage.removeSavedAccount(
+      accountKey,
+      currentActiveKey: currentKey,
+    );
+    final remaining = await _tokenStorage.loadSavedAccounts();
+    _settingsProvider.updateSavedAccounts(remaining);
+    if (nextSession == null) {
+      await _handleLogout();
+      return;
+    }
+    if (currentKey == accountKey) {
+      await _handleSwitchAccount(
+        TokenStorageService.accountKeyForSession(nextSession),
+      );
+    }
+  }
+
   /// Explicit user-initiated logout (ONLY called from the "Kijelentkezés" button).
   Future<void> _handleLogout() async {
     final previousSession = _session;
+    if (previousSession != null) {
+      final prevKey = TokenStorageService.accountKeyForSession(previousSession);
+      final remaining = await _tokenStorage.removeSavedAccount(
+        prevKey,
+        currentActiveKey: prevKey,
+      );
+      final updatedList = await _tokenStorage.loadSavedAccounts();
+      _settingsProvider.updateSavedAccounts(updatedList);
+      if (remaining != null) {
+        await _handleSwitchAccount(
+          TokenStorageService.accountKeyForSession(remaining),
+        );
+        return;
+      }
+    }
     try {
       if (previousSession != null) {
         await _tokenStorage.clearDashboardCache(
@@ -612,15 +748,19 @@ class _TintaNaploAppState extends State<TintaNaploApp>
                       children: [
                         child ?? const SizedBox.shrink(),
                         if (_showSplashOverlay)
-                          TintaSplashOverlay(
-                            key: const ValueKey<String>('tinta-splash-overlay'),
-                            isLoading: _isSplashLoading,
-                            accentColor: activeTheme.colorScheme.primary,
-                            onDismissed: () {
-                              if (mounted) {
-                                setState(() => _showSplashOverlay = false);
-                              }
-                            },
+                          Positioned.fill(
+                            child: TintaSplashOverlay(
+                              key: const ValueKey<String>(
+                                'tinta-splash-overlay',
+                              ),
+                              isLoading: _isSplashLoading,
+                              accentColor: activeTheme.colorScheme.primary,
+                              onDismissed: () {
+                                if (mounted && _showSplashOverlay) {
+                                  _set(() => _showSplashOverlay = false);
+                                }
+                              },
+                            ),
                           ),
                       ],
                     ),
@@ -645,11 +785,15 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     }
 
     if (_session != null || _prefs.demoModeEnabled) {
+      final activeSession =
+          _session ?? DemoDataService.instance.buildDemoSession();
+      final activeAccountKey =
+          TokenStorageService.accountKeyForSession(activeSession);
       return Builder(
         builder: (navContext) {
           return HomeScreen(
-            initialSession:
-                _session ?? DemoDataService.instance.buildDemoSession(),
+            key: ValueKey<String>('home-acct-$activeAccountKey'),
+            initialSession: activeSession,
             initialCachedData: _cachedDashboard,
             kretaClient: _kretaClient,
             prefs: _prefs,

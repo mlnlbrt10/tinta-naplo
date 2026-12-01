@@ -6,22 +6,22 @@
     android:background="@drawable/tinta_widget_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="12dp"
-    android:paddingTop="10dp"
-    android:paddingEnd="14dp"
-    android:paddingBottom="10dp">
+    android:paddingStart="10dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
 
     <ImageView
         android:id="@+id/widget_ring_image"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
         android:contentDescription="Óraszám visszaszámláló"
         android:scaleType="fitCenter" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="11dp"
+        android:layout_marginStart="9dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -31,11 +31,11 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
-            android:letterSpacing="0.06"
+            android:letterSpacing="0.05"
             android:maxLines="1"
             android:text="TINTA NAPLÓ"
             android:textColor="#38BDF8"
-            android:textSize="10sp"
+            android:textSize="9sp"
             android:textStyle="bold" />
 
         <TextView
@@ -46,9 +46,9 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif"
             android:maxLines="1"
-            android:text="Órarend betöltése..."
+            android:text="Órarend"
             android:textColor="#F8FAFC"
-            android:textSize="15sp"
+            android:textSize="12.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -59,9 +59,21 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif"
             android:maxLines="1"
-            android:text="Érintsd meg a megnyitáshoz"
+            android:text="Koppints a frissítéshez"
             android:textColor="#94A3B8"
-            android:textSize="12sp" />
+            android:textSize="10.5sp" />
+
+        <ProgressBar
+            android:id="@+id/widget_progress_bar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="4dp"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/tinta_widget_progress_bar"
+            android:visibility="gone" />
     </LinearLayout>
 
 </LinearLayout>

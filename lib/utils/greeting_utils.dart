@@ -8,6 +8,7 @@ import 'package:kreta_api/kreta_api.dart';
 import '../services/token_storage_service.dart';
 import '../widgets/period_countdown_badge.dart'
     show isInactivePlaceholderLesson, isLessonCancelled;
+import 'mommy_helper.dart';
 import 'uwu_helper.dart';
 
 /// Time-based Hungarian greeting and student name resolution utilities.
@@ -417,6 +418,16 @@ class GreetingUtils {
       case GreetingSubtitleMode.none:
         raw = null;
     }
+    if (MommyHelper.isEnabled && !isUwu) {
+      final noMoreToday = mode == GreetingSubtitleMode.finishTime &&
+          (raw == null ||
+              raw.toLowerCase().contains('vége') ||
+              raw.toLowerCase().contains('nincs'));
+      return MommyHelper.greetingSubtitle(
+        rawSubtitle: raw,
+        noMoreLessonsToday: noMoreToday,
+      );
+    }
     if (raw == null || raw.isEmpty) return null;
     return isUwu ? UwuHelper.transform(raw, enabled: true) : raw;
   }
@@ -558,6 +569,10 @@ class GreetingUtils {
     final isUwu = uwuMode ?? UwuHelper.isEnabled;
     final local = (now ?? DateTime.now()).toLocal();
     final hour = local.hour;
+
+    if (MommyHelper.isEnabled && !isUwu) {
+      return MommyHelper.greeting(cleanName, local);
+    }
 
     if (funGreetingsEnabled) {
       final String template;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
@@ -42,6 +43,7 @@ class _TintaSplashOverlayState extends State<TintaSplashOverlay>
   late final Animation<double> _exitFade;
   late final Animation<double> _exitScale;
 
+  Timer? _exitSafetyTimer;
   bool _isExiting = false;
   bool _dismissNotified = false;
   bool _logoPrecached = false;
@@ -78,11 +80,8 @@ class _TintaSplashOverlayState extends State<TintaSplashOverlay>
     _exitScale = Tween<double>(begin: 1.0, end: 1.04).animate(_curvedExit);
 
     _exitController.addStatusListener((status) {
-      if (status == AnimationStatus.completed && !_dismissNotified) {
-        _dismissNotified = true;
-        _breathController.stop();
-        _progressController.stop();
-        widget.onDismissed?.call();
+      if (status == AnimationStatus.completed) {
+        _notifyDismissedOnce();
       }
     });
 
@@ -144,15 +143,30 @@ class _TintaSplashOverlayState extends State<TintaSplashOverlay>
     }
   }
 
+  void _notifyDismissedOnce() {
+    if (_dismissNotified) return;
+    _dismissNotified = true;
+    _exitSafetyTimer?.cancel();
+    _breathController.stop();
+    _progressController.stop();
+    widget.onDismissed?.call();
+  }
+
   void _beginExit() {
     if (_isExiting) return;
     setState(() => _isExiting = true);
     _breathController.stop();
     _exitController.forward();
+    // Hard safety net: guarantee dismissal even if ticker is throttled during cold start.
+    _exitSafetyTimer?.cancel();
+    _exitSafetyTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) _notifyDismissedOnce();
+    });
   }
 
   @override
   void dispose() {
+    _exitSafetyTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _breathCurve.dispose();
     _curvedExit.dispose();

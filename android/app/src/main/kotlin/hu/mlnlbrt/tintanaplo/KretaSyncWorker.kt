@@ -27,7 +27,7 @@ class KretaSyncWorker(
         private const val KEY_NOTIFICATION_CONFIG = "flutter.kreta_notification_config_v1"
         private const val KEY_NOTIFICATION_SNAPSHOT = "flutter.kreta_notification_snapshot_v1"
         private const val KEY_SESSION_BACKUP = "flutter.kreta_session_backup_v2"
-        private const val KEY_DEMO_ENABLED = "flutter.profile_prefs_v1"
+        private const val KEY_PROFILE_PREFS = "flutter.tinta_profile_prefs_v1"
     }
 
     private data class SessionData(
@@ -70,12 +70,12 @@ class KretaSyncWorker(
         }
 
         // Skip background sync while showcase demo mode is active.
-        val profilePrefsRaw = prefs.getString(KEY_DEMO_ENABLED, null)
+        val profilePrefsRaw = prefs.getString(KEY_PROFILE_PREFS, null)
+        var mommyModeOn = false
         if (!profilePrefsRaw.isNullOrBlank()) {
-            val demoOn = runCatching {
-                JSONObject(profilePrefsRaw).optJSONObject("extras")?.optBoolean("demoModeEnabled", false) == true
-            }.getOrDefault(false)
-            if (demoOn) return Result.success()
+            val extras = runCatching { JSONObject(profilePrefsRaw).optJSONObject("extras") }.getOrNull()
+            if (extras?.optBoolean("demoModeEnabled", false) == true) return Result.success()
+            mommyModeOn = extras?.optBoolean("devMommyModeEnabled", false) == true
         }
 
         var session = loadSession(prefs) ?: return Result.success()
@@ -148,7 +148,6 @@ class KretaSyncWorker(
         val currentAbsence = mutableSetOf<String>()
         val currentMessages = mutableSetOf<String>()
 
-        var nextNotifyId = 8500
         val shortDateFmt = SimpleDateFormat("MM. dd.", Locale.getDefault())
 
         // 1. Diff grades
@@ -176,7 +175,10 @@ class KretaSyncWorker(
                 }
                 currentGrades.add(uid)
 
-                if (initialized && gradeEnabled && !prevGrades.contains(uid)) {
+                if (initialized && gradeEnabled &&
+                    !prevGrades.contains(uid) &&
+                    !KretaNotificationDispatcher.isAlreadyNotified(prefs, acctKey, "grade", uid)
+                ) {
                     val weight = g.optInt("SulySzazalekErteke", 100).let { if (it > 0) "$it%" else "100%" }
                     val teacher = g.optCleanString("ErtekeloTanarNeve")
                     val topic = g.optCleanString("Tema").ifEmpty {
@@ -200,20 +202,37 @@ class KretaSyncWorker(
                         ?: defaultGradeTitleTpl
                     val bodyTpl = overrideObj?.optString("bodyTemplate")?.takeIf { it.isNotBlank() }
                         ?: defaultGradeBodyTpl
-                    val title = KretaNotificationDispatcher.renderTemplate(titleTpl, values)
+                    var title = KretaNotificationDispatcher.renderTemplate(titleTpl, values)
                         .ifEmpty { "Új jegy: $subjectName" }
-                    val body = KretaNotificationDispatcher.buildGradeNotificationBody(
+                    var body = KretaNotificationDispatcher.buildGradeNotificationBody(
                         bodyTpl,
                         subjectName,
                         if (numericNum in 1..5) numericNum else null,
                         values,
                     )
+                    if (mommyModeOn) {
+                        val transformed = KretaNotificationDispatcher.applyMommyNotificationCopy(
+                            category = "newGrade",
+                            title = title,
+                            body = body,
+                            gradeValue = if (numericNum in 1..5) numericNum else null,
+                        )
+                        title = transformed.first
+                        body = transformed.second
+                    }
+                    KretaNotificationDispatcher.markNotified(prefs, acctKey, "grade", uid)
+                    val payload = KretaNotificationDispatcher.buildDeepLinkPayloadJson(
+                        type = "grade",
+                        id = uid,
+                        date = recordedRaw.take(10),
+                    )
                     KretaNotificationDispatcher.showNotification(
                         applicationContext,
-                        nextNotifyId++,
+                        KretaNotificationDispatcher.stableNotificationId("grade", uid),
                         "newGrade",
                         title,
                         body,
+                        payloadJson = payload,
                     )
                 }
             }
@@ -241,7 +260,10 @@ class KretaSyncWorker(
                 }
                 currentTests.add(uid)
 
-                if (initialized && examEnabled && !prevTests.contains(uid)) {
+                if (initialized && examEnabled &&
+                    !prevTests.contains(uid) &&
+                    !KretaNotificationDispatcher.isAlreadyNotified(prefs, acctKey, "exam", uid)
+                ) {
                     val teacher = t.optCleanString("RogzitoTanarNeve")
                     val topic = t.optCleanString("Temaja")
                         .ifEmpty { t.optJSONObject("Modja")?.optCleanString("Leiras").orEmpty() }
@@ -257,15 +279,31 @@ class KretaSyncWorker(
                         "{substitute_teacher}" to "",
                         "{lesson_number}" to if (lessonNum > 0) lessonNum.toString() else "",
                     )
-                    val title = KretaNotificationDispatcher.renderTemplate(titleTpl, values)
+                    var title = KretaNotificationDispatcher.renderTemplate(titleTpl, values)
                         .ifEmpty { "Új számonkérés: $subjectName" }
-                    val body = KretaNotificationDispatcher.renderTemplate(bodyTpl, values)
+                    var body = KretaNotificationDispatcher.renderTemplate(bodyTpl, values)
+                    if (mommyModeOn) {
+                        val transformed = KretaNotificationDispatcher.applyMommyNotificationCopy(
+                            category = "newExam",
+                            title = title,
+                            body = body,
+                        )
+                        title = transformed.first
+                        body = transformed.second
+                    }
+                    KretaNotificationDispatcher.markNotified(prefs, acctKey, "exam", uid)
+                    val payload = KretaNotificationDispatcher.buildDeepLinkPayloadJson(
+                        type = "exam",
+                        id = uid,
+                        date = dateRaw.take(10),
+                    )
                     KretaNotificationDispatcher.showNotification(
                         applicationContext,
-                        nextNotifyId++,
+                        KretaNotificationDispatcher.stableNotificationId("exam", uid),
                         "newExam",
                         title,
                         body,
+                        payloadJson = payload,
                     )
                 }
             }
@@ -348,7 +386,9 @@ class KretaSyncWorker(
                     currentCancelled.add(cancelKey)
                     val alreadySeen = prevCancelled.contains(cancelKey) ||
                         prevCancelled.contains(legacyBase)
-                    if (!isLessonEnded && initialized && cancelEnabled && !alreadySeen) {
+                    if (!isLessonEnded && initialized && cancelEnabled && !alreadySeen &&
+                        !KretaNotificationDispatcher.isAlreadyNotified(prefs, acctKey, "cancelledLesson", cancelKey)
+                    ) {
                         val values = mapOf(
                             "{subject}" to subjectName,
                             "{grade}" to "",
@@ -364,12 +404,19 @@ class KretaSyncWorker(
                             .ifEmpty { "Elmaradt óra: $subjectName" }
                         val body = KretaNotificationDispatcher.renderTemplate(cancelBodyTpl, values)
                             .ifEmpty { "Elmaradt óra" }
+                        KretaNotificationDispatcher.markNotified(prefs, acctKey, "cancelledLesson", cancelKey)
+                        val payload = KretaNotificationDispatcher.buildDeepLinkPayloadJson(
+                            type = "timetable",
+                            id = rawUid.ifEmpty { identityBase },
+                            date = dateYmd,
+                        )
                         KretaNotificationDispatcher.showNotification(
                             applicationContext,
-                            nextNotifyId++,
+                            KretaNotificationDispatcher.stableNotificationId("cancelledLesson", cancelKey),
                             "cancelledLesson",
                             title,
                             body,
+                            payloadJson = payload,
                         )
                     }
                 } else if (isSubstituted) {
@@ -381,7 +428,9 @@ class KretaSyncWorker(
                     val legacySubKey = if (validSubTeacher.isNotEmpty()) "$legacyBase::$validSubTeacher" else ""
                     val alreadySeen = prevSubstituted.contains(subKey) ||
                         (legacySubKey.isNotEmpty() && prevSubstituted.contains(legacySubKey))
-                    if (!isLessonEnded && initialized && subEnabled && !alreadySeen) {
+                    if (!isLessonEnded && initialized && subEnabled && !alreadySeen &&
+                        !KretaNotificationDispatcher.isAlreadyNotified(prefs, acctKey, "substitution", subKey)
+                    ) {
                         val values = mapOf(
                             "{subject}" to subjectName,
                             "{grade}" to "",
@@ -396,12 +445,19 @@ class KretaSyncWorker(
                         val title = KretaNotificationDispatcher.renderTemplate(subTitleTpl, values)
                             .ifEmpty { "Helyettesítés: $subjectName" }
                         val body = KretaNotificationDispatcher.renderTemplate(subBodyTpl, values)
+                        KretaNotificationDispatcher.markNotified(prefs, acctKey, "substitution", subKey)
+                        val payload = KretaNotificationDispatcher.buildDeepLinkPayloadJson(
+                            type = "timetable",
+                            id = rawUid.ifEmpty { identityBase },
+                            date = dateYmd,
+                        )
                         KretaNotificationDispatcher.showNotification(
                             applicationContext,
-                            nextNotifyId++,
+                            KretaNotificationDispatcher.stableNotificationId("substitution", subKey),
                             "substitution",
                             title,
                             body,
+                            payloadJson = payload,
                         )
                     }
                 }
@@ -462,7 +518,10 @@ class KretaSyncWorker(
 
                 if (isLate) {
                     currentLate.add(uid)
-                    if (initialized && omissionsInitialized && lateEnabled && !prevLate.contains(uid)) {
+                    if (initialized && omissionsInitialized && lateEnabled &&
+                        !prevLate.contains(uid) &&
+                        !KretaNotificationDispatcher.isAlreadyNotified(prefs, acctKey, "lateArrival", uid)
+                    ) {
                         val values = mapOf(
                             "{subject}" to subjectName,
                             "{grade}" to "",
@@ -480,20 +539,39 @@ class KretaSyncWorker(
                             "{title}" to "",
                             "{preview}" to "",
                         )
-                        val title = KretaNotificationDispatcher.renderTemplate(lateTitleTpl, values)
+                        var title = KretaNotificationDispatcher.renderTemplate(lateTitleTpl, values)
                             .ifEmpty { "Késés: $subjectName" }
-                        val body = KretaNotificationDispatcher.renderTemplate(lateBodyTpl, values)
+                        var body = KretaNotificationDispatcher.renderTemplate(lateBodyTpl, values)
+                        if (mommyModeOn) {
+                            val transformed = KretaNotificationDispatcher.applyMommyNotificationCopy(
+                                category = "lateArrival",
+                                title = title,
+                                body = body,
+                            )
+                            title = transformed.first
+                            body = transformed.second
+                        }
+                        KretaNotificationDispatcher.markNotified(prefs, acctKey, "lateArrival", uid)
+                        val payload = KretaNotificationDispatcher.buildDeepLinkPayloadJson(
+                            type = "timetable",
+                            id = uid,
+                            date = dateRaw.take(10),
+                        )
                         KretaNotificationDispatcher.showNotification(
                             applicationContext,
-                            nextNotifyId++,
+                            KretaNotificationDispatcher.stableNotificationId("lateArrival", uid),
                             "lateArrival",
                             title,
                             body,
+                            payloadJson = payload,
                         )
                     }
                 } else {
                     currentAbsence.add(uid)
-                    if (initialized && omissionsInitialized && absenceEnabled && !prevAbsence.contains(uid)) {
+                    if (initialized && omissionsInitialized && absenceEnabled &&
+                        !prevAbsence.contains(uid) &&
+                        !KretaNotificationDispatcher.isAlreadyNotified(prefs, acctKey, "absence", uid)
+                    ) {
                         val values = mapOf(
                             "{subject}" to subjectName,
                             "{grade}" to "",
@@ -511,15 +589,31 @@ class KretaSyncWorker(
                             "{title}" to "",
                             "{preview}" to "",
                         )
-                        val title = KretaNotificationDispatcher.renderTemplate(absTitleTpl, values)
+                        var title = KretaNotificationDispatcher.renderTemplate(absTitleTpl, values)
                             .ifEmpty { "Hiányzás: $subjectName" }
-                        val body = KretaNotificationDispatcher.renderTemplate(absBodyTpl, values)
+                        var body = KretaNotificationDispatcher.renderTemplate(absBodyTpl, values)
+                        if (mommyModeOn) {
+                            val transformed = KretaNotificationDispatcher.applyMommyNotificationCopy(
+                                category = "absence",
+                                title = title,
+                                body = body,
+                            )
+                            title = transformed.first
+                            body = transformed.second
+                        }
+                        KretaNotificationDispatcher.markNotified(prefs, acctKey, "absence", uid)
+                        val payload = KretaNotificationDispatcher.buildDeepLinkPayloadJson(
+                            type = "timetable",
+                            id = uid,
+                            date = dateRaw.take(10),
+                        )
                         KretaNotificationDispatcher.showNotification(
                             applicationContext,
-                            nextNotifyId++,
+                            KretaNotificationDispatcher.stableNotificationId("absence", uid),
                             "absence",
                             title,
                             body,
+                            payloadJson = payload,
                         )
                     }
                 }
@@ -549,7 +643,10 @@ class KretaSyncWorker(
                 val msgKey = "msg:$rawUid"
                 currentMessages.add(msgKey)
 
-                if (initialized && messagesInitialized && msgEnabled && !prevMessages.contains(msgKey)) {
+                if (initialized && messagesInitialized && msgEnabled &&
+                    !prevMessages.contains(msgKey) &&
+                    !KretaNotificationDispatcher.isAlreadyNotified(prefs, acctKey, "message", rawUid)
+                ) {
                     val sender = (nested?.optString("feladoNev") ?: "").ifBlank {
                         item.optString("uzenetFeladoNev")
                     }.trim().ifEmpty { "KRÉTA Üzenet" }
@@ -581,15 +678,31 @@ class KretaSyncWorker(
                         "{title}" to msgSubject,
                         "{preview}" to cleanPreview,
                     )
-                    val title = KretaNotificationDispatcher.renderTemplate(msgTitleTpl, values)
+                    var title = KretaNotificationDispatcher.renderTemplate(msgTitleTpl, values)
                         .ifEmpty { "Új üzenet: $sender" }
-                    val body = KretaNotificationDispatcher.renderTemplate(msgBodyTpl, values)
+                    var body = KretaNotificationDispatcher.renderTemplate(msgBodyTpl, values)
+                    if (mommyModeOn) {
+                        val transformed = KretaNotificationDispatcher.applyMommyNotificationCopy(
+                            category = "newMessage",
+                            title = title,
+                            body = body,
+                        )
+                        title = transformed.first
+                        body = transformed.second
+                    }
+                    KretaNotificationDispatcher.markNotified(prefs, acctKey, "message", rawUid)
+                    val payload = KretaNotificationDispatcher.buildDeepLinkPayloadJson(
+                        type = "message",
+                        id = rawUid,
+                        date = sentRaw.take(10),
+                    )
                     KretaNotificationDispatcher.showNotification(
                         applicationContext,
-                        nextNotifyId++,
+                        KretaNotificationDispatcher.stableNotificationId("message", rawUid),
                         "newMessage",
                         title,
                         body,
+                        payloadJson = payload,
                     )
                 }
             }

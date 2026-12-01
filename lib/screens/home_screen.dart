@@ -20,6 +20,7 @@ import '../services/wear_sync_service.dart';
 import '../theme/minimalist_tokens.dart';
 import '../theme/oled_theme.dart';
 import '../utils/greeting_utils.dart';
+import '../utils/mommy_helper.dart';
 import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
@@ -27,7 +28,7 @@ import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/expandable_profile_card.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
-import '../widgets/liquid_glass_lens.dart';
+import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/menetrend_hero_card.dart';
 import '../widgets/skeleton_shimmer.dart';
 import '../widgets/subject_icon.dart';
@@ -487,14 +488,15 @@ class _PreClassCountdownBannerState extends State<_PreClassCountdownBanner>
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
-        const SizedBox(height: 7),
+        const SizedBox(height: 8),
         ClipRRect(
           borderRadius: BorderRadius.circular(999),
           child: LinearProgressIndicator(
+            key: const ValueKey<String>('home-preclass-countdown-progress'),
             value: progress,
-            minHeight: 3.5,
+            minHeight: 7.5,
             backgroundColor:
-                scheme.onSurface.withValues(alpha: isDark ? 0.10 : 0.08),
+                scheme.onSurface.withValues(alpha: isDark ? 0.12 : 0.10),
             valueColor: AlwaysStoppedAnimation<Color>(accent),
           ),
         ),
@@ -580,6 +582,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _funFactEpoch = 0;
   bool _funFactsPreloadStarted = false;
   String? _lastFinishTimeLabel;
+  NotificationDeepLinkPayload? _deferredNotificationDeepLink;
 
   final DateFormat _timeFormat = DateFormat('HH:mm');
 
@@ -690,7 +693,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (isAndroidPlatform) {
       HomeWidgetSyncService.instance.openTimetableSignal
           .addListener(_onOpenTimetableSignal);
+      KretaNotificationService.instance.initializeDeepLinkListener();
     }
+    KretaNotificationService.instance.deepLinkNotifier
+        .addListener(_onNotificationDeepLinkChanged);
     _hydrateFallbackCompletedHomeworkIds();
     _loadDismissedUnexcusedOmissionIds();
     if (_data != null) {
@@ -717,6 +723,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           GitHubUpdaterService.checkForUpdates(context, manual: false);
         }
         unawaited(_checkPendingOpenTimetableTab());
+        unawaited(_checkPendingNotificationDeepLink());
       }
     });
     _startCountdownTimer();
@@ -854,6 +861,151 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _selectBottomTab(_timetableTabIndex);
   }
 
+  void _onNotificationDeepLinkChanged() {
+    if (!mounted) return;
+    final payload = KretaNotificationService.instance.deepLinkNotifier.value;
+    if (payload == null) return;
+    KretaNotificationService.instance.clearPendingDeepLink();
+    _handleNotificationDeepLink(payload);
+  }
+
+  Future<void> _checkPendingNotificationDeepLink() async {
+    final live = KretaNotificationService.instance.deepLinkNotifier.value;
+    if (live != null && mounted) {
+      KretaNotificationService.instance.clearPendingDeepLink();
+      _handleNotificationDeepLink(live);
+      return;
+    }
+    if (!isAndroidPlatform) return;
+    try {
+      final pending = await KretaNotificationService.instance
+          .consumePendingNotificationPayload();
+      if (pending != null && mounted) {
+        KretaNotificationService.instance.clearPendingDeepLink();
+        _handleNotificationDeepLink(pending);
+      }
+    } catch (_) {}
+  }
+
+  void _handleNotificationDeepLink(NotificationDeepLinkPayload payload) {
+    if (!mounted) return;
+    final data = _data;
+    if (data == null && payload.type != 'timetable' && payload.type != 'message') {
+      _deferredNotificationDeepLink = payload;
+      return;
+    }
+    _deferredNotificationDeepLink = null;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+
+    switch (payload.type) {
+      case 'grade':
+        _selectBottomTab(1);
+        final grades = data?.allGrades ?? const <Grade>[];
+        Grade? match;
+        if (payload.id.isNotEmpty) {
+          for (final g in grades) {
+            if (g.uid.trim() == payload.id) {
+              match = g;
+              break;
+            }
+          }
+        }
+        match ??= grades.isNotEmpty ? grades.first : null;
+        if (match != null) {
+          final target = match;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            showGradeInspectionModal(
+              context,
+              target,
+              prefs: _activePrefs,
+            );
+          });
+        }
+        break;
+      case 'exam':
+        _selectBottomTab(0);
+        _selectFeedFilter(ActivityFeedFilter.tests);
+        final tests = data?.tests ?? const <Test>[];
+        Test? match;
+        if (payload.id.isNotEmpty) {
+          for (final t in tests) {
+            if (t.uid.trim() == payload.id) {
+              match = t;
+              break;
+            }
+          }
+        }
+        match ??= tests.isNotEmpty ? tests.first : null;
+        if (match != null) {
+          final target = match;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            showTestInspectionModal(
+              context,
+              target,
+              prefs: _activePrefs,
+            );
+          });
+        }
+        break;
+      case 'homework':
+        _selectBottomTab(0);
+        _selectFeedFilter(ActivityFeedFilter.homeworks);
+        final hws = data?.homeworks ?? const <Homework>[];
+        Homework? match;
+        if (payload.id.isNotEmpty) {
+          for (final h in hws) {
+            if (h.uid.trim() == payload.id) {
+              match = h;
+              break;
+            }
+          }
+        }
+        match ??= hws.isNotEmpty ? hws.first : null;
+        if (match != null) {
+          final target = match;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            showHomeworkInspectionModal(
+              context,
+              target,
+              prefs: _activePrefs,
+            );
+          });
+        }
+        break;
+      case 'message':
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _openMessagesScreen(
+            initialMessageUid: payload.id.isNotEmpty ? payload.id : null,
+          );
+        });
+        break;
+      case 'timetable':
+      default:
+        _selectBottomTab(_timetableTabIndex);
+        if (payload.id.isNotEmpty) {
+          final lessons = data?.todaysLessons ?? const <Lesson>[];
+          for (final l in lessons) {
+            if (l.uid.trim() == payload.id) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                showLessonInspectionModal(
+                  context,
+                  l,
+                  prefs: _activePrefs,
+                );
+              });
+              break;
+            }
+          }
+        }
+        break;
+    }
+  }
+
   void _syncHomeWidgetsFromDashboard(
     DashboardData data, {
     bool forceUpcomingRefresh = false,
@@ -881,6 +1033,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       _maybeSyncCommuteOnTick(forceWindowCheck: true);
       unawaited(_checkPendingOpenTimetableTab());
+      unawaited(_checkPendingNotificationDeepLink());
       if (isAndroidPlatform) {
         final currentData = _data;
         if (currentData != null) {
@@ -1176,6 +1329,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       HomeWidgetSyncService.instance.openTimetableSignal
           .removeListener(_onOpenTimetableSignal);
     }
+    KretaNotificationService.instance.deepLinkNotifier
+        .removeListener(_onNotificationDeepLinkChanged);
     _settingsProvider?.removeListener(_onSettingsChangedForDemo);
     _countdownTimer?.cancel();
     _countdownTick.dispose();
@@ -1387,6 +1542,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           }
           unawaited(_refreshCommute(allowDelayNotifications: false));
           _syncHomeWidgetsFromDashboard(cached);
+          final deferred = _deferredNotificationDeepLink;
+          if (deferred != null) {
+            _handleNotificationDeepLink(deferred);
+          }
         }
       }
 
@@ -1428,6 +1587,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ?.settings;
       if (settings != null) {
         unawaited(settings.ingestGrades(result.allGrades).catchError((_) {}));
+        if (!_activePrefs.demoModeEnabled &&
+            !DemoDataService.isDemoSession(result.activeSession)) {
+          unawaited(() async {
+            const storage = TokenStorageService();
+            await storage.upsertSavedAccount(
+              result.activeSession,
+              studentName: result.student?.name,
+              instituteName: result.student?.instituteName,
+            );
+            final updated = await storage.loadSavedAccounts();
+            settings.updateSavedAccounts(updated);
+          }().catchError((_) {}));
+        }
       }
       if (playInitialEntrance) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1484,6 +1656,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _processUpcomingNotifications(result).then<void>((_) {}, onError: (_, _) {}),
       );
       _syncHomeWidgetsFromDashboard(result);
+      final deferred = _deferredNotificationDeepLink;
+      if (deferred != null) {
+        _handleNotificationDeepLink(deferred);
+      }
     } on VerifiedInvalidGrantException catch (e) {
       // ZERO AUTO-KICK POLICY:
       // Never wipe local cached data or instantly kick the user to LoginScreen!
@@ -1618,7 +1794,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _openMessagesScreen() {
+  void _openMessagesScreen({String? initialMessageUid}) {
     HapticFeedback.lightImpact();
     final currentMessages =
         _messagesOverride ?? _data?.messages ?? const <KretaMessage>[];
@@ -1642,6 +1818,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onPrefsChanged: widget.onPrefsChanged,
               onLogout: widget.onLogout,
               messagesOnly: true,
+              initialMessageUid: initialMessageUid,
               onMessagesChanged: (updated) {
                 if (mounted) {
                   setState(() => _messagesOverride = updated);
@@ -1659,7 +1836,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final min = MinimalistTokens.of(_activePrefs);
     final btnSize = min.enabled ? 32.0 : 40.0;
     final isDark = theme.brightness == Brightness.dark;
-    final isRealGlass = LiquidGlassShaderManager.isRealGlassActive(_activePrefs);
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(_activePrefs);
     final Widget mailIcon = Icon(
       unread > 0
           ? Icons.mark_email_unread_rounded
@@ -1718,9 +1895,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               LiquidGlassButton(
                 onTap: _openMessagesScreen,
                 borderRadius: BorderRadius.circular(999),
-                refractionHeight: 10.0,
-                refractionStrength: 10.0,
-                dispersion: 1.0,
+                refractionHeight: 12.0,
                 blurSigma: 5.0,
                 tintColor: isDark
                     ? const Color(0xFF141822).withValues(alpha: 0.16)
@@ -3361,6 +3536,39 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ],
                 ),
                 if (isOngoing) ...[
+                  const SizedBox(height: 12),
+                  LiveCountdownProgressScope(
+                    startTime: currentOrNext.start.toLocal(),
+                    endTime: currentOrNext.end.toLocal(),
+                    clock: widget.clock,
+                    builder: (_, snap) {
+                      final totalMs = currentOrNext.end
+                          .difference(currentOrNext.start)
+                          .inMilliseconds
+                          .clamp(1, 86400000);
+                      final elapsedMs = _now()
+                          .difference(currentOrNext.start.toLocal())
+                          .inMilliseconds
+                          .clamp(0, totalMs);
+                      final elapsedFrac = (elapsedMs / totalMs).clamp(0.03, 1.0);
+                      return ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          key: const ValueKey<String>(
+                            'home-ongoing-countdown-progress',
+                          ),
+                          value: elapsedFrac,
+                          minHeight: 7.5,
+                          backgroundColor: scheme.onSurface.withValues(
+                            alpha: isDark ? 0.12 : 0.10,
+                          ),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            scheme.primary,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                   const SizedBox(height: 14),
                   Divider(
                     color: theme.dividerColor.withValues(alpha: 0.65),
@@ -3390,7 +3598,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     endTime: currentOrNext.start.toLocal(),
                     clock: widget.clock,
                     builder: (_, snap) {
-                      final elapsed = (1.0 - snap.progress).clamp(0.02, 1.0);
+                      final totalMs = currentOrNext.start
+                          .difference(status.previousLesson!.end)
+                          .inMilliseconds
+                          .clamp(1, 86400000);
+                      final elapsedMs = _now()
+                          .difference(status.previousLesson!.end.toLocal())
+                          .inMilliseconds
+                          .clamp(0, totalMs);
+                      final elapsed = (elapsedMs / totalMs).clamp(0.03, 1.0);
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         mainAxisSize: MainAxisSize.min,
@@ -3410,14 +3626,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ],
                             ),
                           ),
-                          const SizedBox(height: 7),
+                          const SizedBox(height: 8),
                           ClipRRect(
                             borderRadius: BorderRadius.circular(999),
                             child: LinearProgressIndicator(
+                              key: const ValueKey<String>(
+                                'home-break-countdown-progress',
+                              ),
                               value: elapsed,
-                              minHeight: 3.5,
+                              minHeight: 7.5,
                               backgroundColor: scheme.onSurface.withValues(
-                                alpha: isDark ? 0.10 : 0.08,
+                                alpha: isDark ? 0.12 : 0.10,
                               ),
                               valueColor: AlwaysStoppedAnimation<Color>(
                                 scheme.primary,
@@ -4162,17 +4381,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                           SizedBox(height: min.enabled ? 1 : 2),
                           Text(
-                            uwuLabel(
-                              secondarySub,
-                              enabled: _activePrefs.uwuModeEnabled,
-                            ),
+                            _activePrefs.devMommyModeEnabled
+                                ? MommyHelper.shortGradeReaction(
+                                    grade.numericValue,
+                                  )
+                                : uwuLabel(
+                                    secondarySub,
+                                    enabled: _activePrefs.uwuModeEnabled,
+                                  ),
                             style: TextStyle(
                               fontSize: min.enabled ? 10.5 : 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: OledTheme.cardSubtitleColor(
-                                scheme,
-                                theme.brightness,
-                              ),
+                              fontWeight: _activePrefs.devMommyModeEnabled
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: _activePrefs.devMommyModeEnabled
+                                  ? const Color(0xFFF43F5E)
+                                  : OledTheme.cardSubtitleColor(
+                                      scheme,
+                                      theme.brightness,
+                                    ),
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
