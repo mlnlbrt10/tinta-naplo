@@ -844,7 +844,7 @@ class KretaSyncWorker(
         isoExpiresAt: String,
     ) {
         runCatching {
-            val raw = prefs.getString("flutter.kreta_saved_accounts_v1") ?: return
+            val raw = prefs.getString("flutter.kreta_saved_accounts_v1", null) ?: return
             if (raw.isBlank()) return
             val arr = JSONArray(raw)
             val targetKey = "${updated.instituteCode.trim()}|${updated.userName.ifBlank { "default" }.trim()}"
