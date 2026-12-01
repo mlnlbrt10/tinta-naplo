@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/dynamic_icon_service.dart';
 import '../services/menetrend_service.dart';
 import '../services/token_storage_service.dart';
+import '../services/wear_sync_service.dart';
 import '../theme/oled_theme.dart';
 
 /// Reactive controller managing [UserProfilePrefs] with synchronous listener
@@ -22,6 +23,11 @@ class SettingsProvider extends ChangeNotifier {
 
   final TokenStorageService _storage;
   UserProfilePrefs _prefs;
+  String _activeAccountKey = 'default';
+  List<SavedKretaAccount> _savedAccounts = const <SavedKretaAccount>[];
+  Future<void> Function(String accountKey)? onSwitchAccount;
+  Future<void> Function()? onAddAccount;
+  Future<void> Function(String accountKey)? onRemoveAccount;
   Set<String> _completedHomeworkIds;
   Set<String> _acknowledgedGradeIds = <String>{};
   Set<String> _glowingGradeIds = <String>{};
@@ -95,13 +101,25 @@ class SettingsProvider extends ChangeNotifier {
     }
   }
 
+  String get _scopedHomeworkKey => _activeAccountKey == 'default'
+      ? completedHomeworkPrefsKey
+      : '${completedHomeworkPrefsKey}_$_activeAccountKey';
+
+  String get _scopedAckGradesKey => _activeAccountKey == 'default'
+      ? acknowledgedGradesPrefsKey
+      : '${acknowledgedGradesPrefsKey}_$_activeAccountKey';
+
+  String get _scopedAckGradesInitKey => _activeAccountKey == 'default'
+      ? acknowledgedGradesInitPrefsKey
+      : '${acknowledgedGradesInitPrefsKey}_$_activeAccountKey';
+
   Future<void> _loadGradeGlowStateFromPrefs() async {
     if (_gradePrefsLoaded) return;
     try {
       final sp = await _safePrefs();
       if (sp == null) return;
-      final initialized = sp.getBool(acknowledgedGradesInitPrefsKey) ?? false;
-      final list = sp.getStringList(acknowledgedGradesPrefsKey);
+      final initialized = sp.getBool(_scopedAckGradesInitKey) ?? false;
+      final list = sp.getStringList(_scopedAckGradesKey);
       _acknowledgedGradesInitialized = initialized;
       if (list != null) {
         _acknowledgedGradeIds =
@@ -113,13 +131,17 @@ class SettingsProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> _saveAcknowledgedGradeIdsToPrefs(Set<String> ids) async {
+  Future<void> _saveAcknowledgedGradeIdsToPrefs(
+    Set<String> ids, {
+    String? ackKey,
+    String? initKey,
+  }) async {
     try {
       final sp = await _safePrefs();
       if (sp == null) return;
       final sorted = ids.toList()..sort();
-      await sp.setStringList(acknowledgedGradesPrefsKey, sorted);
-      await sp.setBool(acknowledgedGradesInitPrefsKey, true);
+      await sp.setStringList(ackKey ?? _scopedAckGradesKey, sorted);
+      await sp.setBool(initKey ?? _scopedAckGradesInitKey, true);
     } catch (_) {}
   }
 
@@ -133,12 +155,21 @@ class SettingsProvider extends ChangeNotifier {
         grades.map(gradeGlowKey).where((k) => k.isNotEmpty).toSet();
     if (incomingKeys.isEmpty) return;
 
+    final capturedAckKey = _scopedAckGradesKey;
+    final capturedInitKey = _scopedAckGradesInitKey;
+
     if (!_acknowledgedGradesInitialized) {
       _acknowledgedGradesInitialized = true;
       _acknowledgedGradeIds = Set<String>.from(incomingKeys);
       final snapshot = Set<String>.from(_acknowledgedGradeIds);
       _saveQueue = _saveQueue
-          .then((_) => _saveAcknowledgedGradeIdsToPrefs(snapshot))
+          .then(
+            (_) => _saveAcknowledgedGradeIdsToPrefs(
+              snapshot,
+              ackKey: capturedAckKey,
+              initKey: capturedInitKey,
+            ),
+          )
           .catchError((_) {});
       return;
     }
@@ -152,7 +183,13 @@ class SettingsProvider extends ChangeNotifier {
 
     final snapshot = Set<String>.from(_acknowledgedGradeIds);
     _saveQueue = _saveQueue
-        .then((_) => _saveAcknowledgedGradeIdsToPrefs(snapshot))
+        .then(
+          (_) => _saveAcknowledgedGradeIdsToPrefs(
+            snapshot,
+            ackKey: capturedAckKey,
+            initKey: capturedInitKey,
+          ),
+        )
         .catchError((_) {});
   }
 
@@ -182,11 +219,13 @@ class SettingsProvider extends ChangeNotifier {
         : <String>{};
     notifyListeners();
 
+    final capturedAckKey = _scopedAckGradesKey;
+    final capturedInitKey = _scopedAckGradesInitKey;
     final queued = _saveQueue.then((_) async {
       final sp = await _safePrefs();
       if (sp == null) return;
-      await sp.remove(acknowledgedGradesPrefsKey);
-      await sp.remove(acknowledgedGradesInitPrefsKey);
+      await sp.remove(capturedAckKey);
+      await sp.remove(capturedInitKey);
     }).catchError((_) {});
     _saveQueue = queued;
     await queued;
@@ -198,11 +237,13 @@ class SettingsProvider extends ChangeNotifier {
     return '${homework.subject.uid}_${homework.dueDate.toUtc().toIso8601String()}_${homework.description.hashCode}';
   }
 
-  static Future<Set<String>> loadCompletedHomeworkIdsFromPrefs() async {
+  static Future<Set<String>> loadCompletedHomeworkIdsFromPrefs({
+    String prefsKey = completedHomeworkPrefsKey,
+  }) async {
     try {
       final sp = await _safePrefs();
       if (sp == null) return <String>{};
-      final list = sp.getStringList(completedHomeworkPrefsKey);
+      final list = sp.getStringList(prefsKey);
       if (list == null) return <String>{};
       return list.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
     } catch (_) {
@@ -210,12 +251,15 @@ class SettingsProvider extends ChangeNotifier {
     }
   }
 
-  static Future<void> saveCompletedHomeworkIdsToPrefs(Set<String> ids) async {
+  static Future<void> saveCompletedHomeworkIdsToPrefs(
+    Set<String> ids, {
+    String prefsKey = completedHomeworkPrefsKey,
+  }) async {
     try {
       final sp = await _safePrefs();
       if (sp == null) return;
       final sorted = ids.toList()..sort();
-      await sp.setStringList(completedHomeworkPrefsKey, sorted);
+      await sp.setStringList(prefsKey, sorted);
     } catch (_) {}
   }
 
@@ -233,7 +277,9 @@ class SettingsProvider extends ChangeNotifier {
   /// out.
   Future<UserProfilePrefs> load({DateTime? now}) async {
     final loaded = await _storage.loadProfilePrefs();
-    final completed = await loadCompletedHomeworkIdsFromPrefs();
+    final completed = await loadCompletedHomeworkIdsFromPrefs(
+      prefsKey: _scopedHomeworkKey,
+    );
     await (_gradePrefsLoadFuture ??= _loadGradeGlowStateFromPrefs());
     if (_disposed) return loaded;
     final seasonal = loaded.applySeasonalChristmasDefault(now: now);
@@ -249,10 +295,57 @@ class SettingsProvider extends ChangeNotifier {
     return normalizedLoaded;
   }
 
-  /// Toggles the experimental Kyant0/AndroidLiquidGlass optical refraction
+  /// Toggles the experimental `liquid_glass_renderer` optical refraction
   /// fragment shader (`ui.ImageFilter.shader`) on floating chrome.
+  List<SavedKretaAccount> get savedAccounts => _savedAccounts;
+  String get activeAccountKey => _activeAccountKey;
+
+  void updateSavedAccounts(List<SavedKretaAccount> accounts) {
+    _savedAccounts = List<SavedKretaAccount>.unmodifiable(accounts);
+    _safeNotifyListeners();
+  }
+
+  /// Switches per-account scoped state (completed homeworks & first-seen grade
+  /// glow baseline) cleanly when switching between saved KRÉTA accounts.
+  Future<void> setActiveAccountKey(String accountKey) async {
+    final normalized =
+        accountKey.trim().isEmpty ? 'default' : accountKey.trim();
+    if (_activeAccountKey == normalized) return;
+    _activeAccountKey = normalized;
+    _glowingGradeIds = <String>{};
+    _gradePrefsLoaded = false;
+    _gradePrefsLoadFuture = null;
+    try {
+      final sp = await _safePrefs();
+      if (sp != null) {
+        _completedHomeworkIds =
+            (sp.getStringList(_scopedHomeworkKey) ?? const <String>[])
+                .map((e) => e.trim())
+                .where((e) => e.isNotEmpty)
+                .toSet();
+        _acknowledgedGradeIds =
+            (sp.getStringList(_scopedAckGradesKey) ?? const <String>[])
+                .map((e) => e.trim())
+                .where((e) => e.isNotEmpty)
+                .toSet();
+        _acknowledgedGradesInitialized =
+            sp.getBool(_scopedAckGradesInitKey) ?? false;
+        _gradePrefsLoaded = true;
+        _gradePrefsLoadFuture = Future<void>.value();
+        _completedHomeworkVersion++;
+      }
+    } catch (_) {}
+    _safeNotifyListeners();
+  }
+
   Future<void> setDevRealLiquidGlassEnabled(bool enabled) async {
     final next = prefs.withDevRealLiquidGlassEnabled(enabled);
+    await updatePrefs(next);
+  }
+
+  /// Toggles Developer Options "Mommy mód" (mutually exclusive with UwU mód).
+  Future<void> setDevMommyModeEnabled(bool enabled) async {
+    final next = prefs.withDevMommyModeEnabled(enabled);
     await updatePrefs(next);
   }
 
@@ -267,6 +360,11 @@ class SettingsProvider extends ChangeNotifier {
         next,
         mode: enabled ? 'christmas_auto' : 'manual',
       ).catchError((_) {}),
+    );
+    unawaited(
+      WearSyncService.instance
+          .syncChristmasModeToWatch(enabled)
+          .catchError((_) => false),
     );
   }
 
@@ -289,8 +387,9 @@ class SettingsProvider extends ChangeNotifier {
     _completedHomeworkVersion++;
     notifyListeners();
 
+    final capturedHwKey = _scopedHomeworkKey;
     final queued = _saveQueue.then((_) async {
-      await saveCompletedHomeworkIdsToPrefs(next);
+      await saveCompletedHomeworkIdsToPrefs(next, prefsKey: capturedHwKey);
     }).catchError((_) {});
     _saveQueue = queued;
     return queued;
@@ -325,8 +424,9 @@ class SettingsProvider extends ChangeNotifier {
     _completedHomeworkVersion++;
     notifyListeners();
 
+    final capturedHwKey = _scopedHomeworkKey;
     final queued = _saveQueue.then((_) async {
-      await saveCompletedHomeworkIdsToPrefs(next);
+      await saveCompletedHomeworkIdsToPrefs(next, prefsKey: capturedHwKey);
     }).catchError((_) {});
     _saveQueue = queued;
     return queued;

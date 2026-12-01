@@ -1,4 +1,6 @@
-/// Global UwU text transformers for Tinta Napló's Developer Mode Easter Eggs.
+// Global UwU text transformers for Tinta Napló's Developer Mode Easter Eggs.
+import 'mommy_helper.dart';
+
 class UwuHelper {
   /// Synchronized with `UserProfilePrefs.uwuModeEnabled`.
   static bool isEnabled = false;
@@ -87,6 +89,9 @@ class UwuHelper {
 
     final active = enabled ?? isEnabled;
     if (!active) {
+      if (MommyHelper.isEnabled) {
+        return MommyHelper.rewriteUiPhrase(source);
+      }
       return source;
     }
 

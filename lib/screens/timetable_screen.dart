@@ -19,7 +19,7 @@ import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
-import '../widgets/liquid_glass_lens.dart';
+import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/period_countdown_badge.dart';
 import '../widgets/skeleton_shimmer.dart';
 import '../widgets/tinta_error_state.dart';
@@ -1375,19 +1375,17 @@ class _TimetableScreenState extends State<TimetableScreen>
     required BoxBorder? border,
     required Widget child,
   }) {
-    if (LiquidGlassShaderManager.isRealGlassActive(prefs)) {
-      return LiquidGlassLens(
+    if (TintaLiquidGlassManager.isRealGlassActive(prefs)) {
+      return TintaLiquidGlassBox(
         borderRadius: borderRadius,
         padding: padding,
-        refractionHeight: 10.0,
-        refractionStrength: 10.0,
-        dispersion: 1.0,
-        zoom: 1.0,
-        vibrancy: 1.12,
+        refractionHeight: 12.0,
         blurSigma: 5.5,
-        fallbackBlurSigma: 10.0,
         tintColor: color,
-        highlightIntensity: 0.55,
+        enableStretch: true,
+        stretchScale: 1.04,
+        stretchFactor: 0.30,
+        useOwnLayer: false,
         child: child,
       );
     }
@@ -1462,7 +1460,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     final radius = BorderRadius.circular(min.enabled ? 11 : 20);
     final gap = min.enabled ? 4.0 : 6.0;
 
-    return Row(
+    final Widget controlsRow = Row(
       children: [
         _buildWeekBubbleButton(
           theme: theme,
@@ -1639,6 +1637,27 @@ class _TimetableScreenState extends State<TimetableScreen>
           ),
         ),
       ],
+    );
+    if (!TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
+      return controlsRow;
+    }
+    return ValueListenableBuilder<int>(
+      valueListenable: TintaLiquidGlassManager.revision,
+      child: controlsRow,
+      builder: (context, _, child) {
+        TintaLiquidGlassManager.syncTuningFromPrefs(effectivePrefs);
+        final settings = TintaLiquidGlassManager.activeTuning
+            .toRendererSettings(
+          brightness: theme.brightness,
+          refractionHeightOverride: 12.0,
+          frostOverride: 5.5,
+        );
+        return LiquidGlassLayer(
+          settings: settings,
+          fake: !TintaLiquidGlassManager.isShaderSupported,
+          child: child!,
+        );
+      },
     );
   }
 

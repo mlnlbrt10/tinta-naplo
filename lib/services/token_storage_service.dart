@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/kreta_auth_config.dart';
 import '../theme/custom_skin_config.dart';
+import '../utils/mommy_helper.dart';
 import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 
@@ -353,10 +354,10 @@ class UserProfilePrefs {
   static bool activeLiquidGlassBubblePhysicsEnabled = false;
   static bool activeDevRealLiquidGlassEnabled = false;
   static Map<String, double> activeDevLiquidGlassTuning = const <String, double>{
-    'refraction': 12.0,
-    'dispersion': 1.4,
+    'refraction': 16.0,
+    'chromaticAberration': 0.15,
     'blur': 6.0,
-    'highlight': 0.55,
+    'lightIntensity': 0.60,
   };
   static bool get activeSoftBlurEnabled => activeLiquidGlassEnabled;
   static LiquidGlassMode activeLiquidGlassMode = LiquidGlassMode.classicFrost;
@@ -364,6 +365,7 @@ class UserProfilePrefs {
   static bool activeMinimalistModeEnabled = false;
   static bool activeDemoModeEnabled = false;
   static bool activeFitymaModeEnabled = false;
+  static bool activeDevMommyModeEnabled = false;
   static String globalAppIconAsset = 'assets/images/tinta_icon.png';
   static CustomSkinConfig activeCustomSkin = const CustomSkinConfig();
 
@@ -374,8 +376,6 @@ class UserProfilePrefs {
   };
 
   static const Set<String> allChristmasIconIds = <String>{
-    'icon_christmas',
-    'icon_christmas_oled',
     'icon_christmas_cookies_oled',
     'icon_christmas_cookies_red',
     'icon_christmas_lights',
@@ -394,16 +394,7 @@ class UserProfilePrefs {
         norm == '.MainActivityIconChristmasLights';
   }
 
-  static bool isChristmasIconId(String id) {
-    final norm = id.trim();
-    return isNewChristmasIconId(norm) ||
-        norm == 'icon_christmas' ||
-        norm == 'christmas' ||
-        norm == '.MainActivityIconChristmas' ||
-        norm == 'icon_christmas_oled' ||
-        norm == 'christmas_oled' ||
-        norm == '.MainActivityIconChristmasOled';
-  }
+  static bool isChristmasIconId(String id) => isNewChristmasIconId(id);
 
   static void syncActiveGlobals(UserProfilePrefs prefs) {
     final effective = prefs.effectiveForPlatform();
@@ -418,10 +409,13 @@ class UserProfilePrefs {
     activeMinimalistModeEnabled = effective.minimalistModeEnabled;
     activeDemoModeEnabled = effective.demoModeEnabled;
     activeFitymaModeEnabled = effective.fitymaModeEnabled;
+    activeDevMommyModeEnabled = effective.devMommyModeEnabled;
     globalAppIconAsset = effective.activeAppIconAsset;
     activeCustomSkin = effective.customSkinConfig;
     UwuHelper.isEnabled = effective.uwuModeEnabled;
     UwuHelper.isFitymaEnabled = effective.fitymaModeEnabled;
+    MommyHelper.isEnabled =
+        effective.devMommyModeEnabled && !effective.uwuModeEnabled;
   }
 
   static bool _parseBool(dynamic value) => value == true || value == 'true';
@@ -487,7 +481,7 @@ class UserProfilePrefs {
   static const Map<int, int> defaultGradeColors = {
     5: 0xFF2E7D32, // Green
     4: 0xFF1565C0, // Blue
-    3: 0xFFF9A825, // Amber
+    3: 0xFFD97706, // Rich Amber (crisp contrast for pure white #FFFFFF text)
     2: 0xFFEF6C00, // Orange
     1: 0xFFC62828, // Red
   };
@@ -589,6 +583,20 @@ class UserProfilePrefs {
   UserProfilePrefs withFitymaMode(bool enabled) =>
       withExtra('fitymaModeEnabled', enabled);
 
+  /// Developer Options: App-wide playful "Mommy mód" copy & reactions.
+  /// Mutually exclusive with [uwuModeEnabled]: enabling one disables the other.
+  bool get devMommyModeEnabled =>
+      extras['devMommyModeEnabled'] == true && !uwuModeEnabled;
+
+  UserProfilePrefs withDevMommyModeEnabled(bool enabled) {
+    final nextExtras = Map<String, dynamic>.from(extras)
+      ..['devMommyModeEnabled'] = enabled;
+    return copyWith(
+      uwuModeEnabled: enabled ? false : uwuModeEnabled,
+      extras: nextExtras,
+    );
+  }
+
   /// Appearance: On iOS, defaults to following system Light/Dark mode unless the
   /// user explicitly chooses Dark or Light.
   bool get followSystemTheme =>
@@ -611,33 +619,36 @@ class UserProfilePrefs {
   bool get effectiveBubblePhysicsEnabled =>
       liquidGlassEnabled || liquidGlassBubblePhysicsEnabled;
 
-  /// Experimental Developer Settings flag: enables the Kyant0/AndroidLiquidGlass
-  /// optical refraction GPU fragment shader (`ui.ImageFilter.compose`) on
-  /// high-impact floating chrome. Defaults to `false` (zero overhead).
+  /// Experimental Developer Settings flag: enables `liquid_glass_renderer`
+  /// Impeller refraction & spring physics on floating chrome. Defaults to
+  /// `false` (zero overhead).
   bool get devRealLiquidGlassEnabled =>
       extras['devRealLiquidGlassEnabled'] == true;
 
   UserProfilePrefs withDevRealLiquidGlassEnabled(bool enabled) =>
       withExtra('devRealLiquidGlassEnabled', enabled);
 
-  /// Live-tuning optical parameters (`refraction`, `dispersion`, `blur`,
-  /// `highlight`) persisted in JSON export/import with safe clamped bounds
-  /// (plus seamless migration from legacy `*Scale` keys).
+  /// Live-tuning optical parameters (`refraction`, `chromaticAberration`,
+  /// `blur`, `lightIntensity`) persisted in JSON export/import with safe
+  /// clamped bounds for `liquid_glass_renderer`'s [LiquidGlassSettings].
   Map<String, double> get devLiquidGlassTuningMap {
     final raw = extras['devLiquidGlassTuning'];
     double readParam({
       required String key,
-      required String legacyScaleKey,
+      List<String> legacyKeys = const <String>[],
       required double fallback,
       required double min,
       required double max,
+      double legacyDivisor = 1.0,
     }) {
       if (raw is Map) {
         final v = raw[key];
         if (v is num && v.isFinite) return v.toDouble().clamp(min, max);
-        final legacy = raw[legacyScaleKey];
-        if (legacy is num && legacy.isFinite) {
-          return (legacy.toDouble() * fallback).clamp(min, max);
+        for (final lk in legacyKeys) {
+          final lv = raw[lk];
+          if (lv is num && lv.isFinite) {
+            return (lv.toDouble() / legacyDivisor).clamp(min, max);
+          }
         }
       }
       return fallback;
@@ -646,29 +657,30 @@ class UserProfilePrefs {
     return <String, double>{
       'refraction': readParam(
         key: 'refraction',
-        legacyScaleKey: 'refractionScale',
-        fallback: 12.0,
+        legacyKeys: const <String>['refractionScale'],
+        fallback: 16.0,
         min: 0.0,
-        max: 24.0,
+        max: 30.0,
       ),
-      'dispersion': readParam(
-        key: 'dispersion',
-        legacyScaleKey: 'dispersionScale',
-        fallback: 1.4,
+      'chromaticAberration': readParam(
+        key: 'chromaticAberration',
+        legacyKeys: const <String>['dispersion', 'dispersionScale'],
+        fallback: 0.15,
         min: 0.0,
-        max: 3.0,
+        max: 1.0,
+        legacyDivisor: 3.0,
       ),
       'blur': readParam(
         key: 'blur',
-        legacyScaleKey: 'blurScale',
+        legacyKeys: const <String>['blurScale'],
         fallback: 6.0,
         min: 0.0,
         max: 20.0,
       ),
-      'highlight': readParam(
-        key: 'highlight',
-        legacyScaleKey: 'highlightScale',
-        fallback: 0.55,
+      'lightIntensity': readParam(
+        key: 'lightIntensity',
+        legacyKeys: const <String>['highlight', 'highlightScale'],
+        fallback: 0.60,
         min: 0.0,
         max: 1.0,
       ),
@@ -677,16 +689,19 @@ class UserProfilePrefs {
 
   UserProfilePrefs withDevLiquidGlassTuning({
     double? refraction,
-    double? dispersion,
+    double? chromaticAberration,
     double? blur,
-    double? highlight,
+    double? lightIntensity,
   }) {
     final current = devLiquidGlassTuningMap;
     return withExtra('devLiquidGlassTuning', <String, double>{
-      'refraction': (refraction ?? current['refraction']!).clamp(0.0, 24.0),
-      'dispersion': (dispersion ?? current['dispersion']!).clamp(0.0, 3.0),
+      'refraction': (refraction ?? current['refraction']!).clamp(0.0, 30.0),
+      'chromaticAberration':
+          (chromaticAberration ?? current['chromaticAberration']!)
+              .clamp(0.0, 1.0),
       'blur': (blur ?? current['blur']!).clamp(0.0, 20.0),
-      'highlight': (highlight ?? current['highlight']!).clamp(0.0, 1.0),
+      'lightIntensity':
+          (lightIntensity ?? current['lightIntensity']!).clamp(0.0, 1.0),
     });
   }
 
@@ -1032,27 +1047,14 @@ class UserProfilePrefs {
       appIconPreset == '.MainActivityClassic' ||
       appIconPreset == 'MainActivityClassic';
 
-  bool get isChristmasOledAppIcon =>
-      appIconPreset == 'icon_christmas_oled' ||
-      appIconPreset == 'christmas_oled' ||
-      appIconPreset == '.MainActivityIconChristmasOled' ||
-      appIconPreset == 'MainActivityIconChristmasOled' ||
-      appIconPreset == '.MainActivityChristmasOled' ||
-      appIconPreset == 'MainActivityChristmasOled';
-
-  bool get isChristmasAppIcon =>
-      appIconPreset == 'icon_christmas' ||
-      appIconPreset == 'christmas' ||
-      appIconPreset == '.MainActivityIconChristmas' ||
-      appIconPreset == 'MainActivityIconChristmas' ||
-      appIconPreset == '.MainActivityChristmas' ||
-      appIconPreset == 'MainActivityChristmas';
-
   bool get isChristmasCookiesOledAppIcon =>
       appIconPreset == 'icon_christmas_cookies_oled' ||
       appIconPreset == 'christmas_cookies_oled' ||
       appIconPreset == '.MainActivityIconChristmasCookiesOled' ||
-      appIconPreset == 'MainActivityIconChristmasCookiesOled';
+      appIconPreset == 'MainActivityIconChristmasCookiesOled' ||
+      appIconPreset == 'icon_christmas_oled' ||
+      appIconPreset == 'christmas_oled' ||
+      appIconPreset == '.MainActivityIconChristmasOled';
 
   bool get isChristmasCookiesRedAppIcon =>
       appIconPreset == 'icon_christmas_cookies_red' ||
@@ -1064,7 +1066,10 @@ class UserProfilePrefs {
       appIconPreset == 'icon_christmas_lights' ||
       appIconPreset == 'christmas_lights' ||
       appIconPreset == '.MainActivityIconChristmasLights' ||
-      appIconPreset == 'MainActivityIconChristmasLights';
+      appIconPreset == 'MainActivityIconChristmasLights' ||
+      appIconPreset == 'icon_christmas' ||
+      appIconPreset == 'christmas' ||
+      appIconPreset == '.MainActivityIconChristmas';
 
   String get activeAppIconAsset {
     if (isClassicAppIcon) return 'assets/images/tinta_icon_classic.png';
@@ -1077,8 +1082,6 @@ class UserProfilePrefs {
     if (isChristmasLightsAppIcon) {
       return 'assets/icons/icon_christmas_lights.png';
     }
-    if (isChristmasOledAppIcon) return 'assets/images/icon_christmas_oled.png';
-    if (isChristmasAppIcon) return 'assets/images/icon_christmas.png';
     if (christmasModeEnabled &&
         (appIconPreset == 'default' || appIconPreset.isEmpty)) {
       return 'assets/icons/icon_christmas_lights.png';
@@ -1143,14 +1146,22 @@ class UserProfilePrefs {
   }) {
     final bool resolvedLiquidGlass =
         liquidGlassEnabled ?? cardBlurEnabled ?? this.liquidGlassEnabled;
+    final bool nextUwu = uwuModeEnabled ?? this.uwuModeEnabled;
     final Map<String, dynamic> resolvedExtras;
-    if (funGreetingsEnabled != null || greetingSubtitleMode != null) {
+    final bool needsExtrasCopy = funGreetingsEnabled != null ||
+        greetingSubtitleMode != null ||
+        (uwuModeEnabled == true &&
+            (extras ?? this.extras)['devMommyModeEnabled'] == true);
+    if (needsExtrasCopy) {
       resolvedExtras = Map<String, dynamic>.from(extras ?? this.extras);
       if (funGreetingsEnabled != null) {
         resolvedExtras['funGreetingsEnabled'] = funGreetingsEnabled;
       }
       if (greetingSubtitleMode != null) {
         resolvedExtras['greetingSubtitleMode'] = greetingSubtitleMode.id;
+      }
+      if (uwuModeEnabled == true) {
+        resolvedExtras['devMommyModeEnabled'] = false;
       }
     } else {
       resolvedExtras = extras ?? this.extras;
@@ -1170,7 +1181,7 @@ class UserProfilePrefs {
       roundingConfig: roundingConfig ?? this.roundingConfig,
       developerModeUnlocked:
           developerModeUnlocked ?? this.developerModeUnlocked,
-      uwuModeEnabled: uwuModeEnabled ?? this.uwuModeEnabled,
+      uwuModeEnabled: nextUwu,
       christmasModeEnabled: christmasModeEnabled ?? this.christmasModeEnabled,
       appIconPreset: appIconPreset ?? this.appIconPreset,
       backgroundPreset: backgroundPreset ?? this.backgroundPreset,
@@ -1299,7 +1310,8 @@ class UserProfilePrefs {
         final k = int.tryParse(entry.key.toString());
         final v = entry.value;
         if (k != null && v is num) {
-          gradeColors[k] = v.toInt();
+          final parsed = v.toInt();
+          gradeColors[k] = (k == 3 && parsed == 0xFFF9A825) ? 0xFFD97706 : parsed;
         }
       }
     }
@@ -3051,12 +3063,178 @@ class TokenStorageService {
     }
   }
 
+  static const _keySavedAccounts = 'kreta_saved_accounts_v1';
+  static const _keyActiveAccountKey = 'kreta_active_account_key_v1';
+  static final ValueNotifier<List<SavedKretaAccount>> savedAccountsNotifier =
+      ValueNotifier<List<SavedKretaAccount>>(const <SavedKretaAccount>[]);
+
   /// Builds a stable per-account key used to scope locally cached read message IDs.
   static String accountKeyForSession(StoredSession? session) {
     if (session == null) return 'default';
     final inst = session.instituteCode.trim();
     final user = (session.userName ?? 'default').trim();
     return '${inst.isEmpty ? 'default' : inst}|${user.isEmpty ? 'default' : user}';
+  }
+
+  /// Loads all saved KRÉTA accounts for Multi-Account switching.
+  /// Automatically migrates an existing single active session on first read.
+  Future<List<SavedKretaAccount>> loadSavedAccounts({
+    StoredSession? activeFallback,
+  }) async {
+    final result = <SavedKretaAccount>[];
+    String? raw;
+    try {
+      final sp = await SharedPreferences.getInstance()
+          .timeout(const Duration(milliseconds: 500));
+      raw = sp.getString(_keySavedAccounts);
+    } catch (_) {}
+    if (raw == null || raw.isEmpty) {
+      try {
+        raw = await _storage
+            .read(key: _keySavedAccounts)
+            .timeout(const Duration(milliseconds: 500));
+      } catch (_) {}
+    }
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map) {
+              final parsed = SavedKretaAccount.fromJson(
+                Map<String, dynamic>.from(item),
+              );
+              if (parsed != null) {
+                result.add(parsed);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (result.isEmpty && activeFallback != null) {
+      final migrated = SavedKretaAccount(
+        accountKey: accountKeyForSession(activeFallback),
+        session: activeFallback,
+      );
+      result.add(migrated);
+      await _persistSavedAccounts(result);
+    }
+    savedAccountsNotifier.value = List<SavedKretaAccount>.unmodifiable(result);
+    return result;
+  }
+
+  Future<void> _persistSavedAccounts(List<SavedKretaAccount> accounts) async {
+    final encoded = jsonEncode(accounts.map((a) => a.toJson()).toList());
+    savedAccountsNotifier.value =
+        List<SavedKretaAccount>.unmodifiable(accounts);
+    try {
+      final sp = await SharedPreferences.getInstance()
+          .timeout(const Duration(milliseconds: 500));
+      await sp.setString(_keySavedAccounts, encoded);
+    } catch (_) {}
+    try {
+      await _storage
+          .write(key: _keySavedAccounts, value: encoded)
+          .timeout(const Duration(milliseconds: 500));
+    } catch (_) {}
+  }
+
+  /// Inserts or updates [session] in the saved multi-account roster.
+  Future<List<SavedKretaAccount>> upsertSavedAccount(
+    StoredSession session, {
+    String? studentName,
+    String? instituteName,
+    bool setAsActive = true,
+  }) async {
+    final key = accountKeyForSession(session);
+    final accounts = List<SavedKretaAccount>.from(await loadSavedAccounts());
+    final idx = accounts.indexWhere((a) => a.accountKey == key);
+    final existing = idx >= 0 ? accounts[idx] : null;
+    final updated = SavedKretaAccount(
+      accountKey: key,
+      session: session,
+      studentName: (studentName != null && studentName.trim().isNotEmpty)
+          ? studentName.trim()
+          : existing?.studentName,
+      instituteName: (instituteName != null && instituteName.trim().isNotEmpty)
+          ? instituteName.trim()
+          : existing?.instituteName,
+    );
+    if (idx >= 0) {
+      accounts[idx] = updated;
+    } else {
+      accounts.add(updated);
+    }
+    await _persistSavedAccounts(accounts);
+    if (setAsActive) {
+      try {
+        final sp = await SharedPreferences.getInstance();
+        await sp.setString(_keyActiveAccountKey, key);
+      } catch (_) {}
+      await saveSession(session);
+    }
+    return accounts;
+  }
+
+  /// Switches the active KRÉTA session to [accountKey], isolating caches and
+  /// updating active storage so background sync & Wear sync track the switch.
+  Future<StoredSession?> switchActiveAccount(String accountKey) async {
+    final accounts = await loadSavedAccounts();
+    final match = accounts.cast<SavedKretaAccount?>().firstWhere(
+          (a) => a?.accountKey == accountKey,
+          orElse: () => null,
+        );
+    if (match == null) return null;
+    _sessionGeneration++;
+    _lastRefreshedSession = null;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setString(_keyActiveAccountKey, accountKey);
+    } catch (_) {}
+    await saveSession(match.session);
+    return match.session;
+  }
+
+  /// Removes [accountKey] and wipes ONLY its per-account dashboard cache,
+  /// read-message bucket, and notification snapshot. Returns the next active
+  /// session if another account remains, or `null` if no accounts remain.
+  Future<StoredSession?> removeSavedAccount(
+    String accountKey, {
+    String? currentActiveKey,
+  }) async {
+    final accounts = List<SavedKretaAccount>.from(await loadSavedAccounts());
+    accounts.removeWhere((a) => a.accountKey == accountKey);
+    await _persistSavedAccounts(accounts);
+    await clearDashboardCache(accountKey);
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final snapRaw = sp.getString('kreta_notification_snapshot_v1');
+      if (snapRaw != null && snapRaw.isNotEmpty) {
+        final decoded = jsonDecode(snapRaw);
+        if (decoded is Map && decoded.containsKey(accountKey)) {
+          decoded.remove(accountKey);
+          await sp.setString(
+            'kreta_notification_snapshot_v1',
+            jsonEncode(decoded),
+          );
+        }
+      }
+    } catch (_) {}
+
+    if (accounts.isEmpty) {
+      await clearSession(isUserInitiated: true);
+      return null;
+    }
+    final bool removedActive = currentActiveKey == null ||
+        currentActiveKey == accountKey ||
+        !accounts.any((a) => a.accountKey == currentActiveKey);
+    if (removedActive) {
+      return switchActiveAccount(accounts.first.accountKey);
+    }
+    return accounts
+        .firstWhere((a) => a.accountKey == currentActiveKey)
+        .session;
   }
 
   /// Loads locally persisted read message keys for [accountKey].
@@ -3268,5 +3446,79 @@ class TokenStorageService {
     _inMemoryReporterToken = null;
     _inMemorySubmittedTicketIds = <String>[];
     _inMemoryCachedTicketsJson = null;
+  }
+}
+
+/// Saved KRÉTA account entry for Multi-Account switching.
+class SavedKretaAccount {
+  final String accountKey;
+  final StoredSession session;
+  final String? studentName;
+  final String? instituteName;
+
+  const SavedKretaAccount({
+    required this.accountKey,
+    required this.session,
+    this.studentName,
+    this.instituteName,
+  });
+
+  String get displayLabel {
+    if (studentName != null && studentName!.trim().isNotEmpty) {
+      return studentName!.trim();
+    }
+    if (session.userName != null && session.userName!.trim().isNotEmpty) {
+      return session.userName!.trim();
+    }
+    return session.instituteCode;
+  }
+
+  String get displaySubtitle {
+    if (instituteName != null && instituteName!.trim().isNotEmpty) {
+      return instituteName!.trim();
+    }
+    return session.instituteCode;
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'accountKey': accountKey,
+        'accessToken': session.accessToken,
+        'refreshToken': session.refreshToken,
+        'idToken': session.idToken,
+        'instituteCode': session.instituteCode,
+        'userName': session.userName,
+        'expiresAt': session.expiresAt.toUtc().toIso8601String(),
+        'studentName': studentName,
+        'instituteName': instituteName,
+      };
+
+  static SavedKretaAccount? fromJson(Map<String, dynamic> json) {
+    final accessToken = (json['accessToken'] as String?)?.trim() ?? '';
+    final refreshToken = (json['refreshToken'] as String?)?.trim() ?? '';
+    final instituteCode = (json['instituteCode'] as String?)?.trim() ?? '';
+    if (accessToken.isEmpty || refreshToken.isEmpty || instituteCode.isEmpty) {
+      return null;
+    }
+    final expiresAt = DateTime.tryParse(json['expiresAt']?.toString() ?? '') ??
+        DateTime.now().toUtc();
+    final userName = (json['userName'] as String?)?.trim();
+    final session = StoredSession(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+      idToken: (json['idToken'] as String?) ?? '',
+      instituteCode: instituteCode,
+      userName: (userName != null && userName.isNotEmpty) ? userName : null,
+      expiresAt: expiresAt,
+    );
+    final rawKey = (json['accountKey'] as String?)?.trim();
+    final key = (rawKey != null && rawKey.isNotEmpty)
+        ? rawKey
+        : TokenStorageService.accountKeyForSession(session);
+    return SavedKretaAccount(
+      accountKey: key,
+      session: session,
+      studentName: (json['studentName'] as String?)?.trim(),
+      instituteName: (json['instituteName'] as String?)?.trim(),
+    );
   }
 }

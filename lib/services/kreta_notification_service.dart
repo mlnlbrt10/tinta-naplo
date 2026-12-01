@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/mommy_helper.dart';
 import '../utils/platform_support.dart';
 import '../widgets/period_countdown_badge.dart';
 import 'demo_data_service.dart';
@@ -1074,18 +1075,57 @@ class KretaNotificationConfig {
   }
 }
 
+/// Structured deep-link payload attached to every notification so tapping it
+/// opens the exact matching screen & detail modal (grade/exam/homework/message/timetable).
+class NotificationDeepLinkPayload {
+  final String type; // grade | exam | homework | message | timetable
+  final String id;
+  final String date;
+
+  const NotificationDeepLinkPayload({
+    required this.type,
+    this.id = '',
+    this.date = '',
+  });
+
+  String toJsonString() => jsonEncode(<String, String>{
+        'type': type,
+        if (id.isNotEmpty) 'id': id,
+        if (date.isNotEmpty) 'date': date,
+      });
+
+  static NotificationDeepLinkPayload? tryParse(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final type = (decoded['type'] ?? '').toString().trim().toLowerCase();
+      if (type.isEmpty) return null;
+      return NotificationDeepLinkPayload(
+        type: type,
+        id: (decoded['id'] ?? '').toString().trim(),
+        date: (decoded['date'] ?? '').toString().trim(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 /// Represents a notification fired during foreground/background diff evaluation.
 class TriggeredKretaNotification {
   final int notificationId;
   final KretaNotificationCategory category;
   final String title;
   final String body;
+  final NotificationDeepLinkPayload? payload;
 
   const TriggeredKretaNotification({
     required this.notificationId,
     required this.category,
     required this.title,
     required this.body,
+    this.payload,
   });
 }
 
@@ -1177,12 +1217,100 @@ class KretaNotificationService {
   final MethodChannel _channel;
   final Future<SharedPreferences> Function() _prefsProvider;
   Future<void> _writeQueue = Future<void>.value();
+  bool _deepLinkListenerAttached = false;
+
+  /// Reactive notifier updated whenever the user taps an Android notification
+  /// (either from cold start or while the app is open/backgrounded).
+  final ValueNotifier<NotificationDeepLinkPayload?> deepLinkNotifier =
+      ValueNotifier<NotificationDeepLinkPayload?>(null);
 
   KretaNotificationService({
     MethodChannel? channel,
     Future<SharedPreferences> Function()? prefsProvider,
   })  : _channel = channel ?? _defaultChannel,
         _prefsProvider = prefsProvider ?? SharedPreferences.getInstance;
+
+  static String _sanitizeKeyPart(String raw) {
+    final cleaned = raw.trim().replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    return cleaned.isEmpty ? 'default' : cleaned;
+  }
+
+  /// Shared deduplication key matching Kotlin's `flutter.notified_<acct>_<type>_<uid>`
+  /// in `FlutterSharedPreferences` so background `KretaSyncWorker` and foreground
+  /// Flutter sync NEVER emit duplicate notifications for the same item.
+  static String dedupPrefsKey(
+    String accountKey,
+    String type,
+    String itemUid,
+  ) {
+    return 'notified_${_sanitizeKeyPart(accountKey)}_${_sanitizeKeyPart(type)}_${_sanitizeKeyPart(itemUid)}';
+  }
+
+  static bool isAlreadyNotified(
+    SharedPreferences sp,
+    String accountKey,
+    String type,
+    String itemUid,
+  ) {
+    if (itemUid.trim().isEmpty) return false;
+    return sp.getBool(dedupPrefsKey(accountKey, type, itemUid)) == true;
+  }
+
+  static Future<void> markNotified(
+    SharedPreferences sp,
+    String accountKey,
+    String type,
+    String itemUid,
+  ) async {
+    if (itemUid.trim().isEmpty) return;
+    await sp.setBool(dedupPrefsKey(accountKey, type, itemUid), true);
+  }
+
+  static int stableNotificationId(String type, String itemUid) {
+    var hash = 0x811c9dc5;
+    final input = '$type::$itemUid';
+    for (int i = 0; i < input.length; i++) {
+      hash ^= input.codeUnitAt(i);
+      hash = (hash * 0x01000193) & 0x7fffffff;
+    }
+    return 8200 + (hash % 100000);
+  }
+
+  void initializeDeepLinkListener() {
+    if (_deepLinkListenerAttached || !isAndroidPlatform) return;
+    _deepLinkListenerAttached = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onNotificationTapped') {
+        final payload = NotificationDeepLinkPayload.tryParse(
+          call.arguments?.toString(),
+        );
+        if (payload != null) {
+          deepLinkNotifier.value = payload;
+        }
+      }
+    });
+  }
+
+  Future<NotificationDeepLinkPayload?> consumePendingNotificationPayload() async {
+    if (!isAndroidPlatform) return null;
+    try {
+      final raw = await _channel
+          .invokeMethod<String>('consumePendingNotificationPayload');
+      final parsed = NotificationDeepLinkPayload.tryParse(raw);
+      if (parsed != null) {
+        deepLinkNotifier.value = parsed;
+      }
+      return parsed;
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void clearPendingDeepLink() {
+    deepLinkNotifier.value = null;
+  }
 
   /// Replaces `{placeholder}` tokens in [template] with [values] and tidies
   /// up empty bullet separators and dangling labels cleanly, never interpolating
@@ -1444,6 +1572,7 @@ class KretaNotificationService {
     required KretaNotificationCategory category,
     required String title,
     required String body,
+    NotificationDeepLinkPayload? payload,
   }) async {
     if (!isAndroidPlatform) return;
     try {
@@ -1454,6 +1583,7 @@ class KretaNotificationService {
           'category': category.keyName,
           'title': title,
           'body': body,
+          if (payload != null) 'payloadJson': payload.toJsonString(),
         },
       );
     } on MissingPluginException {
@@ -1522,9 +1652,29 @@ class KretaNotificationService {
       subjectName: values['{subject}'],
       gradeValue: effectiveGrade,
     );
-    final title = rendered.title;
-    final body = rendered.body;
-    final resolvedTitle = title.isEmpty ? category.label : title;
+    var resolvedTitle =
+        rendered.title.isEmpty ? category.label : rendered.title;
+    var body = rendered.body;
+    if (MommyHelper.isEnabled) {
+      final mommy = MommyHelper.transformNotification(
+        title: resolvedTitle,
+        body: body,
+        categoryId: category.keyName,
+        gradeValue: effectiveGrade,
+      );
+      resolvedTitle = mommy.title;
+      body = mommy.body;
+    }
+    final payloadType = switch (category) {
+      KretaNotificationCategory.newGrade => 'grade',
+      KretaNotificationCategory.newExam => 'exam',
+      KretaNotificationCategory.newMessage => 'message',
+      _ => 'timetable',
+    };
+    final payload = NotificationDeepLinkPayload(
+      type: payloadType,
+      date: _lessonLocalDateYmd(DateTime.now()),
+    );
     final id = 8100 + category.index;
     await requestNotificationPermissions();
     await showNotification(
@@ -1532,12 +1682,14 @@ class KretaNotificationService {
       category: category,
       title: resolvedTitle,
       body: body,
+      payload: payload,
     );
     return TriggeredKretaNotification(
       notificationId: id,
       category: category,
       title: resolvedTitle,
       body: body,
+      payload: payload,
     );
   }
 
@@ -1679,11 +1831,18 @@ class KretaNotificationService {
 
     final config = await loadConfig();
     final sp = await _prefsProvider();
+    // Always reload SharedPreferences before reading snapshots/dedup keys so
+    // entries persisted by background Android KretaSyncWorker are visible immediately!
+    try {
+      await sp.reload();
+    } catch (_) {}
     final accountKey =
         TokenStorageService.accountKeyForSession(dashboard.activeSession);
     final allSnapshots = await _loadAllSnapshots(sp);
     final prev =
         allSnapshots[accountKey] ?? const _AccountNotificationSnapshot.empty();
+    final mommyEnabled =
+        profilePrefs?.devMommyModeEnabled ?? MommyHelper.isEnabled;
 
     final lessonsByKey = <String, Lesson>{};
     for (final l in [...dashboard.todaysLessons, ...?extraLessons]) {
@@ -1743,14 +1902,16 @@ class KretaNotificationService {
 
     final dateFmt = DateFormat('MM. dd.');
     final triggered = <TriggeredKretaNotification>[];
-    var nextId = 8200;
 
     if (config.masterEnabled) {
       final gradeCfg = config.forCategory(KretaNotificationCategory.newGrade);
       if (gradeCfg.enabled) {
         for (final g in dashboard.allGrades) {
           final key = _gradeKey(g);
-          if (prev.gradeIds.contains(key)) continue;
+          if (prev.gradeIds.contains(key) ||
+              isAlreadyNotified(sp, accountKey, 'grade', key)) {
+            continue;
+          }
           final subject = profilePrefs != null
               ? profilePrefs.resolveSubjectName(g.subject.name, g.subject.uid)
               : g.subject.name;
@@ -1789,13 +1950,31 @@ class KretaNotificationService {
             subjectName: subject,
             gradeValue: g.numericValue,
           );
-          final title = rendered.title;
-          final body = rendered.body;
+          var title =
+              rendered.title.isEmpty ? 'Új jegy: $subject' : rendered.title;
+          var body = rendered.body;
+          if (mommyEnabled) {
+            final m = MommyHelper.transformNotification(
+              title: title,
+              body: body,
+              categoryId: 'newGrade',
+              gradeValue: g.numericValue,
+            );
+            title = m.title;
+            body = m.body;
+          }
+          await markNotified(sp, accountKey, 'grade', key);
+          final payload = NotificationDeepLinkPayload(
+            type: 'grade',
+            id: key,
+            date: _lessonLocalDateYmd(g.recordedAt),
+          );
           final item = TriggeredKretaNotification(
-            notificationId: nextId++,
+            notificationId: stableNotificationId('grade', key),
             category: KretaNotificationCategory.newGrade,
-            title: title.isEmpty ? 'Új jegy: $subject' : title,
+            title: title,
             body: body,
+            payload: payload,
           );
           triggered.add(item);
           await showNotification(
@@ -1803,6 +1982,7 @@ class KretaNotificationService {
             category: item.category,
             title: item.title,
             body: item.body,
+            payload: payload,
           );
         }
       }
@@ -1811,7 +1991,10 @@ class KretaNotificationService {
       if (examCfg.enabled) {
         for (final t in dashboard.tests) {
           final key = _testKey(t);
-          if (prev.testIds.contains(key)) continue;
+          if (prev.testIds.contains(key) ||
+              isAlreadyNotified(sp, accountKey, 'exam', key)) {
+            continue;
+          }
           final rawSubj =
               t.subject.name.isNotEmpty ? t.subject.name : t.subjectName;
           final subject = profilePrefs != null
@@ -1834,13 +2017,30 @@ class KretaNotificationService {
             '{substitute_teacher}': '',
             '{lesson_number}': t.lessonNumber > 0 ? '${t.lessonNumber}' : '',
           };
-          final title = renderTemplate(examCfg.titleTemplate, values);
-          final body = renderTemplate(examCfg.bodyTemplate, values);
+          var title = renderTemplate(examCfg.titleTemplate, values);
+          if (title.isEmpty) title = 'Új számonkérés: $subject';
+          var body = renderTemplate(examCfg.bodyTemplate, values);
+          if (mommyEnabled) {
+            final m = MommyHelper.transformNotification(
+              title: title,
+              body: body,
+              categoryId: 'newExam',
+            );
+            title = m.title;
+            body = m.body;
+          }
+          await markNotified(sp, accountKey, 'exam', key);
+          final payload = NotificationDeepLinkPayload(
+            type: 'exam',
+            id: key,
+            date: _lessonLocalDateYmd(t.date),
+          );
           final item = TriggeredKretaNotification(
-            notificationId: nextId++,
+            notificationId: stableNotificationId('exam', key),
             category: KretaNotificationCategory.newExam,
-            title: title.isEmpty ? 'Új számonkérés: $subject' : title,
+            title: title,
             body: body,
+            payload: payload,
           );
           triggered.add(item);
           await showNotification(
@@ -1848,6 +2048,7 @@ class KretaNotificationService {
             category: item.category,
             title: item.title,
             body: item.body,
+            payload: payload,
           );
         }
       }
@@ -1858,7 +2059,11 @@ class KretaNotificationService {
         for (final l in allLessons) {
           if (!isLessonCancelled(l)) continue;
           if (!l.end.toLocal().isAfter(effectiveNow)) continue;
-          if (_wasCancelledSeen(prev.cancelledLessonIds, l)) continue;
+          final cancelKey = _cancelledLessonKey(l);
+          if (_wasCancelledSeen(prev.cancelledLessonIds, l) ||
+              isAlreadyNotified(sp, accountKey, 'cancelledLesson', cancelKey)) {
+            continue;
+          }
           final rawSubj = sanitizeKretaString(l.subject?.name ?? l.name);
           final safeSubj = rawSubj.isEmpty ? 'Tanóra' : rawSubj;
           final subject = profilePrefs != null
@@ -1881,11 +2086,18 @@ class KretaNotificationService {
           };
           final title = renderTemplate(cancelCfg.titleTemplate, values);
           final body = renderTemplate(cancelCfg.bodyTemplate, values);
+          await markNotified(sp, accountKey, 'cancelledLesson', cancelKey);
+          final payload = NotificationDeepLinkPayload(
+            type: 'timetable',
+            id: l.uid.trim().isNotEmpty ? l.uid.trim() : _lessonIdentityBase(l),
+            date: _lessonLocalDateYmd(l.start),
+          );
           final item = TriggeredKretaNotification(
-            notificationId: nextId++,
+            notificationId: stableNotificationId('cancelledLesson', cancelKey),
             category: KretaNotificationCategory.cancelledLesson,
             title: title.isEmpty ? 'Elmaradt óra: $subject' : title,
             body: body.isEmpty ? 'Elmaradt óra' : body,
+            payload: payload,
           );
           triggered.add(item);
           await showNotification(
@@ -1893,6 +2105,7 @@ class KretaNotificationService {
             category: item.category,
             title: item.title,
             body: item.body,
+            payload: payload,
           );
         }
       }
@@ -1903,7 +2116,11 @@ class KretaNotificationService {
         for (final l in allLessons) {
           if (!isLessonSubstituted(l)) continue;
           if (!l.end.toLocal().isAfter(effectiveNow)) continue;
-          if (_wasSubstitutionSeen(prev.substitutedLessonIds, l)) continue;
+          final subKey = _substitutionKey(l);
+          if (_wasSubstitutionSeen(prev.substitutedLessonIds, l) ||
+              isAlreadyNotified(sp, accountKey, 'substitution', subKey)) {
+            continue;
+          }
           final subTeacherRaw = validSubstituteTeacherForLesson(l) ?? '';
           final rawSubj = sanitizeKretaString(l.subject?.name ?? l.name);
           final safeSubj = rawSubj.isEmpty ? 'Tanóra' : rawSubj;
@@ -1932,11 +2149,18 @@ class KretaNotificationService {
           };
           final title = renderTemplate(subCfg.titleTemplate, values);
           final body = renderTemplate(subCfg.bodyTemplate, values);
+          await markNotified(sp, accountKey, 'substitution', subKey);
+          final payload = NotificationDeepLinkPayload(
+            type: 'timetable',
+            id: l.uid.trim().isNotEmpty ? l.uid.trim() : _lessonIdentityBase(l),
+            date: _lessonLocalDateYmd(l.start),
+          );
           final item = TriggeredKretaNotification(
-            notificationId: nextId++,
+            notificationId: stableNotificationId('substitution', subKey),
             category: KretaNotificationCategory.substitution,
             title: title.isEmpty ? 'Helyettesítés: $subject' : title,
             body: body,
+            payload: payload,
           );
           triggered.add(item);
           await showNotification(
@@ -1944,6 +2168,7 @@ class KretaNotificationService {
             category: item.category,
             title: item.title,
             body: item.body,
+            payload: payload,
           );
         }
       }
@@ -1955,7 +2180,10 @@ class KretaNotificationService {
           for (final o in dashboard.omissions) {
             if (!OmissionsSummary.isTardiness(o)) continue;
             final key = _omissionKey(o);
-            if (prev.lateArrivalIds.contains(key)) continue;
+            if (prev.lateArrivalIds.contains(key) ||
+                isAlreadyNotified(sp, accountKey, 'lateArrival', key)) {
+              continue;
+            }
             final rawSubj = sanitizeKretaString(o.subject.name);
             final safeSubj = rawSubj.isEmpty
                 ? Omission.unknownSubjectName
@@ -1990,13 +2218,30 @@ class KretaNotificationService {
               '{title}': '',
               '{preview}': '',
             };
-            final title = renderTemplate(lateCfg.titleTemplate, values);
-            final body = renderTemplate(lateCfg.bodyTemplate, values);
+            var title = renderTemplate(lateCfg.titleTemplate, values);
+            if (title.isEmpty) title = 'Késés: $subject';
+            var body = renderTemplate(lateCfg.bodyTemplate, values);
+            if (mommyEnabled) {
+              final m = MommyHelper.transformNotification(
+                title: title,
+                body: body,
+                categoryId: 'lateArrival',
+              );
+              title = m.title;
+              body = m.body;
+            }
+            await markNotified(sp, accountKey, 'lateArrival', key);
+            final payload = NotificationDeepLinkPayload(
+              type: 'timetable',
+              id: key,
+              date: _lessonLocalDateYmd(o.date),
+            );
             final item = TriggeredKretaNotification(
-              notificationId: nextId++,
+              notificationId: stableNotificationId('lateArrival', key),
               category: KretaNotificationCategory.lateArrival,
-              title: title.isEmpty ? 'Késés: $subject' : title,
+              title: title,
               body: body,
+              payload: payload,
             );
             triggered.add(item);
             await showNotification(
@@ -2004,6 +2249,7 @@ class KretaNotificationService {
               category: item.category,
               title: item.title,
               body: item.body,
+              payload: payload,
             );
           }
         }
@@ -2014,7 +2260,10 @@ class KretaNotificationService {
           for (final o in dashboard.omissions) {
             if (OmissionsSummary.isTardiness(o)) continue;
             final key = _omissionKey(o);
-            if (prev.absenceIds.contains(key)) continue;
+            if (prev.absenceIds.contains(key) ||
+                isAlreadyNotified(sp, accountKey, 'absence', key)) {
+              continue;
+            }
             final rawSubj = sanitizeKretaString(o.subject.name);
             final safeSubj = rawSubj.isEmpty
                 ? Omission.unknownSubjectName
@@ -2048,13 +2297,30 @@ class KretaNotificationService {
               '{title}': '',
               '{preview}': '',
             };
-            final title = renderTemplate(absenceCfg.titleTemplate, values);
-            final body = renderTemplate(absenceCfg.bodyTemplate, values);
+            var title = renderTemplate(absenceCfg.titleTemplate, values);
+            if (title.isEmpty) title = 'Hiányzás: $subject';
+            var body = renderTemplate(absenceCfg.bodyTemplate, values);
+            if (mommyEnabled) {
+              final m = MommyHelper.transformNotification(
+                title: title,
+                body: body,
+                categoryId: 'absence',
+              );
+              title = m.title;
+              body = m.body;
+            }
+            await markNotified(sp, accountKey, 'absence', key);
+            final payload = NotificationDeepLinkPayload(
+              type: 'timetable',
+              id: key,
+              date: _lessonLocalDateYmd(o.date),
+            );
             final item = TriggeredKretaNotification(
-              notificationId: nextId++,
+              notificationId: stableNotificationId('absence', key),
               category: KretaNotificationCategory.absence,
-              title: title.isEmpty ? 'Hiányzás: $subject' : title,
+              title: title,
               body: body,
+              payload: payload,
             );
             triggered.add(item);
             await showNotification(
@@ -2062,6 +2328,7 @@ class KretaNotificationService {
               category: item.category,
               title: item.title,
               body: item.body,
+              payload: payload,
             );
           }
         }
@@ -2074,7 +2341,11 @@ class KretaNotificationService {
           for (final m in dashboard.messages) {
             if (m.isSent || m.isRead) continue;
             final key = _messageKey(m);
-            if (prev.messageIds.contains(key)) continue;
+            final rawMsgUid = m.uid.trim().isNotEmpty ? m.uid.trim() : key;
+            if (prev.messageIds.contains(key) ||
+                isAlreadyNotified(sp, accountKey, 'message', rawMsgUid)) {
+              continue;
+            }
             final sender = profilePrefs != null
                 ? profilePrefs.resolveTeacherName(m.sender)
                 : m.sender;
@@ -2097,13 +2368,30 @@ class KretaNotificationService {
               '{title}': msgTitle,
               '{preview}': preview,
             };
-            final title = renderTemplate(msgCfg.titleTemplate, values);
-            final body = renderTemplate(msgCfg.bodyTemplate, values);
+            var title = renderTemplate(msgCfg.titleTemplate, values);
+            if (title.isEmpty) title = 'Új üzenet: $sender';
+            var body = renderTemplate(msgCfg.bodyTemplate, values);
+            if (mommyEnabled) {
+              final t = MommyHelper.transformNotification(
+                title: title,
+                body: body,
+                categoryId: 'newMessage',
+              );
+              title = t.title;
+              body = t.body;
+            }
+            await markNotified(sp, accountKey, 'message', rawMsgUid);
+            final payload = NotificationDeepLinkPayload(
+              type: 'message',
+              id: rawMsgUid,
+              date: _lessonLocalDateYmd(m.sentAt),
+            );
             final item = TriggeredKretaNotification(
-              notificationId: nextId++,
+              notificationId: stableNotificationId('message', rawMsgUid),
               category: KretaNotificationCategory.newMessage,
-              title: title.isEmpty ? 'Új üzenet: $sender' : title,
+              title: title,
               body: body,
+              payload: payload,
             );
             triggered.add(item);
             await showNotification(
@@ -2111,6 +2399,7 @@ class KretaNotificationService {
               category: item.category,
               title: item.title,
               body: item.body,
+              payload: payload,
             );
           }
         }
@@ -2165,14 +2454,18 @@ class KretaNotificationService {
 
     final config = await loadConfig();
     final sp = await _prefsProvider();
+    try {
+      await sp.reload();
+    } catch (_) {}
     final accountKey = TokenStorageService.accountKeyForSession(session);
     final allSnapshots = await _loadAllSnapshots(sp);
     final prev =
         allSnapshots[accountKey] ?? const _AccountNotificationSnapshot.empty();
+    final mommyEnabled =
+        profilePrefs?.devMommyModeEnabled ?? MommyHelper.isEnabled;
 
     final dateFmt = DateFormat('MM. dd.');
     final triggered = <TriggeredKretaNotification>[];
-    var nextId = 8350;
 
     final currentLateIds = <String>{};
     final currentAbsenceIds = <String>{};
@@ -2201,7 +2494,10 @@ class KretaNotificationService {
           for (final o in omissions) {
             if (!OmissionsSummary.isTardiness(o)) continue;
             final key = _omissionKey(o);
-            if (prev.lateArrivalIds.contains(key)) continue;
+            if (prev.lateArrivalIds.contains(key) ||
+                isAlreadyNotified(sp, accountKey, 'lateArrival', key)) {
+              continue;
+            }
             final rawSubj = sanitizeKretaString(o.subject.name);
             final safeSubj = rawSubj.isEmpty
                 ? Omission.unknownSubjectName
@@ -2233,13 +2529,30 @@ class KretaNotificationService {
               '{title}': '',
               '{preview}': '',
             };
-            final title = renderTemplate(lateCfg.titleTemplate, values);
-            final body = renderTemplate(lateCfg.bodyTemplate, values);
+            var title = renderTemplate(lateCfg.titleTemplate, values);
+            if (title.isEmpty) title = 'Késés: $subject';
+            var body = renderTemplate(lateCfg.bodyTemplate, values);
+            if (mommyEnabled) {
+              final m = MommyHelper.transformNotification(
+                title: title,
+                body: body,
+                categoryId: 'lateArrival',
+              );
+              title = m.title;
+              body = m.body;
+            }
+            await markNotified(sp, accountKey, 'lateArrival', key);
+            final payload = NotificationDeepLinkPayload(
+              type: 'timetable',
+              id: key,
+              date: _lessonLocalDateYmd(o.date),
+            );
             final item = TriggeredKretaNotification(
-              notificationId: nextId++,
+              notificationId: stableNotificationId('lateArrival', key),
               category: KretaNotificationCategory.lateArrival,
-              title: title.isEmpty ? 'Késés: $subject' : title,
+              title: title,
               body: body,
+              payload: payload,
             );
             triggered.add(item);
             await showNotification(
@@ -2247,6 +2560,7 @@ class KretaNotificationService {
               category: item.category,
               title: item.title,
               body: item.body,
+              payload: payload,
             );
           }
         }
@@ -2257,7 +2571,10 @@ class KretaNotificationService {
           for (final o in omissions) {
             if (OmissionsSummary.isTardiness(o)) continue;
             final key = _omissionKey(o);
-            if (prev.absenceIds.contains(key)) continue;
+            if (prev.absenceIds.contains(key) ||
+                isAlreadyNotified(sp, accountKey, 'absence', key)) {
+              continue;
+            }
             final rawSubj = sanitizeKretaString(o.subject.name);
             final safeSubj = rawSubj.isEmpty
                 ? Omission.unknownSubjectName
@@ -2289,13 +2606,30 @@ class KretaNotificationService {
               '{title}': '',
               '{preview}': '',
             };
-            final title = renderTemplate(absenceCfg.titleTemplate, values);
-            final body = renderTemplate(absenceCfg.bodyTemplate, values);
+            var title = renderTemplate(absenceCfg.titleTemplate, values);
+            if (title.isEmpty) title = 'Hiányzás: $subject';
+            var body = renderTemplate(absenceCfg.bodyTemplate, values);
+            if (mommyEnabled) {
+              final m = MommyHelper.transformNotification(
+                title: title,
+                body: body,
+                categoryId: 'absence',
+              );
+              title = m.title;
+              body = m.body;
+            }
+            await markNotified(sp, accountKey, 'absence', key);
+            final payload = NotificationDeepLinkPayload(
+              type: 'timetable',
+              id: key,
+              date: _lessonLocalDateYmd(o.date),
+            );
             final item = TriggeredKretaNotification(
-              notificationId: nextId++,
+              notificationId: stableNotificationId('absence', key),
               category: KretaNotificationCategory.absence,
-              title: title.isEmpty ? 'Hiányzás: $subject' : title,
+              title: title,
               body: body,
+              payload: payload,
             );
             triggered.add(item);
             await showNotification(
@@ -2303,6 +2637,7 @@ class KretaNotificationService {
               category: item.category,
               title: item.title,
               body: item.body,
+              payload: payload,
             );
           }
         }
@@ -2315,7 +2650,11 @@ class KretaNotificationService {
           for (final m in messages) {
             if (m.isSent || m.isRead) continue;
             final key = _messageKey(m);
-            if (prev.messageIds.contains(key)) continue;
+            final rawMsgUid = m.uid.trim().isNotEmpty ? m.uid.trim() : key;
+            if (prev.messageIds.contains(key) ||
+                isAlreadyNotified(sp, accountKey, 'message', rawMsgUid)) {
+              continue;
+            }
             final sender = profilePrefs != null
                 ? profilePrefs.resolveTeacherName(m.sender)
                 : m.sender;
@@ -2338,13 +2677,30 @@ class KretaNotificationService {
               '{title}': msgTitle,
               '{preview}': preview,
             };
-            final title = renderTemplate(msgCfg.titleTemplate, values);
-            final body = renderTemplate(msgCfg.bodyTemplate, values);
+            var title = renderTemplate(msgCfg.titleTemplate, values);
+            if (title.isEmpty) title = 'Új üzenet: $sender';
+            var body = renderTemplate(msgCfg.bodyTemplate, values);
+            if (mommyEnabled) {
+              final t = MommyHelper.transformNotification(
+                title: title,
+                body: body,
+                categoryId: 'newMessage',
+              );
+              title = t.title;
+              body = t.body;
+            }
+            await markNotified(sp, accountKey, 'message', rawMsgUid);
+            final payload = NotificationDeepLinkPayload(
+              type: 'message',
+              id: rawMsgUid,
+              date: _lessonLocalDateYmd(m.sentAt),
+            );
             final item = TriggeredKretaNotification(
-              notificationId: nextId++,
+              notificationId: stableNotificationId('message', rawMsgUid),
               category: KretaNotificationCategory.newMessage,
-              title: title.isEmpty ? 'Új üzenet: $sender' : title,
+              title: title,
               body: body,
+              payload: payload,
             );
             triggered.add(item);
             await showNotification(
@@ -2352,6 +2708,7 @@ class KretaNotificationService {
               category: item.category,
               title: item.title,
               body: item.body,
+              payload: payload,
             );
           }
         }

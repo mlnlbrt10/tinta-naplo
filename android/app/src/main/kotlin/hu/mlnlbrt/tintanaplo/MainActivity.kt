@@ -74,18 +74,6 @@ open class MainActivity : FlutterActivity() {
             "minimal_oled" to ".MainActivityOled",
             ".MainActivityOled" to ".MainActivityOled",
             "MainActivityOled" to ".MainActivityOled",
-            "icon_christmas" to ".MainActivityIconChristmas",
-            "christmas" to ".MainActivityIconChristmas",
-            ".MainActivityIconChristmas" to ".MainActivityIconChristmas",
-            "MainActivityIconChristmas" to ".MainActivityIconChristmas",
-            ".MainActivityChristmas" to ".MainActivityIconChristmas",
-            "MainActivityChristmas" to ".MainActivityIconChristmas",
-            "icon_christmas_oled" to ".MainActivityIconChristmasOled",
-            "christmas_oled" to ".MainActivityIconChristmasOled",
-            ".MainActivityIconChristmasOled" to ".MainActivityIconChristmasOled",
-            "MainActivityIconChristmasOled" to ".MainActivityIconChristmasOled",
-            ".MainActivityChristmasOled" to ".MainActivityIconChristmasOled",
-            "MainActivityChristmasOled" to ".MainActivityIconChristmasOled",
             "icon_christmas_cookies_oled" to ".MainActivityIconChristmasCookiesOled",
             "christmas_cookies_oled" to ".MainActivityIconChristmasCookiesOled",
             ".MainActivityIconChristmasCookiesOled" to ".MainActivityIconChristmasCookiesOled",
@@ -108,8 +96,6 @@ open class MainActivity : FlutterActivity() {
             ".MainActivityNormal",
             ".MainActivityClassic",
             ".MainActivityOled",
-            ".MainActivityIconChristmas",
-            ".MainActivityIconChristmasOled",
             ".MainActivityIconChristmasCookiesOled",
             ".MainActivityIconChristmasCookiesRed",
             ".MainActivityIconChristmasLights",
@@ -174,7 +160,7 @@ open class MainActivity : FlutterActivity() {
             )
 
             val builder = NotificationCompat.Builder(context, TRANSIT_NOTIFICATION_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_tinta)
+                .setSmallIcon(KretaNotificationDispatcher.resolveSmallIconRes(context))
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -254,20 +240,65 @@ open class MainActivity : FlutterActivity() {
 
     private var wearSyncChannel: MethodChannel? = null
     private var homeWidgetChannel: MethodChannel? = null
+    private var notificationsChannel: MethodChannel? = null
     private var pendingLiveActivityPermissionResult: MethodChannel.Result? = null
     private var pendingKretaNotificationPermissionResult: MethodChannel.Result? = null
     private var pendingOpenTimetableTab: Boolean = false
+    private var pendingNotificationPayload: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         inspectAndConsumeWearAuthIntent(intent)
         inspectAndConsumeHomeWidgetIntent(intent, fromNewIntent = false)
+        inspectAndConsumeNotificationIntent(intent, fromNewIntent = false)
         super.onCreate(savedInstanceState)
+        // Android 12+ SplashScreen API: cleanly fade out and remove the native
+        // splash icon view so it NEVER lingers overlaid on Flutter's first frame.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                splashScreen.setOnExitAnimationListener { splashScreenView ->
+                    splashScreenView.animate()
+                        .alpha(0f)
+                        .setDuration(150L)
+                        .withEndAction {
+                            try {
+                                splashScreenView.remove()
+                            } catch (_: Throwable) {}
+                        }
+                        .start()
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        // Replace LaunchTheme's layer-list windowBackground with solid black
+        // once Flutter's first frame is visible so the native splash bitmap
+        // can never peek through or overlap during transitions.
+        try {
+            window.setBackgroundDrawableResource(android.R.color.black)
+        } catch (_: Throwable) {}
     }
 
     override fun onNewIntent(intent: Intent) {
         inspectAndConsumeWearAuthIntent(intent)
         inspectAndConsumeHomeWidgetIntent(intent, fromNewIntent = true)
+        inspectAndConsumeNotificationIntent(intent, fromNewIntent = true)
         super.onNewIntent(intent)
+    }
+
+    private fun inspectAndConsumeNotificationIntent(incoming: Intent?, fromNewIntent: Boolean) {
+        if (incoming == null) return
+        val payload = incoming.getStringExtra(KretaNotificationDispatcher.EXTRA_NOTIFICATION_PAYLOAD)
+        if (!payload.isNullOrBlank()) {
+            incoming.removeExtra(KretaNotificationDispatcher.EXTRA_NOTIFICATION_PAYLOAD)
+            val activeChannel = notificationsChannel
+            if (fromNewIntent && activeChannel != null) {
+                activeChannel.invokeMethod("onNotificationTapped", payload)
+            } else {
+                pendingNotificationPayload = payload
+            }
+        }
     }
 
     private fun inspectAndConsumeHomeWidgetIntent(incoming: Intent?, fromNewIntent: Boolean) {
@@ -382,6 +413,9 @@ open class MainActivity : FlutterActivity() {
         WearSessionBridge.registerSessionUpdatedListener { snapshot ->
             wearSyncChannel?.invokeMethod("onSessionUpdatedFromWatch", snapshot.toMethodMap())
         }
+        WearSessionBridge.registerChristmasModeListener { enabled ->
+            wearSyncChannel?.invokeMethod("onWatchChristmasModeChanged", enabled)
+        }
 
         val widgetChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -392,16 +426,23 @@ open class MainActivity : FlutterActivity() {
             handleHomeWidgetMethodCall(call, result)
         }
 
-        MethodChannel(
+        val notifChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             NOTIFICATIONS_CHANNEL_NAME,
-        ).setMethodCallHandler { call, result ->
+        )
+        notificationsChannel = notifChannel
+        notifChannel.setMethodCallHandler { call, result ->
             handleNotificationsMethodCall(call, result)
         }
     }
 
     private fun handleNotificationsMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "consumePendingNotificationPayload" -> {
+                val payload = pendingNotificationPayload
+                pendingNotificationPayload = null
+                result.success(payload)
+            }
             "hasNotificationPermissions" -> {
                 result.success(KretaNotificationDispatcher.hasNotificationPermission(this))
             }
@@ -432,12 +473,14 @@ open class MainActivity : FlutterActivity() {
                 val category = args?.get("category")?.toString().orEmpty()
                 val title = args?.get("title")?.toString() ?: "Tinta Napló"
                 val body = args?.get("body")?.toString().orEmpty()
+                val payloadJson = args?.get("payloadJson")?.toString()
                 KretaNotificationDispatcher.showNotification(
                     applicationContext,
                     notificationId,
                     category,
                     title,
                     body,
+                    payloadJson = payloadJson,
                 )
                 result.success(true)
             }
@@ -593,6 +636,12 @@ open class MainActivity : FlutterActivity() {
             "getWearConnectionStatus" -> {
                 WearSessionBridge.getConnectionStatus(applicationContext) { status ->
                     runOnUiThread { result.success(status) }
+                }
+            }
+            "syncChristmasModeToWatch" -> {
+                val enabled = (call.arguments as? Map<*, *>)?.get("enabled") == true
+                WearSessionBridge.pushChristmasModeToWatch(applicationContext, enabled) { ok ->
+                    runOnUiThread { result.success(ok) }
                 }
             }
             else -> result.notImplemented()

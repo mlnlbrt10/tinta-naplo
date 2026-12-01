@@ -38,10 +38,6 @@ import UIKit
       let rawName = (args?["iconName"] as? String ?? "default").trimmingCharacters(in: .whitespacesAndNewlines)
       let targetIconName: String?
       switch rawName {
-      case "icon_christmas", "christmas":
-        targetIconName = "icon_christmas"
-      case "icon_christmas_oled", "christmas_oled":
-        targetIconName = "icon_christmas_oled"
       case "icon_christmas_cookies_oled", "christmas_cookies_oled":
         targetIconName = "icon_christmas_cookies_oled"
       case "icon_christmas_cookies_red", "christmas_cookies_red":

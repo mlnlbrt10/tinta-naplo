@@ -6,6 +6,7 @@
     android:minHeight="130dp"
     android:minResizeWidth="110dp"
     android:minResizeHeight="104dp"
+    android:previewLayout="@layout/tinta_widget_2x2"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="2"
     android:targetCellHeight="2"

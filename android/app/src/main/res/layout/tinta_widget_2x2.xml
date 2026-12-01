@@ -70,12 +70,14 @@
         </LinearLayout>
     </LinearLayout>
 
-    <View
+    <ImageView
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginTop="9dp"
         android:layout_marginBottom="8dp"
-        android:background="@drawable/tinta_widget_divider" />
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/tinta_widget_divider" />
 
     <TextView
         android:id="@+id/widget_upcoming_label"

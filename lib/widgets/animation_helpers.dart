@@ -13,7 +13,7 @@ import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
 import '../utils/platform_support.dart';
 import 'animated_backdrops.dart';
-import 'liquid_glass_lens.dart';
+import 'tinta_liquid_glass.dart';
 
 /// Solid Material 3 tonal indicator pill rendered inside segmented bars and
 /// the bottom navigation dock when Liquid Glass mode is disabled.
@@ -368,27 +368,20 @@ class LiquidGlassPillSurface extends StatelessWidget {
 
     final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
     if (!solidBase &&
-        LiquidGlassShaderManager.isRealGlassActive(effectivePrefs)) {
+        TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       final activeT = math.max(t, motionScope?.motionFactor ?? 0.0).clamp(0.0, 1.0);
-      // Local-space sliding glass droplet:
-      // Idle = uZoom 1.0 (zero text ghosting) + flat interior + subtle specular rim;
-      // Dragging/pressed = crisp 1.08x droplet magnification + rim refraction.
       final dropletTint = isDark
-          ? Colors.white.withValues(alpha: lerpDouble(0.14, 0.08, activeT)!)
+          ? Colors.white.withValues(alpha: lerpDouble(0.14, 0.07, activeT)!)
           : Color.lerp(baseColor, Colors.white, 0.72)!
               .withValues(alpha: lerpDouble(0.24, 0.14, activeT)!);
-      return LiquidGlassLens(
+      return TintaLiquidGlassBox(
         borderRadius: borderRadius,
-        isDropletLens: true,
-        refractionHeight: lerpDouble(7.0, 11.0, activeT)!,
-        refractionStrength: lerpDouble(10.0, 18.0, activeT)!,
-        dispersion: lerpDouble(0.8, 2.0, activeT)!,
-        zoom: lerpDouble(1.0, 1.08, activeT)!,
-        vibrancy: lerpDouble(1.10, 1.16, activeT)!,
-        blurSigma: 0.25,
-        fallbackBlurSigma: 0.25,
+        isDroplet: true,
+        refractionHeight: lerpDouble(10.0, 16.0, activeT),
+        refractionAmount: lerpDouble(24.0, 46.0, activeT),
+        blurSigma: lerpDouble(0.6, 0.0, activeT),
         tintColor: dropletTint,
-        highlightIntensity: lerpDouble(0.55, 0.75, activeT)!,
+        highlightIntensity: lerpDouble(0.55, 0.80, activeT),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(
@@ -1771,7 +1764,7 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
                 final effectivePrefs =
                     AppProvidersScope.maybeOf(context)?.settings.prefs;
                 final isRealGlass = resolvedLiquidGlassEnabled &&
-                    LiquidGlassShaderManager.isRealGlassActive(effectivePrefs);
+                    TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
                 final pos = _physics.pillAnim.value;
                 final offsetY =
                     bubblePhysics ? _physics.offsetYAnim.value : 0.0;
@@ -1830,7 +1823,7 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
                   }),
                 );
 
-                // CRITICAL LAYERING FOR REAL LIQUID GLASS (Kyant0 LiquidBottomTabs 1:1):
+                // Layering for Real Liquid Glass (`liquid_glass_renderer`):
                 // Render tab icons UNDERNEATH the optical droplet so the droplet's
                 // BackdropFilter refracts, magnifies, and disperses the icons AND
                 // scrolling content behind the bar!
@@ -2026,7 +2019,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
 
     final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
     final useRealShaderTrack = liquidGlass &&
-        LiquidGlassShaderManager.isRealGlassActive(effectivePrefs);
+        TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
 
     Widget wrapTrackShell(Widget trackChild) {
       if (useRealShaderTrack) {
@@ -2037,19 +2030,13 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
             children: [
               Positioned.fill(
                 child: IgnorePointer(
-                  child: LiquidGlassLens(
+                  child: TintaLiquidGlassBox(
                     borderRadius: BorderRadius.circular(999),
-                    refractionHeight: 16.0,
-                    refractionStrength: 11.0,
-                    dispersion: 1.2,
-                    zoom: 1.0,
-                    vibrancy: 1.12,
+                    refractionHeight: 15.0,
                     blurSigma: 6.0,
-                    fallbackBlurSigma: 10.0,
                     tintColor: isDark
-                        ? const Color(0xFF141822).withValues(alpha: 0.14)
+                        ? const Color(0xFF141822).withValues(alpha: 0.16)
                         : Colors.white.withValues(alpha: 0.28),
-                    highlightIntensity: 0.55,
                     child: const SizedBox.expand(),
                   ),
                 ),
