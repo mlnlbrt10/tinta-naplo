@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -42,6 +41,7 @@ import '../widgets/period_countdown_badge.dart'
     show isInactivePlaceholderLesson, isLessonCancelled, sanitizeKretaString;
 import '../widgets/skeleton_shimmer.dart';
 import '../widgets/subject_icon.dart';
+import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_pull_to_refresh.dart';
 import '../widgets/tinta_toast.dart';
 import 'about_app_screen.dart';
@@ -3844,15 +3844,17 @@ class _MoreScreenState extends State<MoreScreen>
     );
   }
 
-  Future<void> _promptCustomHexForGrade(int grade) async {
-    final currentArgb = _currentPrefs.colorForGrade(grade).toARGB32();
-    final currentHex = currentArgb
+  Future<int?> _promptCustomHexForColor({
+    required String title,
+    required int initialArgb,
+  }) async {
+    final currentHex = initialArgb
         .toRadixString(16)
         .padLeft(8, '0')
         .substring(2)
         .toUpperCase();
     final controller = TextEditingController(text: '#$currentHex');
-    final result = await showFloatingGlassSheet<int>(
+    return showFloatingGlassSheet<int>(
       context: context,
       prefs: _currentPrefs,
       builder: (dialogContext) {
@@ -3890,19 +3892,19 @@ class _MoreScreenState extends State<MoreScreen>
                             width: 36,
                             height: 36,
                             decoration: BoxDecoration(
-                              color: Color(currentArgb).withValues(alpha: 0.18),
+                              color: Color(initialArgb).withValues(alpha: 0.18),
                               borderRadius: BorderRadius.circular(11),
                             ),
                             child: Icon(
                               Icons.palette_rounded,
                               size: 19,
-                              color: Color(currentArgb),
+                              color: Color(initialArgb),
                             ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              'Érdemjegy ($grade) egyedi HEX színe',
+                              title,
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.w900,
                               ),
@@ -3919,6 +3921,8 @@ class _MoreScreenState extends State<MoreScreen>
                       const SizedBox(height: 14),
                       TextField(
                         controller: controller,
+                        autocorrect: false,
+                        enableSuggestions: false,
                         decoration: const InputDecoration(
                           labelText: 'HEX színkód (#RRGGBB)',
                           hintText: '#2E7D32',
@@ -3966,9 +3970,25 @@ class _MoreScreenState extends State<MoreScreen>
         );
       },
     );
+  }
 
+  Future<void> _promptCustomHexForGrade(int grade) async {
+    final result = await _promptCustomHexForColor(
+      title: 'Érdemjegy ($grade) egyedi HEX színe',
+      initialArgb: _currentPrefs.colorForGrade(grade).toARGB32(),
+    );
     if (result != null && mounted) {
       _setGradeColor(grade, result);
+    }
+  }
+
+  Future<void> _promptCustomHexForSeedColor() async {
+    final result = await _promptCustomHexForColor(
+      title: 'Egyedi kiemelő HEX szín',
+      initialArgb: _currentPrefs.seedColorValue,
+    );
+    if (result != null && mounted) {
+      _setSeedColor(result);
     }
   }
 
@@ -4249,6 +4269,8 @@ class _MoreScreenState extends State<MoreScreen>
                           ],
                           TextField(
                             controller: pathController,
+                            autocorrect: false,
+                            enableSuggestions: false,
                             decoration: InputDecoration(
                               labelText: 'JSON fájl elérési útja (opcionális)',
                               hintText:
@@ -4276,6 +4298,8 @@ class _MoreScreenState extends State<MoreScreen>
                           const SizedBox(height: 12),
                           TextField(
                             controller: jsonController,
+                            autocorrect: false,
+                            enableSuggestions: false,
                             maxLines: 5,
                             decoration: const InputDecoration(
                               labelText: 'Vagy illeszd be a JSON tartalmat',
@@ -5105,6 +5129,8 @@ class _MoreScreenState extends State<MoreScreen>
                           const SizedBox(height: 14),
                           TextField(
                             controller: recipientController,
+                            autocorrect: true,
+                            enableSuggestions: true,
                             onChanged: (_) => setModalState(() {}),
                             decoration: InputDecoration(
                               labelText: uwuLabel(
@@ -5207,6 +5233,8 @@ class _MoreScreenState extends State<MoreScreen>
                           const SizedBox(height: 12),
                           TextField(
                             controller: subjectController,
+                            autocorrect: true,
+                            enableSuggestions: true,
                             decoration: InputDecoration(
                               labelText: uwuLabel(
                                 'Tárgy',
@@ -5222,6 +5250,8 @@ class _MoreScreenState extends State<MoreScreen>
                           const SizedBox(height: 12),
                           TextField(
                             controller: bodyController,
+                            autocorrect: true,
+                            enableSuggestions: true,
                             maxLines: 5,
                             decoration: InputDecoration(
                               labelText: uwuLabel(
@@ -5534,7 +5564,7 @@ class _MoreScreenState extends State<MoreScreen>
         16,
         adaptiveAppBarTopPadding(context),
         16,
-        36,
+        36 + MediaQuery.paddingOf(context).bottom,
       ),
       children: [
         SizedBox(
@@ -5547,6 +5577,8 @@ class _MoreScreenState extends State<MoreScreen>
               child: TextField(
                 key: const ValueKey<String>('settings-fuzzy-search-field'),
                 controller: _settingsSearchController,
+                autocorrect: true,
+                enableSuggestions: true,
                 textInputAction: TextInputAction.search,
                 textAlignVertical: TextAlignVertical.center,
                 style: TextStyle(
@@ -5737,7 +5769,7 @@ class _MoreScreenState extends State<MoreScreen>
             icon: Icons.palette_rounded,
             title: 'Megjelenés és témák',
             subtitle: isIOSPlatform
-                ? 'Rendszertéma és Liquid Glass'
+                ? 'Alaptéma, Színek, Háttér és Liquid Glass'
                 : 'Alaptéma, Liquid Glass, Elrendezés és Ikon',
             christmasCap: _currentPrefs.christmasModeEnabled,
             prefs: _currentPrefs,
@@ -5872,7 +5904,11 @@ class _MoreScreenState extends State<MoreScreen>
           _SettingsAccordionCard(
             icon: Icons.info_outline_rounded,
             title: uwu('Rendszer / Névjegy'),
-            subtitle: uwu('Tinta Napló v$_appVersion • GitHub OTA frissítő'),
+            subtitle: uwu(
+              isIOSPlatform
+                  ? 'Tinta Napló v$_appVersion • Forráskód és Névjegy'
+                  : 'Tinta Napló v$_appVersion • GitHub OTA frissítő',
+            ),
             christmasCap: _currentPrefs.christmasModeEnabled,
             prefs: _currentPrefs,
             stateListenable: _stateVersion,
@@ -5969,25 +6005,25 @@ class _MoreScreenState extends State<MoreScreen>
           _buildAppearanceSettingsChildren,
         ),
       ),
-      if (!isIOSPlatform) ...[
-        _SettingsSearchEntry(
-          icon: Icons.view_quilt_rounded,
-          title: 'Kártyák, elrendezés és ablakbezárás',
-          category: 'Megjelenés és témák',
-          description: 'Felugró ablak bezárás, megjelenítési elrendezés',
-          keywords: const [
-            'kartya',
-            'elrendezes',
-            'felugro',
-            'modal',
-            'bezaras',
-            'betutipus',
-          ],
-          onTap: () => _pushSettingsSubScreen(
-            'Megjelenés és témák',
-            _buildAppearanceSettingsChildren,
-          ),
+      _SettingsSearchEntry(
+        icon: Icons.view_quilt_rounded,
+        title: 'Kártyák, elrendezés és ablakbezárás',
+        category: 'Megjelenés és témák',
+        description: 'Felugró ablak bezárás, megjelenítési elrendezés',
+        keywords: const [
+          'kartya',
+          'elrendezes',
+          'felugro',
+          'modal',
+          'bezaras',
+          'betutipus',
+        ],
+        onTap: () => _pushSettingsSubScreen(
+          'Megjelenés és témák',
+          _buildAppearanceSettingsChildren,
         ),
+      ),
+      if (!isIOSPlatform) ...[
         _SettingsSearchEntry(
           icon: Icons.apps_rounded,
           title: 'Indítóikon stílusa és alkalmazás ikon',
@@ -6087,7 +6123,7 @@ class _MoreScreenState extends State<MoreScreen>
       ],
       _SettingsSearchEntry(
         icon: Icons.swipe_rounded,
-        title: 'Vízszintes csúsztatás viselkedése',
+        title: 'Vízszintes csúsztatás működése',
         category: 'Megjelenés és témák',
         description: 'Alfülek görgetése vagy főfülek (alsó menü) váltása',
         keywords: const [
@@ -6293,17 +6329,28 @@ class _MoreScreenState extends State<MoreScreen>
       ),
       _SettingsSearchEntry(
         icon: Icons.info_outline_rounded,
-        title: 'Névjegy, verzió és OTA frissítések',
+        title: isIOSPlatform
+            ? 'Névjegy és verzió'
+            : 'Névjegy, verzió és OTA frissítések',
         category: 'Rendszer / Névjegy',
-        description: 'Tinta Napló v$_appVersion és GitHub kiadások',
-        keywords: const [
-          'nevjegy',
-          'verzio',
-          'frissites',
-          'ota',
-          'github',
-          'rendszer',
-        ],
+        description: isIOSPlatform
+            ? 'Tinta Napló v$_appVersion és forráskód'
+            : 'Tinta Napló v$_appVersion és GitHub kiadások',
+        keywords: isIOSPlatform
+            ? const [
+                'nevjegy',
+                'verzio',
+                'github',
+                'rendszer',
+              ]
+            : const [
+                'nevjegy',
+                'verzio',
+                'frissites',
+                'ota',
+                'github',
+                'rendszer',
+              ],
         onTap: () => _pushSettingsSubScreen(
           'Rendszer / Névjegy',
           _buildSystemAboutChildren,
@@ -6504,11 +6551,23 @@ class _MoreScreenState extends State<MoreScreen>
           Builder(
             builder: (ctx) {
               final isCurrent = acc.accountKey == currentAccountKey;
-              final title = (acc.studentName?.trim().isNotEmpty == true)
-                  ? acc.studentName!.trim()
-                  : (acc.session.userName?.trim().isNotEmpty == true
-                      ? acc.session.userName!.trim()
-                      : acc.session.instituteCode);
+              final isolatedNick =
+                  activePrefs.nicknameForAccount(acc.accountKey)?.trim() ??
+                      acc.nickname?.trim() ??
+                      '';
+              final isolatedPhoto =
+                  activePrefs.photoPathForAccount(acc.accountKey) ??
+                      acc.customPhotoPath;
+              final hasIsolatedPhoto = isolatedPhoto != null &&
+                  isolatedPhoto.trim().isNotEmpty &&
+                  File(isolatedPhoto).existsSync();
+              final title = isolatedNick.isNotEmpty
+                  ? isolatedNick
+                  : ((acc.studentName?.trim().isNotEmpty == true)
+                      ? acc.studentName!.trim()
+                      : (acc.session.userName?.trim().isNotEmpty == true
+                          ? acc.session.userName!.trim()
+                          : acc.session.instituteCode));
               final subtitle = (acc.instituteName?.trim().isNotEmpty == true)
                   ? acc.instituteName!.trim()
                   : acc.session.instituteCode;
@@ -6535,15 +6594,21 @@ class _MoreScreenState extends State<MoreScreen>
                     backgroundColor: isCurrent
                         ? scheme.primary
                         : scheme.onSurface.withValues(alpha: 0.12),
-                    child: Text(
-                      title.isNotEmpty
-                          ? title.characters.first.toUpperCase()
-                          : '?',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        color: isCurrent ? Colors.white : scheme.onSurface,
-                      ),
-                    ),
+                    backgroundImage: hasIsolatedPhoto
+                        ? FileImage(File(isolatedPhoto))
+                        : null,
+                    child: hasIsolatedPhoto
+                        ? null
+                        : Text(
+                            title.isNotEmpty
+                                ? title.characters.first.toUpperCase()
+                                : '?',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w900,
+                              color:
+                                  isCurrent ? Colors.white : scheme.onSurface,
+                            ),
+                          ),
                   ),
                   title: Text(
                     uwuLabel(title, enabled: activePrefs.uwuModeEnabled),
@@ -6593,10 +6658,10 @@ class _MoreScreenState extends State<MoreScreen>
           ),
         ],
         if (settings.onAddAccount != null)
-          OutlinedButton.icon(
+          OutlinedButton(
             key: const ValueKey<String>('more-add-account-btn'),
             style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 13),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
               shape: RoundedRectangleBorder(
                 borderRadius: OledTheme.cardRadius,
               ),
@@ -6605,19 +6670,29 @@ class _MoreScreenState extends State<MoreScreen>
               HapticFeedback.selectionClick();
               await settings.onAddAccount!();
             },
-            icon: const Icon(Icons.person_add_alt_1_rounded),
-            label: Text(
-              uwu('+ Fiók hozzáadása'),
-              style: const TextStyle(fontWeight: FontWeight.w800),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.person_add_alt_1_rounded),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    uwu('+ Fiók hozzáadása'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
             ),
           ),
       ],
       const SizedBox(height: 12),
-      FilledButton.icon(
+      FilledButton(
         style: FilledButton.styleFrom(
           backgroundColor: const Color(0xFFC62828),
           foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: OledTheme.cardRadius,
           ),
@@ -6641,14 +6716,24 @@ class _MoreScreenState extends State<MoreScreen>
             rootNav.pushNamedAndRemoveUntil('/login', (route) => false);
           }
         },
-        icon: const Icon(Icons.logout_rounded),
-        label: Text(
-          uwu(
-            savedAccounts.length > 1
-                ? 'Aktív fiók kijelentkeztetése'
-                : 'Kijelentkezés (beállítások megtartásával)',
-          ),
-          style: const TextStyle(fontWeight: FontWeight.w800),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.logout_rounded),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                uwu(
+                  savedAccounts.length > 1
+                      ? 'Aktív fiók kijelentkeztetése'
+                      : 'Kijelentkezés (beállítások megtartásával)',
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
         ),
       ),
     ];
@@ -7177,11 +7262,612 @@ class _MoreScreenState extends State<MoreScreen>
 
     final activeBackdrop = BackgroundPresetInfo.resolve(activePrefs);
 
+    List<Widget> buildAccentColorControls(
+      UserProfilePrefs prefs, {
+      required bool includeDynamicToggle,
+    }) {
+      return [
+        if (includeDynamicToggle) ...[
+          TintaSwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              uwuLabel(
+                'Material You (Rendszerszín követése)',
+                enabled: prefs.uwuModeEnabled,
+              ),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+            subtitle: Text(
+              uwuLabel(
+                'Automatikus színpaletta az Android háttérképből',
+                enabled: prefs.uwuModeEnabled,
+              ),
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onSurface.withValues(alpha: 0.65),
+              ),
+            ),
+            value: prefs.useDynamicColor,
+            onChanged: _toggleDynamicColor,
+          ),
+          const SizedBox(height: 6),
+        ],
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                uwuLabel(
+                  includeDynamicToggle
+                      ? 'Egyedi Material 3 alapszín:'
+                      : 'Kiemelő és Liquid Glass árnyalat:',
+                  enabled: prefs.uwuModeEnabled,
+                ),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: scheme.onSurface.withValues(alpha: 0.72),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (includeDynamicToggle && prefs.useDynamicColor)
+              Text(
+                uwuLabel(
+                  'Koppints a váltáshoz',
+                  enabled: prefs.uwuModeEnabled,
+                ),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.primary.withValues(alpha: 0.85),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        EdgeFadeHorizontalScroll(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          spacing: 10,
+          children: [
+            ...OledTheme.avatarColors.map((color) {
+              final colorVal = color.toARGB32();
+              final selected = (!includeDynamicToggle || !prefs.useDynamicColor) &&
+                  prefs.seedColorValue == colorVal;
+              return InkWell(
+                key: ValueKey<String>(
+                  'seed-color-swatch-${colorVal.toRadixString(16)}',
+                ),
+                borderRadius: BorderRadius.circular(22),
+                onTap: () => _setSeedColor(colorVal),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: selected ? scheme.onSurface : Colors.transparent,
+                      width: 2.5,
+                    ),
+                  ),
+                  child: selected
+                      ? const Icon(
+                          Icons.check_rounded,
+                          color: Colors.white,
+                          size: 18,
+                        )
+                      : null,
+                ),
+              );
+            }),
+            InkWell(
+              key: const ValueKey<String>('seed-color-custom-hex-btn'),
+              borderRadius: BorderRadius.circular(22),
+              onTap: _promptCustomHexForSeedColor,
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: scheme.primary.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Icon(
+                  Icons.colorize_rounded,
+                  size: 18,
+                  color: scheme.primary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ];
+    }
+
+    Widget buildHorizontalSwipeSelector(UserProfilePrefs prefs) {
+      final isSubTabs =
+          prefs.horizontalSwipeTarget == HorizontalSwipeTarget.subTabs;
+      return buildAppearanceSelectorRow(
+        rowKey: const ValueKey<String>('appearance-swipe-target-row'),
+        icon: Icons.swipe_rounded,
+        title: 'Vízszintes csúsztatás működése',
+        valueLabel: isSubTabs
+            ? 'Alfülek görgetése'
+            : 'Főfülek (alsó menü) váltása',
+        subtitle: 'Válaszd ki, mit váltson a képernyőn történő oldalra húzás',
+        onTap: () => showAppearanceOptionPicker<HorizontalSwipeTarget>(
+          title: 'Vízszintes csúsztatás működése',
+          subtitle: 'Oldalra húzás gesztus célpontja',
+          headerIcon: Icons.swipe_rounded,
+          options: [
+            (
+              value: HorizontalSwipeTarget.subTabs,
+              label: 'Alfülek görgetése',
+              description:
+                  'A képernyőkön belüli alfülek közötti váltás csúsztatással.',
+              selected: prefs.horizontalSwipeTarget ==
+                  HorizontalSwipeTarget.subTabs,
+              leading: Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  Icons.tab_rounded,
+                  size: 18,
+                  color: scheme.primary,
+                ),
+              ),
+            ),
+            (
+              value: HorizontalSwipeTarget.mainTabs,
+              label: 'Főfülek (alsó menü) váltása',
+              description:
+                  'A főoldal, órarend, jegyek és egyéb nézetek váltása húzással.',
+              selected: prefs.horizontalSwipeTarget ==
+                  HorizontalSwipeTarget.mainTabs,
+              leading: Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  Icons.view_carousel_rounded,
+                  size: 18,
+                  color: scheme.primary,
+                ),
+              ),
+            ),
+          ],
+          onPicked: (target) => _updatePrefs(
+            _livePrefs(subCtx).withHorizontalSwipeTarget(target),
+          ),
+        ),
+      );
+    }
+
+    Widget buildModalCloseModeSelector(UserProfilePrefs prefs) {
+      IconData iconForCloseMode(ModalCloseButtonMode mode) => switch (mode) {
+            ModalCloseButtonMode.onlyX => Icons.close_rounded,
+            ModalCloseButtonMode.onlyBottom =>
+              Icons.vertical_align_bottom_rounded,
+            ModalCloseButtonMode.both => Icons.checklist_rtl_rounded,
+            ModalCloseButtonMode.neither => Icons.swipe_down_rounded,
+          };
+
+      String descForCloseMode(ModalCloseButtonMode mode) => switch (mode) {
+            ModalCloseButtonMode.onlyX =>
+              'Klasszikus bezáró X gomb a felugró ablak jobb felső sarkában.',
+            ModalCloseButtonMode.onlyBottom =>
+              'Kényelmes hüvelykujj-elérésű „Bezárás” gomb alul.',
+            ModalCloseButtonMode.both =>
+              'Felső X gomb és alsó bezárás gomb egyszerre aktív.',
+            ModalCloseButtonMode.neither =>
+              'Letisztult fejléc extra gombok nélkül — lehúzással zárható.',
+          };
+
+      return buildAppearanceSelectorRow(
+        rowKey: const ValueKey<String>('appearance-modal-close-mode-row'),
+        icon: iconForCloseMode(prefs.modalCloseMode),
+        title: 'Felugró ablakok bezárása',
+        valueLabel: prefs.modalCloseMode.label,
+        subtitle: 'Modális ablakok bezárási vezérlői',
+        onTap: () => showAppearanceOptionPicker<ModalCloseButtonMode>(
+          title: 'Felugró ablakok bezárása',
+          subtitle: 'Válaszd ki a modális ablakok bezárási módját',
+          headerIcon: Icons.close_fullscreen_rounded,
+          options: [
+            for (final mode in ModalCloseButtonMode.values)
+              (
+                value: mode,
+                label: mode.label,
+                description: descForCloseMode(mode),
+                selected: prefs.modalCloseMode == mode,
+                leading: Container(
+                  width: 36,
+                  height: 36,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(
+                    iconForCloseMode(mode),
+                    size: 18,
+                    color: scheme.primary,
+                  ),
+                ),
+              ),
+          ],
+          onPicked: (mode) => _updatePrefs(
+            _livePrefs(subCtx).copyWith(modalCloseMode: mode),
+          ),
+        ),
+      );
+    }
+
+    List<Widget> buildLiquidGlassSectionChildren(UserProfilePrefs prefs) {
+      return [
+        TintaSwitchListTile(
+          key: const ValueKey<String>('appearance-liquid-glass-switch'),
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            uwuLabel('Liquid Glass', enabled: prefs.uwuModeEnabled),
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+          ),
+          subtitle: Text(
+            uwuLabel(
+              'Átlátszó üveghatású felületek és rugalmas, folyadékfizikás csúszkák',
+              enabled: prefs.uwuModeEnabled,
+            ),
+            style: TextStyle(
+              fontSize: 12,
+              color: scheme.onSurface.withValues(alpha: 0.68),
+            ),
+          ),
+          value: prefs.liquidGlassEnabled,
+          onChanged: (v) => _updatePrefs(prefs.copyWith(liquidGlassEnabled: v)),
+        ),
+        if (!prefs.liquidGlassEnabled) ...[
+          Divider(
+            height: 1,
+            color: theme.dividerColor.withValues(alpha: 0.45),
+          ),
+          TintaSwitchListTile(
+            key: const ValueKey<String>(
+              'appearance-m3-bubble-physics-switch',
+            ),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            secondary: Icon(
+              Icons.bubble_chart_rounded,
+              color: prefs.liquidGlassBubblePhysicsEnabled
+                  ? scheme.primary
+                  : scheme.onSurface.withValues(alpha: 0.62),
+            ),
+            title: Text(
+              uwuLabel(
+                'Liquid Glass buborék fizika',
+                enabled: prefs.uwuModeEnabled,
+              ),
+              style:
+                  const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+            ),
+            subtitle: Text(
+              uwuLabel(
+                'Rugalmas buborék- és nyomásfizika átlátszó üveg elmosás nélkül',
+                enabled: prefs.uwuModeEnabled,
+              ),
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onSurface.withValues(alpha: 0.68),
+              ),
+            ),
+            value: prefs.liquidGlassBubblePhysicsEnabled,
+            onChanged: (val) {
+              HapticFeedback.selectionClick();
+              _updatePrefs(
+                _livePrefs(subCtx).withLiquidGlassBubblePhysicsEnabled(val),
+              );
+            },
+          ),
+        ],
+        _FullBleedChild(
+          child: AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: prefs.liquidGlassEnabled
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Divider(
+                              height: 1,
+                              color: theme.dividerColor.withValues(alpha: 0.45),
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  uwuLabel(
+                                    'Áttetszőség',
+                                    enabled: prefs.uwuModeEnabled,
+                                  ),
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  '${(prefs.cardOpacity.clamp(0.0, 1.0) * 100).round()}%',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Slider(
+                              value: prefs.cardOpacity.clamp(0.0, 1.0),
+                              min: 0.0,
+                              max: 1.0,
+                              divisions: 20,
+                              onChanged: (v) =>
+                                  _updatePrefs(prefs.copyWith(cardOpacity: v)),
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  uwuLabel(
+                                    'Elmosás erőssége',
+                                    enabled: prefs.uwuModeEnabled,
+                                  ),
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  prefs.cardBlurSigma.toStringAsFixed(0),
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Slider(
+                              value: prefs.cardBlurSigma.clamp(2.0, 8.0),
+                              min: 2,
+                              max: 8,
+                              divisions: 6,
+                              onChanged: (v) => _updatePrefs(
+                                prefs.copyWith(cardBlurSigma: v),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                          ],
+                        ),
+                      ),
+                      Divider(
+                        height: 1,
+                        indent: 16,
+                        endIndent: 16,
+                        color: theme.dividerColor.withValues(alpha: 0.45),
+                      ),
+                      buildAppearanceSelectorRow(
+                        rowKey: const ValueKey<String>(
+                          'appearance-liquid-glass-mode-row',
+                        ),
+                        icon: iconForLiquidGlassMode(prefs.liquidGlassMode),
+                        title: 'Liquid Glass Mód (Fizikai optika)',
+                        valueLabel:
+                            '${prefs.liquidGlassMode.label} • ${prefs.liquidGlassMode.subtitle}',
+                        subtitle: prefs.liquidGlassMode.description,
+                        onTap: () =>
+                            showAppearanceOptionPicker<LiquidGlassMode>(
+                          title: 'Liquid Glass módok',
+                          subtitle:
+                              'Válaszd ki a fénytörési és rugalmassági optikát',
+                          headerIcon: Icons.blur_on_rounded,
+                          options: [
+                            for (final mode in LiquidGlassMode.values)
+                              (
+                                value: mode,
+                                label: '${mode.label} (${mode.subtitle})',
+                                description: mode.description,
+                                selected: prefs.liquidGlassMode == mode,
+                                leading: Container(
+                                  width: 36,
+                                  height: 36,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color:
+                                        scheme.primary.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(11),
+                                  ),
+                                  child: Icon(
+                                    iconForLiquidGlassMode(mode),
+                                    size: 18,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                              ),
+                          ],
+                          onPicked: (mode) => _updatePrefs(
+                            _livePrefs(subCtx).copyWith(liquidGlassMode: mode),
+                          ),
+                        ),
+                      ),
+                      Divider(
+                        height: 1,
+                        indent: 66,
+                        endIndent: 16,
+                        color: theme.dividerColor.withValues(alpha: 0.45),
+                      ),
+                      buildAppearanceSelectorRow(
+                        rowKey: const ValueKey<String>(
+                          'appearance-backdrop-effect-row',
+                        ),
+                        icon: prefs.hasCustomBackdrop
+                            ? Icons.photo_rounded
+                            : activeBackdrop.icon,
+                        title: 'Effektek',
+                        valueLabel: prefs.hasCustomBackdrop
+                            ? 'Saját háttérkép aktív'
+                            : activeBackdrop.label,
+                        subtitle: 'Stúdió háttér effektus és atmoszféra',
+                        onTap: () =>
+                            showAppearanceOptionPicker<BackgroundPresetInfo>(
+                          title: 'Effektek',
+                          subtitle: 'Válassz stúdió hátteret vagy atmoszférát',
+                          headerIcon: Icons.gradient_rounded,
+                          options: [
+                            for (final bg in BackgroundPresetInfo.presets)
+                              (
+                                value: bg,
+                                label: bg.label,
+                                description: bg.isVectorContour
+                                    ? 'Vektoros szintvonalas stúdió háttér'
+                                    : (bg.isLightPreset
+                                        ? 'Világos stúdió árnyalat adaptív kontraszttal'
+                                        : 'Sötét stúdió színátmenet'),
+                                selected: !prefs.hasCustomBackdrop &&
+                                    prefs.backgroundPreset == bg.id,
+                                leading: Container(
+                                  width: 36,
+                                  height: 36,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: bg.gradientColors.length >= 2
+                                          ? bg.gradientColors
+                                          : [
+                                              bg.gradientColors.first,
+                                              bg.gradientColors.first,
+                                            ],
+                                    ),
+                                    borderRadius: BorderRadius.circular(11),
+                                    border: Border.all(
+                                      color: scheme.onSurface
+                                          .withValues(alpha: 0.18),
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    bg.icon,
+                                    size: 17,
+                                    color: bg.isLightPreset
+                                        ? const Color(0xFF101318)
+                                        : Colors.white,
+                                  ),
+                                ),
+                              ),
+                          ],
+                          onPicked: (bg) => _updatePrefs(
+                            _livePrefs(subCtx).copyWith(
+                              backgroundPreset: bg.id,
+                              clearCustomBackdropPath: true,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Divider(
+                        height: 1,
+                        indent: 66,
+                        endIndent: 16,
+                        color: theme.dividerColor.withValues(alpha: 0.45),
+                      ),
+                      buildAppearanceSelectorRow(
+                        rowKey: const ValueKey<String>(
+                          'appearance-animated-backdrop-row',
+                        ),
+                        icon: iconForAnimatedBackdrop(
+                          prefs.animatedBackdropPreset,
+                        ),
+                        title: 'Élő hátterek',
+                        valueLabel:
+                            '${prefs.animatedBackdropPreset.label} • ${prefs.animatedBackdropPreset.subtitle}',
+                        subtitle:
+                            'Valós idejű GPU-barát animált háttérjelenet',
+                        onTap: () =>
+                            showAppearanceOptionPicker<AnimatedBackdropPreset>(
+                          title: 'Élő hátterek',
+                          subtitle:
+                              'Animált háttérjelenetek és giroszkópos effektek',
+                          headerIcon: Icons.auto_awesome_motion_rounded,
+                          options: [
+                            for (final preset in AnimatedBackdropPreset.values)
+                              (
+                                value: preset,
+                                label: preset.label,
+                                description: preset.subtitle,
+                                selected:
+                                    prefs.animatedBackdropPreset == preset,
+                                leading: Container(
+                                  width: 36,
+                                  height: 36,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: preset == AnimatedBackdropPreset.off
+                                        ? scheme.surfaceContainerHighest
+                                        : preset.baseColor,
+                                    borderRadius: BorderRadius.circular(11),
+                                    border: Border.all(
+                                      color: scheme.onSurface
+                                          .withValues(alpha: 0.16),
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    iconForAnimatedBackdrop(preset),
+                                    size: 18,
+                                    color: preset == AnimatedBackdropPreset.off
+                                        ? scheme.onSurface
+                                            .withValues(alpha: 0.72)
+                                        : Colors.white,
+                                  ),
+                                ),
+                              ),
+                          ],
+                          onPicked: (preset) => _updatePrefs(
+                            _livePrefs(subCtx).copyWith(
+                              animatedBackdropPreset: preset,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ),
+      ];
+    }
+
     if (isIOSPlatform) {
       return [
         buildSectionGroup(
           icon: Icons.brightness_6_rounded,
-          title: 'Alaptéma',
+          title: 'Alaptéma & Színek',
           cardChildren: [
             Text(
               uwuLabel(
@@ -7281,77 +7967,15 @@ class _MoreScreenState extends State<MoreScreen>
                 color: scheme.onSurface.withValues(alpha: 0.65),
               ),
             ),
-          ],
-        ),
-        const _StandaloneSettingsChild(child: SizedBox(height: 16)),
-        buildSectionGroup(
-          icon: Icons.auto_awesome_rounded,
-          title: 'Liquid Glass',
-          cardChildren: [
-            Container(
-              key: const ValueKey<String>('ios-liquid-glass-locked-card'),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: scheme.primary.withValues(alpha: 0.30),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.auto_awesome_rounded,
-                    size: 20,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          uwuLabel(
-                            'Natív Liquid Glass megjelenés',
-                            enabled: activePrefs.uwuModeEnabled,
-                          ),
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          uwuLabel(
-                            'iOS-en az Apple natív Liquid Glass stílusa aktív és zárolt.',
-                            enabled: activePrefs.uwuModeEnabled,
-                          ),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurface.withValues(alpha: 0.68),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      'Aktív',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: scheme.primary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            const SizedBox(height: 10),
+            Divider(
+              height: 1,
+              color: theme.dividerColor.withValues(alpha: 0.45),
+            ),
+            const SizedBox(height: 8),
+            ...buildAccentColorControls(
+              activePrefs,
+              includeDynamicToggle: false,
             ),
             const SizedBox(height: 10),
             Divider(
@@ -7359,8 +7983,9 @@ class _MoreScreenState extends State<MoreScreen>
               color: theme.dividerColor.withValues(alpha: 0.45),
             ),
             const SizedBox(height: 4),
-            SwitchListTile.adaptive(
+            TintaSwitchListTile(
               key: const ValueKey<String>('appearance-christmas-mode-switch'),
+              dense: true,
               contentPadding: EdgeInsets.zero,
               secondary: Icon(
                 Icons.ac_unit_rounded,
@@ -7391,12 +8016,128 @@ class _MoreScreenState extends State<MoreScreen>
               value: activePrefs.christmasModeEnabled,
               onChanged: toggleChristmasMode,
             ),
-            const SizedBox(height: 8),
+          ],
+        ),
+        const _StandaloneSettingsChild(child: SizedBox(height: 16)),
+        buildSectionGroup(
+          icon: Icons.blur_on_rounded,
+          title: 'Liquid Glass & Háttér',
+          cardChildren: buildLiquidGlassSectionChildren(activePrefs),
+        ),
+        const _StandaloneSettingsChild(child: SizedBox(height: 16)),
+        buildSectionGroup(
+          icon: Icons.view_quilt_rounded,
+          title: 'Kezelés & Felület',
+          cardChildren: [
+            buildHorizontalSwipeSelector(activePrefs),
             Divider(
               height: 1,
+              indent: 16,
+              endIndent: 16,
               color: theme.dividerColor.withValues(alpha: 0.45),
             ),
-            const SizedBox(height: 10),
+            buildModalCloseModeSelector(activePrefs),
+            Divider(
+              height: 1,
+              indent: 16,
+              endIndent: 16,
+              color: theme.dividerColor.withValues(alpha: 0.45),
+            ),
+            TintaSwitchListTile(
+              key: const ValueKey<String>('appearance-fun-greetings-switch'),
+              contentPadding: EdgeInsets.zero,
+              secondary: Icon(
+                Icons.sentiment_very_satisfied_rounded,
+                color: scheme.primary,
+              ),
+              title: Text(
+                uwuLabel(
+                  'Fun üdvözlő üzenetek',
+                  enabled: activePrefs.uwuModeEnabled,
+                ),
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              value: activePrefs.funGreetingsEnabled,
+              onChanged: (val) {
+                HapticFeedback.selectionClick();
+                GreetingUtils.refreshSessionGreeting();
+                _updatePrefs(activePrefs.withFunGreetings(val));
+              },
+            ),
+            Divider(
+              height: 1,
+              indent: 16,
+              endIndent: 16,
+              color: theme.dividerColor.withValues(alpha: 0.45),
+            ),
+            buildAppearanceSelectorRow(
+              rowKey: const ValueKey<String>(
+                'appearance-greeting-subtitle-row',
+              ),
+              icon: iconForGreetingSubtitle(activePrefs.greetingSubtitleMode),
+              title: 'Köszönés alatti szöveg',
+              valueLabel: activePrefs.greetingSubtitleMode.label,
+              subtitle: activePrefs.greetingSubtitleMode.description,
+              onTap: () => showAppearanceOptionPicker<GreetingSubtitleMode>(
+                title: 'Köszönés alatti szöveg',
+                subtitle:
+                    'Válaszd ki, mi jelenjen meg a főoldali köszönés alatt',
+                headerIcon: Icons.subtitles_outlined,
+                options: [
+                  for (final mode in GreetingSubtitleMode.values)
+                    (
+                      value: mode,
+                      label: mode.label,
+                      description: mode.description,
+                      selected: activePrefs.greetingSubtitleMode == mode,
+                      leading: Container(
+                        width: 36,
+                        height: 36,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: scheme.primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Icon(
+                          iconForGreetingSubtitle(mode),
+                          size: 18,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                ],
+                onPicked: (mode) {
+                  if (mode == GreetingSubtitleMode.funFacts) {
+                    unawaited(GreetingUtils.ensureFunFactsLoaded());
+                    GreetingUtils.pickFunFact(forceRefresh: true);
+                  }
+                  _updatePrefs(
+                    _livePrefs(subCtx).withGreetingSubtitleMode(mode),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+        const _StandaloneSettingsChild(child: SizedBox(height: 16)),
+        buildSectionGroup(
+          icon: Icons.bolt_rounded,
+          title: uwuLabel('Live Activity', enabled: activePrefs.uwuModeEnabled),
+          cardChildren: [
+            _AppearanceLiveActivitySection(
+              prefs: activePrefs,
+              onPrefsChanged: _updatePrefs,
+            ),
+          ],
+        ),
+        const _StandaloneSettingsChild(child: SizedBox(height: 16)),
+        buildSectionGroup(
+          icon: Icons.apps_rounded,
+          title: 'Ikon & Érdemjegyek',
+          cardChildren: [
             Text(
               uwuLabel(
                 'Alkalmazás ikon (iOS)',
@@ -7484,16 +8225,6 @@ class _MoreScreenState extends State<MoreScreen>
               height: 1,
               color: theme.dividerColor.withValues(alpha: 0.45),
             ),
-            const SizedBox(height: 10),
-            _AppearanceLiveActivitySection(
-              prefs: activePrefs,
-              onPrefsChanged: _updatePrefs,
-            ),
-            const SizedBox(height: 4),
-            Divider(
-              height: 1,
-              color: theme.dividerColor.withValues(alpha: 0.45),
-            ),
             const SizedBox(height: 4),
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -7521,71 +8252,6 @@ class _MoreScreenState extends State<MoreScreen>
                 'Érdemjegyek Színeinek Testreszabása',
                 _buildGradeColorsChildren,
               ),
-            ),
-            const SizedBox(height: 6),
-            Divider(
-              height: 1,
-              color: theme.dividerColor.withValues(alpha: 0.45),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              uwuLabel(
-                'Vízszintes csúsztatás viselkedése:',
-                enabled: activePrefs.uwuModeEnabled,
-              ),
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: scheme.onSurface.withValues(alpha: 0.72),
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                ChoiceChip(
-                  key: const ValueKey<String>('swipe-target-subtabs-chip'),
-                  showCheckmark: false,
-                  label: Text(
-                    uwuLabel(
-                      'Alfülek görgetése',
-                      enabled: activePrefs.uwuModeEnabled,
-                    ),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  selected: activePrefs.horizontalSwipeTarget ==
-                      HorizontalSwipeTarget.subTabs,
-                  onSelected: (_) {
-                    HapticFeedback.selectionClick();
-                    _updatePrefs(
-                      activePrefs.withHorizontalSwipeTarget(
-                        HorizontalSwipeTarget.subTabs,
-                      ),
-                    );
-                  },
-                ),
-                ChoiceChip(
-                  key: const ValueKey<String>('swipe-target-maintabs-chip'),
-                  showCheckmark: false,
-                  label: Text(
-                    uwuLabel(
-                      'Főfülek (alsó menü) görgetése',
-                      enabled: activePrefs.uwuModeEnabled,
-                    ),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  selected: activePrefs.horizontalSwipeTarget ==
-                      HorizontalSwipeTarget.mainTabs,
-                  onSelected: (_) {
-                    HapticFeedback.selectionClick();
-                    _updatePrefs(
-                      activePrefs.withHorizontalSwipeTarget(
-                        HorizontalSwipeTarget.mainTabs,
-                      ),
-                    );
-                  },
-                ),
-              ],
             ),
           ],
         ),
@@ -7662,101 +8328,14 @@ class _MoreScreenState extends State<MoreScreen>
             color: theme.dividerColor.withValues(alpha: 0.45),
           ),
           const SizedBox(height: 6),
-          SwitchListTile.adaptive(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              uwuLabel(
-                'Material You (Rendszerszín követése)',
-                enabled: activePrefs.uwuModeEnabled,
-              ),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              uwuLabel(
-                'Automatikus színpaletta az Android háttérképből',
-                enabled: activePrefs.uwuModeEnabled,
-              ),
-              style: TextStyle(
-                fontSize: 12,
-                color: scheme.onSurface.withValues(alpha: 0.65),
-              ),
-            ),
-            value: activePrefs.useDynamicColor,
-            onChanged: _toggleDynamicColor,
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  uwuLabel(
-                    'Egyedi Material 3 alapszín:',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: scheme.onSurface.withValues(alpha: 0.72),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              if (activePrefs.useDynamicColor)
-                Text(
-                  uwuLabel(
-                    'Koppints a váltáshoz',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.primary.withValues(alpha: 0.85),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          EdgeFadeHorizontalScroll(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            spacing: 10,
-            children: OledTheme.avatarColors.map((color) {
-              final colorVal = color.toARGB32();
-              final selected = !activePrefs.useDynamicColor &&
-                  activePrefs.seedColorValue == colorVal;
-              return InkWell(
-                key: ValueKey<String>(
-                  'seed-color-swatch-${colorVal.toRadixString(16)}',
-                ),
-                borderRadius: BorderRadius.circular(22),
-                onTap: () => _setSeedColor(colorVal),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: selected ? scheme.onSurface : Colors.transparent,
-                      width: 2.5,
-                    ),
-                  ),
-                  child: selected
-                      ? const Icon(
-                          Icons.check_rounded,
-                          color: Colors.white,
-                          size: 18,
-                        )
-                      : null,
-                ),
-              );
-            }).toList(),
-          ),
+          ...buildAccentColorControls(activePrefs, includeDynamicToggle: true),
           const SizedBox(height: 10),
           Divider(
             height: 1,
             color: theme.dividerColor.withValues(alpha: 0.45),
           ),
           const SizedBox(height: 4),
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             key: const ValueKey<String>('appearance-christmas-mode-switch'),
             dense: true,
             contentPadding: EdgeInsets.zero,
@@ -7795,368 +8374,7 @@ class _MoreScreenState extends State<MoreScreen>
       buildSectionGroup(
         icon: Icons.blur_on_rounded,
         title: 'Liquid Glass & Felületek',
-        cardChildren: [
-          SwitchListTile.adaptive(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              uwuLabel('Liquid Glass', enabled: activePrefs.uwuModeEnabled),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-            ),
-            subtitle: Text(
-              uwuLabel(
-                'Átlátszó üveghatású felületek és rugalmas, folyadékfizikás csúszkák',
-                enabled: activePrefs.uwuModeEnabled,
-              ),
-              style: TextStyle(
-                fontSize: 12,
-                color: scheme.onSurface.withValues(alpha: 0.68),
-              ),
-            ),
-            value: activePrefs.liquidGlassEnabled,
-            onChanged: (v) =>
-                _updatePrefs(activePrefs.copyWith(liquidGlassEnabled: v)),
-          ),
-          if (!activePrefs.liquidGlassEnabled) ...[
-            Divider(
-              height: 1,
-              color: theme.dividerColor.withValues(alpha: 0.45),
-            ),
-            SwitchListTile.adaptive(
-              key: const ValueKey<String>(
-                'appearance-m3-bubble-physics-switch',
-              ),
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              secondary: Icon(
-                Icons.bubble_chart_rounded,
-                color: activePrefs.liquidGlassBubblePhysicsEnabled
-                    ? scheme.primary
-                    : scheme.onSurface.withValues(alpha: 0.62),
-              ),
-              title: Text(
-                uwuLabel(
-                  'Liquid Glass buborék fizika',
-                  enabled: activePrefs.uwuModeEnabled,
-                ),
-                style:
-                    const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
-              ),
-              subtitle: Text(
-                uwuLabel(
-                  'Csak a rugalmas buborék- és nyomásfizika Material 3 felületeken — üveg áttetszőség, elmosás és színmódosítás nélkül',
-                  enabled: activePrefs.uwuModeEnabled,
-                ),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: scheme.onSurface.withValues(alpha: 0.68),
-                ),
-              ),
-              value: activePrefs.liquidGlassBubblePhysicsEnabled,
-              onChanged: (val) {
-                HapticFeedback.selectionClick();
-                _updatePrefs(
-                  _livePrefs(subCtx).withLiquidGlassBubblePhysicsEnabled(val),
-                );
-              },
-            ),
-          ],
-          _FullBleedChild(
-            child: AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: activePrefs.liquidGlassEnabled
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Divider(
-                                height: 1,
-                                color:
-                                    theme.dividerColor.withValues(alpha: 0.45),
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    uwuLabel(
-                                      'Áttetszőség',
-                                      enabled: activePrefs.uwuModeEnabled,
-                                    ),
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    '${(activePrefs.cardOpacity.clamp(0.0, 1.0) * 100).round()}%',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w900,
-                                      color: scheme.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Slider(
-                                value: activePrefs.cardOpacity.clamp(0.0, 1.0),
-                                min: 0.0,
-                                max: 1.0,
-                                divisions: 20,
-                                onChanged: (v) => _updatePrefs(
-                                  activePrefs.copyWith(cardOpacity: v),
-                                ),
-                              ),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    uwuLabel(
-                                      'Elmosás erőssége',
-                                      enabled: activePrefs.uwuModeEnabled,
-                                    ),
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    activePrefs.cardBlurSigma
-                                        .toStringAsFixed(0),
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w900,
-                                      color: scheme.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Slider(
-                                value: activePrefs.cardBlurSigma
-                                    .clamp(2.0, 8.0),
-                                min: 2,
-                                max: 8,
-                                divisions: 6,
-                                onChanged: (v) => _updatePrefs(
-                                  activePrefs.copyWith(cardBlurSigma: v),
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                            ],
-                          ),
-                        ),
-                        Divider(
-                          height: 1,
-                          indent: 16,
-                          endIndent: 16,
-                          color: theme.dividerColor.withValues(alpha: 0.45),
-                        ),
-                        buildAppearanceSelectorRow(
-                          rowKey: const ValueKey<String>(
-                            'appearance-liquid-glass-mode-row',
-                          ),
-                          icon: iconForLiquidGlassMode(
-                            activePrefs.liquidGlassMode,
-                          ),
-                          title: 'Liquid Glass Mód (Fizikai optika)',
-                          valueLabel:
-                              '${activePrefs.liquidGlassMode.label} • ${activePrefs.liquidGlassMode.subtitle}',
-                          subtitle: activePrefs.liquidGlassMode.description,
-                          onTap: () => showAppearanceOptionPicker<
-                              LiquidGlassMode>(
-                            title: 'Liquid Glass módok',
-                            subtitle:
-                                'Válaszd ki a fénytörési és rugalmassági optikát',
-                            headerIcon: Icons.blur_on_rounded,
-                            options: [
-                              for (final mode in LiquidGlassMode.values)
-                                (
-                                  value: mode,
-                                  label: '${mode.label} (${mode.subtitle})',
-                                  description: mode.description,
-                                  selected:
-                                      activePrefs.liquidGlassMode == mode,
-                                  leading: Container(
-                                    width: 36,
-                                    height: 36,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: scheme.primary
-                                          .withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(11),
-                                    ),
-                                    child: Icon(
-                                      iconForLiquidGlassMode(mode),
-                                      size: 18,
-                                      color: scheme.primary,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                            onPicked: (mode) => _updatePrefs(
-                              _livePrefs(subCtx)
-                                  .copyWith(liquidGlassMode: mode),
-                            ),
-                          ),
-                        ),
-                        Divider(
-                          height: 1,
-                          indent: 66,
-                          endIndent: 16,
-                          color: theme.dividerColor.withValues(alpha: 0.45),
-                        ),
-                        buildAppearanceSelectorRow(
-                          rowKey: const ValueKey<String>(
-                            'appearance-backdrop-effect-row',
-                          ),
-                          icon: activePrefs.hasCustomBackdrop
-                              ? Icons.photo_rounded
-                              : activeBackdrop.icon,
-                          title: 'Effektek',
-                          valueLabel: activePrefs.hasCustomBackdrop
-                              ? 'Saját háttérkép aktív'
-                              : activeBackdrop.label,
-                          subtitle: 'Stúdió háttér effektus és atmoszféra',
-                          onTap: () => showAppearanceOptionPicker<
-                              BackgroundPresetInfo>(
-                            title: 'Effektek',
-                            subtitle:
-                                'Válassz stúdió hátteret vagy atmoszférát',
-                            headerIcon: Icons.gradient_rounded,
-                            options: [
-                              for (final bg in BackgroundPresetInfo.presets)
-                                (
-                                  value: bg,
-                                  label: bg.label,
-                                  description: bg.isVectorContour
-                                      ? 'Vektoros szintvonalas stúdió háttér'
-                                      : (bg.isLightPreset
-                                          ? 'Világos stúdió árnyalat adaptív kontraszttal'
-                                          : 'Sötét stúdió színátmenet'),
-                                  selected: !activePrefs.hasCustomBackdrop &&
-                                      activePrefs.backgroundPreset == bg.id,
-                                  leading: Container(
-                                    width: 36,
-                                    height: 36,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: bg.gradientColors.length >= 2
-                                            ? bg.gradientColors
-                                            : [
-                                                bg.gradientColors.first,
-                                                bg.gradientColors.first,
-                                              ],
-                                      ),
-                                      borderRadius: BorderRadius.circular(11),
-                                      border: Border.all(
-                                        color: scheme.onSurface
-                                            .withValues(alpha: 0.18),
-                                      ),
-                                    ),
-                                    child: Icon(
-                                      bg.icon,
-                                      size: 17,
-                                      color: bg.isLightPreset
-                                          ? const Color(0xFF101318)
-                                          : Colors.white,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                            onPicked: (bg) => _updatePrefs(
-                              _livePrefs(subCtx).copyWith(
-                                backgroundPreset: bg.id,
-                                clearCustomBackdropPath: true,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Divider(
-                          height: 1,
-                          indent: 66,
-                          endIndent: 16,
-                          color: theme.dividerColor.withValues(alpha: 0.45),
-                        ),
-                        buildAppearanceSelectorRow(
-                          rowKey: const ValueKey<String>(
-                            'appearance-animated-backdrop-row',
-                          ),
-                          icon: iconForAnimatedBackdrop(
-                            activePrefs.animatedBackdropPreset,
-                          ),
-                          title: 'Élő hátterek',
-                          valueLabel:
-                              '${activePrefs.animatedBackdropPreset.label} • ${activePrefs.animatedBackdropPreset.subtitle}',
-                          subtitle:
-                              'Valós idejű GPU-barát animált háttérjelenet',
-                          onTap: () => showAppearanceOptionPicker<
-                              AnimatedBackdropPreset>(
-                            title: 'Élő hátterek',
-                            subtitle:
-                                'Animált háttérjelenetek és giroszkópos effektek',
-                            headerIcon: Icons.auto_awesome_motion_rounded,
-                            options: [
-                              for (final preset
-                                  in AnimatedBackdropPreset.values)
-                                (
-                                  value: preset,
-                                  label: preset.label,
-                                  description: preset.subtitle,
-                                  selected:
-                                      activePrefs.animatedBackdropPreset ==
-                                          preset,
-                                  leading: Container(
-                                    width: 36,
-                                    height: 36,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: preset ==
-                                              AnimatedBackdropPreset.off
-                                          ? scheme.surfaceContainerHighest
-                                          : preset.baseColor,
-                                      borderRadius: BorderRadius.circular(11),
-                                      border: Border.all(
-                                        color: scheme.onSurface
-                                            .withValues(alpha: 0.16),
-                                      ),
-                                    ),
-                                    child: Icon(
-                                      iconForAnimatedBackdrop(preset),
-                                      size: 18,
-                                      color: preset ==
-                                              AnimatedBackdropPreset.off
-                                          ? scheme.onSurface
-                                              .withValues(alpha: 0.72)
-                                          : Colors.white,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                            onPicked: (preset) => _updatePrefs(
-                              _livePrefs(subCtx).copyWith(
-                                animatedBackdropPreset: preset,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                      ],
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          ),
-        ],
+        cardChildren: buildLiquidGlassSectionChildren(activePrefs),
       ),
       const _StandaloneSettingsChild(child: SizedBox(height: 16)),
 
@@ -8168,7 +8386,7 @@ class _MoreScreenState extends State<MoreScreen>
           enabled: activePrefs.uwuModeEnabled,
         ),
         cardChildren: [
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             key: const ValueKey<String>('appearance-minimalist-mode-switch'),
             dense: true,
             contentPadding: EdgeInsets.zero,
@@ -8186,7 +8404,7 @@ class _MoreScreenState extends State<MoreScreen>
             ),
             subtitle: Text(
               uwuLabel(
-                'Megőrzi a Liquid Glass dizájnt és a lekerekített sarkokat, miközben a kártyákat és térközöket kompaktabbá teszi',
+                'Letisztult, lapos kártyák elmosás és nehéz vizuális effektek nélkül, kompakt térközökkel',
                 enabled: activePrefs.uwuModeEnabled,
               ),
               style: TextStyle(
@@ -8205,123 +8423,23 @@ class _MoreScreenState extends State<MoreScreen>
             height: 1,
             color: theme.dividerColor.withValues(alpha: 0.45),
           ),
-          const SizedBox(height: 10),
-          Text(
-            uwuLabel(
-              'Vízszintes csúsztatás viselkedése:',
-              enabled: activePrefs.uwuModeEnabled,
-            ),
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: scheme.onSurface.withValues(alpha: 0.72),
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ChoiceChip(
-                key: const ValueKey<String>('swipe-target-subtabs-chip'),
-                showCheckmark: false,
-                label: Text(
-                  uwuLabel(
-                    'Alfülek görgetése',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: activePrefs.horizontalSwipeTarget ==
-                            HorizontalSwipeTarget.subTabs
-                        ? FontWeight.w800
-                        : FontWeight.w600,
-                  ),
-                ),
-                selected: activePrefs.horizontalSwipeTarget ==
-                    HorizontalSwipeTarget.subTabs,
-                onSelected: (_) {
-                  HapticFeedback.selectionClick();
-                  _updatePrefs(
-                    activePrefs.withHorizontalSwipeTarget(
-                      HorizontalSwipeTarget.subTabs,
-                    ),
-                  );
-                },
-              ),
-              ChoiceChip(
-                key: const ValueKey<String>('swipe-target-maintabs-chip'),
-                showCheckmark: false,
-                label: Text(
-                  uwuLabel(
-                    'Főfülek (alsó menü) görgetése',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: activePrefs.horizontalSwipeTarget ==
-                            HorizontalSwipeTarget.mainTabs
-                        ? FontWeight.w800
-                        : FontWeight.w600,
-                  ),
-                ),
-                selected: activePrefs.horizontalSwipeTarget ==
-                    HorizontalSwipeTarget.mainTabs,
-                onSelected: (_) {
-                  HapticFeedback.selectionClick();
-                  _updatePrefs(
-                    activePrefs.withHorizontalSwipeTarget(
-                      HorizontalSwipeTarget.mainTabs,
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 2),
+          buildHorizontalSwipeSelector(activePrefs),
           Divider(
             height: 1,
+            indent: 16,
+            endIndent: 16,
             color: theme.dividerColor.withValues(alpha: 0.45),
           ),
-          const SizedBox(height: 10),
-          Text(
-            uwuLabel(
-              'Felugró ablakok bezárása (Modális vezérlők):',
-              enabled: activePrefs.uwuModeEnabled,
-            ),
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: scheme.onSurface.withValues(alpha: 0.72),
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 8),
-          EdgeFadeHorizontalScroll(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            spacing: 8,
-            children: ModalCloseButtonMode.values.map((mode) {
-              final selected = activePrefs.modalCloseMode == mode;
-              return ChoiceChip(
-                label: Text(
-                  uwuLabel(mode.label, enabled: activePrefs.uwuModeEnabled),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                  ),
-                ),
-                selected: selected,
-                onSelected: (_) {
-                  HapticFeedback.selectionClick();
-                  _updatePrefs(activePrefs.copyWith(modalCloseMode: mode));
-                },
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 8),
+          buildModalCloseModeSelector(activePrefs),
           Divider(
             height: 1,
+            indent: 16,
+            endIndent: 16,
             color: theme.dividerColor.withValues(alpha: 0.45),
           ),
           const SizedBox(height: 4),
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             key: const ValueKey<String>('appearance-fun-greetings-switch'),
             contentPadding: EdgeInsets.zero,
             secondary: Icon(
@@ -8335,16 +8453,6 @@ class _MoreScreenState extends State<MoreScreen>
               ),
               style:
                   const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              uwuLabel(
-                'Laza, vicces és napszakhoz illő köszönések a főoldalon',
-                enabled: activePrefs.uwuModeEnabled,
-              ),
-              style: TextStyle(
-                fontSize: 12,
-                color: scheme.onSurface.withValues(alpha: 0.65),
-              ),
             ),
             value: activePrefs.funGreetingsEnabled,
             onChanged: (val) {
@@ -8410,11 +8518,11 @@ class _MoreScreenState extends State<MoreScreen>
       ),
       const _StandaloneSettingsChild(child: SizedBox(height: 16)),
 
-      // Section 3b: Élő tevékenység (Live Activity / Now Bar)
+      // Section 3b: Live Activity
       buildSectionGroup(
         icon: Icons.bolt_rounded,
         title: uwuLabel(
-          'Élő tevékenység (Now Bar)',
+          'Live Activity',
           enabled: activePrefs.uwuModeEnabled,
         ),
         cardChildren: [
@@ -8702,7 +8810,7 @@ class _MoreScreenState extends State<MoreScreen>
     final theme = Theme.of(subCtx);
     final scheme = theme.colorScheme;
     return [
-      SwitchListTile.adaptive(
+      TintaSwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(
           uwuLabel(
@@ -8711,22 +8819,12 @@ class _MoreScreenState extends State<MoreScreen>
           ),
           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
         ),
-        subtitle: Text(
-          uwuLabel(
-            'Az elmaradt tanórák nem jelennek meg az órarendben',
-            enabled: activePrefs.uwuModeEnabled,
-          ),
-          style: TextStyle(
-            fontSize: 12,
-            color: scheme.onSurface.withValues(alpha: 0.65),
-          ),
-        ),
         value: activePrefs.hideCancelledLessons,
         onChanged: (val) => _updatePrefs(
           activePrefs.withExtra('hideCancelledLessons', val),
         ),
       ),
-      SwitchListTile.adaptive(
+      TintaSwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(
           uwuLabel(
@@ -8735,22 +8833,12 @@ class _MoreScreenState extends State<MoreScreen>
           ),
           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
         ),
-        subtitle: Text(
-          uwuLabel(
-            'A szabad sávok (nulladik óra, lyukasóra) nem jelennek meg',
-            enabled: activePrefs.uwuModeEnabled,
-          ),
-          style: TextStyle(
-            fontSize: 12,
-            color: scheme.onSurface.withValues(alpha: 0.65),
-          ),
-        ),
         value: activePrefs.hideFreeLessons,
         onChanged: (val) => _updatePrefs(
           activePrefs.withExtra('hideFreeLessons', val),
         ),
       ),
-      SwitchListTile.adaptive(
+      TintaSwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(
           uwuLabel(
@@ -8764,7 +8852,7 @@ class _MoreScreenState extends State<MoreScreen>
           activePrefs.copyWith(showWeekends: val),
         ),
       ),
-      SwitchListTile.adaptive(
+      TintaSwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(
           uwuLabel(
@@ -8773,22 +8861,12 @@ class _MoreScreenState extends State<MoreScreen>
           ),
           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
         ),
-        subtitle: Text(
-          uwuLabel(
-            'Dolgozatok és számonkérések jelzése a tanítási napokon és órákon.',
-            enabled: activePrefs.uwuModeEnabled,
-          ),
-          style: TextStyle(
-            fontSize: 12,
-            color: scheme.onSurface.withValues(alpha: 0.65),
-          ),
-        ),
         value: activePrefs.showTimetableExams,
         onChanged: (val) => _updatePrefs(
           activePrefs.withShowTimetableExams(val),
         ),
       ),
-      SwitchListTile.adaptive(
+      TintaSwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(
           uwuLabel(
@@ -8797,23 +8875,13 @@ class _MoreScreenState extends State<MoreScreen>
           ),
           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
         ),
-        subtitle: Text(
-          uwuLabel(
-            'Házi feladat jelvény megjelenítése a tanórákon.',
-            enabled: activePrefs.uwuModeEnabled,
-          ),
-          style: TextStyle(
-            fontSize: 12,
-            color: scheme.onSurface.withValues(alpha: 0.65),
-          ),
-        ),
         value: activePrefs.showTimetableHomework,
         onChanged: (val) => _updatePrefs(
           activePrefs.withShowTimetableHomework(val),
         ),
       ),
       const Divider(height: 20),
-      SwitchListTile.adaptive(
+      TintaSwitchListTile(
         key: const ValueKey<String>('settings-scholarship-calculator-switch'),
         contentPadding: EdgeInsets.zero,
         title: Text(
@@ -9148,7 +9216,9 @@ class _MoreScreenState extends State<MoreScreen>
               Expanded(
                 child: Text(
                   uwuLabel(
-                    'Az alkalmazásról & Frissítések megnyitása',
+                    isIOSPlatform
+                        ? 'Az alkalmazásról megnyitása'
+                        : 'Az alkalmazásról & Frissítések megnyitása',
                     enabled: activePrefs.uwuModeEnabled,
                   ),
                   style: TextStyle(
@@ -9433,7 +9503,7 @@ class _MoreScreenState extends State<MoreScreen>
         icon: Icons.directions_railway_filled_rounded,
         title: uwuLabel('MenetrendGO', enabled: activePrefs.uwuModeEnabled),
         cardChildren: [
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
             title: Text(
@@ -9563,7 +9633,7 @@ class _MoreScreenState extends State<MoreScreen>
           enabled: activePrefs.uwuModeEnabled,
         ),
         cardChildren: [
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
             secondary: const Icon(Icons.train_rounded, size: 20),
@@ -9577,7 +9647,7 @@ class _MoreScreenState extends State<MoreScreen>
               activePrefs.copyWith(transitAllowTrain: v),
             ),
           ),
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
             secondary: const Icon(Icons.directions_bus_filled_rounded, size: 20),
@@ -9594,7 +9664,7 @@ class _MoreScreenState extends State<MoreScreen>
               activePrefs.copyWith(transitAllowCoach: v),
             ),
           ),
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
             secondary: const Icon(Icons.directions_bus_rounded, size: 20),
@@ -9608,7 +9678,7 @@ class _MoreScreenState extends State<MoreScreen>
               activePrefs.copyWith(transitAllowLocalBus: v),
             ),
           ),
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
             secondary: const Icon(Icons.tram_rounded, size: 20),
@@ -9695,7 +9765,7 @@ class _MoreScreenState extends State<MoreScreen>
           enabled: activePrefs.uwuModeEnabled,
         ),
         cardChildren: [
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
             title: Text(
@@ -9705,16 +9775,6 @@ class _MoreScreenState extends State<MoreScreen>
               ),
               style:
                   const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
-            ),
-            subtitle: Text(
-              uwuLabel(
-                'Indulás előtti figyelmeztetés és élő járatkésés riasztás',
-                enabled: activePrefs.uwuModeEnabled,
-              ),
-              style: TextStyle(
-                fontSize: 11.5,
-                color: scheme.onSurface.withValues(alpha: 0.65),
-              ),
             ),
             value: activePrefs.transitNotificationsEnabled,
             onChanged: (val) async {
@@ -10004,33 +10064,42 @@ class _MoreScreenState extends State<MoreScreen>
                   ),
                   SizedBox(height: min.enabled ? 8 : 14),
                   // B5: Prominent "Összes hiányzás megtekintése" button
-                  FilledButton.tonalIcon(
+                  FilledButton.tonal(
                     onPressed: _openAllOmissionsScreen,
-                    icon: Icon(
-                      Icons.list_alt_rounded,
-                      size: min.enabled ? 15 : 18,
-                    ),
-                    label: Text(
-                      uwu(
-                        'Összes hiányzás megtekintése (${summary.allOmissions.length} tétel)',
-                        enabled: _currentPrefs.uwuModeEnabled,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: min.enabled ? 12 : 14,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
                     style: FilledButton.styleFrom(
                       padding: EdgeInsets.symmetric(
-                        vertical: min.enabled ? 8 : 13,
+                        horizontal: 18,
+                        vertical: min.enabled ? 8 : 14,
                       ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(
                           min.enabled ? 10 : 18,
                         ),
                       ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.list_alt_rounded,
+                          size: min.enabled ? 15 : 18,
+                        ),
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            uwu(
+                              'Összes hiányzás megtekintése (${summary.allOmissions.length} tétel)',
+                              enabled: _currentPrefs.uwuModeEnabled,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: min.enabled ? 12 : 14,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -10142,7 +10211,7 @@ class _MoreScreenState extends State<MoreScreen>
                 min.horizontalPagePadding,
                 0,
                 min.horizontalPagePadding,
-                112,
+                112 + MediaQuery.paddingOf(context).bottom,
               ),
               sliver: SliverToBoxAdapter(
                 child: SubjectAbsenceSkeletonList(
@@ -10163,7 +10232,7 @@ class _MoreScreenState extends State<MoreScreen>
                 min.horizontalPagePadding,
                 0,
                 min.horizontalPagePadding,
-                112,
+                112 + MediaQuery.paddingOf(context).bottom,
               ),
               sliver: SliverToBoxAdapter(
                 child: _buildEmptyOmissionCard(
@@ -10184,7 +10253,7 @@ class _MoreScreenState extends State<MoreScreen>
                 min.horizontalPagePadding,
                 0,
                 min.horizontalPagePadding,
-                112,
+                112 + MediaQuery.paddingOf(context).bottom,
               ),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
@@ -10222,7 +10291,7 @@ class _MoreScreenState extends State<MoreScreen>
       child: Container(
         padding: EdgeInsets.symmetric(
           vertical: min.enabled ? 5 : 10,
-          horizontal: min.enabled ? 4 : 5,
+          horizontal: min.enabled ? 4 : 6,
         ),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.14),
@@ -11139,24 +11208,41 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
             final tintColor = (isDark
                     ? scheme.surfaceContainerHigh
                     : theme.scaffoldBackgroundColor)
-                .withValues(alpha: isDark ? 0.62 : 0.72);
+                .withValues(alpha: isDark ? 0.60 : 0.72);
             headerBackdrop = Positioned.fill(
               child: RepaintBoundary(
                 child: ClipRect(
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(
-                      sigmaX: blurSigma,
-                      sigmaY: blurSigma,
-                    ),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: tintColor,
-                        border: Border(
-                          bottom: BorderSide(color: borderColor, width: 0.7),
+                  child: NativeIosLiquidGlassSurface.shouldUseNativeView
+                      ? Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            NativeIosLiquidGlassSurface(
+                              borderRadius: BorderRadius.zero,
+                              tintColor: scheme.primary,
+                              tintOpacity: 0.12,
+                              isDark: isDark,
+                            ),
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(color: borderColor, width: 0.7),
+                                ),
+                              ),
+                            ),
+                          ],
+                        )
+                      : OpticalBackdropGlass(
+                          blurSigma: blurSigma,
+                          zoomFactor: 1.02,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: tintColor,
+                              border: Border(
+                                bottom: BorderSide(color: borderColor, width: 0.7),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
                 ),
               ),
             );
@@ -11239,11 +11325,13 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
                                       physics: const BouncingScrollPhysics(
                                         parent: AlwaysScrollableScrollPhysics(),
                                       ),
-                                      padding: const EdgeInsets.fromLTRB(
+                                      padding: EdgeInsets.fromLTRB(
                                         16,
                                         12,
                                         16,
-                                        36,
+                                        36 +
+                                            MediaQuery.paddingOf(pageCtx)
+                                                .bottom,
                                       ),
                                       children: [
                                         _buildEmptyOmissionCard(
@@ -11260,11 +11348,13 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
                                       physics: const BouncingScrollPhysics(
                                         parent: AlwaysScrollableScrollPhysics(),
                                       ),
-                                      padding: const EdgeInsets.fromLTRB(
+                                      padding: EdgeInsets.fromLTRB(
                                         16,
                                         12,
                                         16,
-                                        36,
+                                        36 +
+                                            MediaQuery.paddingOf(pageCtx)
+                                                .bottom,
                                       ),
                                       itemCount: dailyGroups.length,
                                       itemBuilder: (context, i) =>
@@ -11582,7 +11672,7 @@ class _SettingsSubScreenState extends State<_SettingsSubScreen> {
                   16,
                   adaptiveAppBarTopPadding(subContext),
                   16,
-                  40,
+                  40 + MediaQuery.paddingOf(subContext).bottom,
                 ),
                 children: hasStandaloneLayout
                     ? currentChildren
@@ -12098,6 +12188,8 @@ class _DayCommuteEditorState extends State<_DayCommuteEditor> {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: TextField(
                     controller: _lineController,
+                    autocorrect: false,
+                    enableSuggestions: false,
                     decoration: InputDecoration(
                       labelText: uwuLabel(
                         '${_fullDays[_selected]} (${_isMorning ? "Odafele" : "Hazafele"}): kiválasztott járat',
@@ -12218,6 +12310,8 @@ class _TransitStopSearchFieldState extends State<_TransitStopSearchField> {
       children: [
         TextField(
           controller: widget.controller,
+          autocorrect: true,
+          enableSuggestions: true,
           onChanged: _onChanged,
           decoration: InputDecoration(
             labelText: widget.label,
@@ -13090,7 +13184,7 @@ class _CalendarSyncSettingsSectionState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SwitchListTile.adaptive(
+        TintaSwitchListTile(
           key: const ValueKey<String>('calendar-sync-main-switch'),
           contentPadding: EdgeInsets.zero,
           secondary: Icon(
@@ -13262,7 +13356,7 @@ class _CalendarSyncSettingsSectionState
             }).toList(),
           ),
           const SizedBox(height: 8),
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             key: const ValueKey<String>('calendar-sync-timetable-switch'),
             contentPadding: EdgeInsets.zero,
             secondary: Icon(
@@ -13275,13 +13369,6 @@ class _CalendarSyncSettingsSectionState
                 enabled: widget.profilePrefs.uwuModeEnabled,
               ),
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              uwuLabel(
-                'Közelgő tanórák hozzáadása a kiválasztott naptárhoz.',
-                enabled: widget.profilePrefs.uwuModeEnabled,
-              ),
-              style: const TextStyle(fontSize: 11),
             ),
             value: _settings.syncTimetable,
             onChanged: _busy ? null : _toggleSyncTimetable,
@@ -13656,11 +13743,7 @@ class _AppearanceLiveActivitySectionState
       TintaToast.info(
         context,
         uwu(
-          enabled
-              ? (isIOSPlatform
-                  ? 'Élő tevékenység (Live Activity) bekapcsolva'
-                  : 'Élő tevékenység (Now Bar) bekapcsolva')
-              : 'Élő tevékenység kikapcsolva',
+          enabled ? 'Live Activity bekapcsolva' : 'Live Activity kikapcsolva',
         ),
       );
     } finally {
@@ -13697,7 +13780,7 @@ class _AppearanceLiveActivitySectionState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SwitchListTile.adaptive(
+        TintaSwitchListTile(
           key: const ValueKey<String>('appearance-live-activity-switch'),
           dense: true,
           contentPadding: EdgeInsets.zero,
@@ -13708,12 +13791,7 @@ class _AppearanceLiveActivitySectionState
                 : scheme.onSurface.withValues(alpha: 0.62),
           ),
           title: Text(
-            uwuLabel(
-              isIOSPlatform
-                  ? 'Élő tevékenység (Live Activity)'
-                  : 'Élő tevékenység (Now Bar)',
-              enabled: uwuOn,
-            ),
+            uwuLabel('Live Activity', enabled: uwuOn),
             style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
           ),
           subtitle: Text(

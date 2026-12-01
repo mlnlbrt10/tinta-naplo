@@ -8,6 +8,7 @@ import 'package:tinta_naplo/services/calendar_sync_service.dart';
 import 'package:tinta_naplo/services/kreta_client.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
+import 'package:tinta_naplo/widgets/tinta_liquid_glass.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Grade _testGrade({
@@ -630,13 +631,19 @@ void main() {
         final switchFinder =
             find.byKey(const ValueKey<String>('calendar-sync-main-switch'));
         expect(switchFinder, findsOneWidget);
-        expect(tester.widget<SwitchListTile>(switchFinder).value, isFalse);
+        expect(
+          tester.widget<TintaSwitchListTile>(switchFinder).value,
+          isFalse,
+        );
 
         // Toggle ON => asks permission, discovers Google calendar, syncs 2 future events
         await tester.tap(switchFinder);
         await tester.pumpAndSettle();
 
-        expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+        expect(
+          tester.widget<TintaSwitchListTile>(switchFinder).value,
+          isTrue,
+        );
         expect(find.text('Google Naptár'), findsOneWidget);
         expect(find.text('diak@gmail.com'), findsOneWidget);
         expect(find.text('Csak számonkérések'), findsOneWidget);

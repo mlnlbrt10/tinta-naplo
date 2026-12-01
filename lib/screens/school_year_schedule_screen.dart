@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -803,21 +802,41 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
       final tintColor = (isDark
               ? scheme.surfaceContainerHigh
               : theme.scaffoldBackgroundColor)
-          .withValues(alpha: isDark ? 0.68 : 0.78);
+          .withValues(alpha: isDark ? 0.64 : 0.76);
       appBarFlexibleSpace = RepaintBoundary(
         child: ClipRect(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: tintColor,
-                border: Border(
-                  bottom: BorderSide(color: appBarBorderColor, width: 0.7),
+          child: NativeIosLiquidGlassSurface.shouldUseNativeView
+              ? Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    NativeIosLiquidGlassSurface(
+                      borderRadius: BorderRadius.zero,
+                      tintColor: scheme.primary,
+                      tintOpacity: 0.12,
+                      isDark: isDark,
+                    ),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(color: appBarBorderColor, width: 0.7),
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              : OpticalBackdropGlass(
+                  blurSigma: blurSigma,
+                  zoomFactor: 1.02,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tintColor,
+                      border: Border(
+                        bottom: BorderSide(color: appBarBorderColor, width: 0.7),
+                      ),
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
                 ),
-              ),
-              child: const SizedBox.expand(),
-            ),
-          ),
         ),
       );
     } else {

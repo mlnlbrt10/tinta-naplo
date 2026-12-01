@@ -4,9 +4,14 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Path
+import android.graphics.RectF
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -48,12 +53,119 @@ object KretaNotificationDispatcher {
         }.getOrDefault(false)
     }
 
+    @Volatile
+    private var cachedLargeIconResId: Int = 0
+    @Volatile
+    private var cachedLargeIconBitmap: Bitmap? = null
+
     fun resolveSmallIconRes(context: Context): Int {
         return if (isChristmasModeEnabled(context)) {
             R.drawable.ic_notification_christmas
         } else {
             R.drawable.ic_notification
         }
+    }
+
+    private fun mipmapForIconKey(rawKey: String?): Int? {
+        val clean = rawKey?.trim().orEmpty()
+        return when (clean) {
+            "classic", "icon_classic", ".MainActivityClassic", "MainActivityClassic" ->
+                R.mipmap.ic_launcher_classic
+            "oled", "icon_oled", "minimal_oled", ".MainActivityOled", "MainActivityOled" ->
+                R.mipmap.ic_launcher_oled
+            "icon_christmas_cookies_oled", "christmas_cookies_oled", ".MainActivityIconChristmasCookiesOled", "MainActivityIconChristmasCookiesOled" ->
+                R.mipmap.icon_christmas_cookies_oled
+            "icon_christmas_cookies_red", "christmas_cookies_red", ".MainActivityIconChristmasCookiesRed", "MainActivityIconChristmasCookiesRed" ->
+                R.mipmap.icon_christmas_cookies_red
+            "icon_christmas_lights", "christmas_lights", ".MainActivityIconChristmasLights", "MainActivityIconChristmasLights" ->
+                R.mipmap.icon_christmas_lights
+            "fityma", "icon_fityma", ".MainActivityFityma", "MainActivityFityma" ->
+                R.mipmap.ic_launcher_fityma
+            "default", "icon_normal", "normal", ".MainActivityNormal", "MainActivityNormal" ->
+                R.mipmap.ic_launcher
+            else -> null
+        }
+    }
+
+    fun resolveActiveLauncherIconRes(
+        context: Context,
+        iconPresetOverride: String? = null,
+    ): Int {
+        mipmapForIconKey(iconPresetOverride)?.let { return it }
+
+        runCatching {
+            val iconPrefs = context.getSharedPreferences("tinta_icon_prefs", Context.MODE_PRIVATE)
+            val savedAlias = iconPrefs.getString("active_icon_alias", null)
+            mipmapForIconKey(savedAlias)?.let { return it }
+        }
+
+        runCatching {
+            val pm = context.packageManager
+            val pkg = context.packageName
+            val aliases = listOf(
+                ".MainActivityClassic" to R.mipmap.ic_launcher_classic,
+                ".MainActivityOled" to R.mipmap.ic_launcher_oled,
+                ".MainActivityIconChristmasCookiesOled" to R.mipmap.icon_christmas_cookies_oled,
+                ".MainActivityIconChristmasCookiesRed" to R.mipmap.icon_christmas_cookies_red,
+                ".MainActivityIconChristmasLights" to R.mipmap.icon_christmas_lights,
+                ".MainActivityFityma" to R.mipmap.ic_launcher_fityma,
+                ".MainActivityNormal" to R.mipmap.ic_launcher,
+            )
+            for ((alias, resId) in aliases) {
+                val state = pm.getComponentEnabledSetting(ComponentName(pkg, "$pkg$alias"))
+                if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                    return resId
+                }
+            }
+        }
+
+        runCatching {
+            val flutterPrefs = context.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = flutterPrefs.getString(KEY_PROFILE_PREFS, null)
+            if (!raw.isNullOrBlank()) {
+                val json = JSONObject(raw)
+                val extras = json.optJSONObject("extras")
+                if (extras?.optBoolean("fitymaModeEnabled", false) == true) {
+                    return R.mipmap.ic_launcher_fityma
+                }
+                val preset = json.optString("appIconPreset", "")
+                mipmapForIconKey(preset)?.let { return it }
+                if (json.optBoolean("christmasModeEnabled", false)) {
+                    return R.mipmap.icon_christmas_lights
+                }
+            }
+        }
+
+        return R.mipmap.ic_launcher
+    }
+
+    fun renderLargeIconBitmap(
+        context: Context,
+        iconPresetOverride: String? = null,
+    ): Bitmap? {
+        val resId = resolveActiveLauncherIconRes(context, iconPresetOverride)
+        val cached = cachedLargeIconBitmap
+        if (cached != null && !cached.isRecycled && cachedLargeIconResId == resId) {
+            return cached
+        }
+        return runCatching {
+            val drawable = ContextCompat.getDrawable(context, resId) ?: return null
+            val size = 192
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val clipPath = Path().apply {
+                val radius = size * 0.22f
+                addRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), radius, radius, Path.Direction.CW)
+            }
+            canvas.save()
+            canvas.clipPath(clipPath)
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+            canvas.restore()
+            cachedLargeIconResId = resId
+            cachedLargeIconBitmap = bitmap
+            bitmap
+        }.getOrNull()
     }
 
     private fun sanitizeKeyPart(raw: String): String {
@@ -184,6 +296,7 @@ object KretaNotificationDispatcher {
         title: String,
         body: String,
         payloadJson: String? = null,
+        iconPresetOverride: String? = null,
     ) {
         ensureChannel(context)
         if (!hasNotificationPermission(context)) return
@@ -207,6 +320,11 @@ object KretaNotificationDispatcher {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(resolveSmallIconRes(context))
+            .apply {
+                renderLargeIconBitmap(context, iconPresetOverride)?.let { largeIcon ->
+                    setLargeIcon(largeIcon)
+                }
+            }
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

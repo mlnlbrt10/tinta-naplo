@@ -32,7 +32,6 @@ import 'package:tinta_naplo/widgets/christmas_snowfall_overlay.dart';
 import 'package:tinta_naplo/widgets/expandable_profile_card.dart';
 import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
 import 'package:tinta_naplo/widgets/glass_card.dart';
-import 'package:tinta_naplo/widgets/tinta_splash_overlay.dart';
 
 class _FakeKretaClient extends KretaClient {
   final DashboardData dashboard;
@@ -554,10 +553,13 @@ void main() {
         await tester.tap(find.text('OpenProfile'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byIcon(Icons.bug_report_rounded), findsOneWidget);
-        expect(find.text('Hibajelentés'), findsOneWidget);
+        final headerBugBtn = find.byKey(
+          const ValueKey<String>('profile-header-bug-report-btn'),
+        );
+        expect(headerBugBtn, findsOneWidget);
+        expect(find.byIcon(Icons.bug_report_outlined), findsOneWidget);
 
-        await tester.tap(find.byIcon(Icons.bug_report_rounded));
+        await tester.tap(headerBugBtn);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.text('Hibajelentés küldése'), findsOneWidget);
@@ -1179,7 +1181,7 @@ void main() {
     );
 
     testWidgets(
-      'App icon switcher switches to classic icon reactively across Settings, AboutAppScreen, TintaSplashOverlay, and invokes DynamicIconService channel with Firka (QwIT) attribution',
+      'App icon switcher switches to classic icon reactively across Settings and AboutAppScreen, and invokes DynamicIconService channel with Firka (QwIT) attribution',
       variant: TargetPlatformVariant.only(TargetPlatform.android),
       (tester) async {
         final iconChannelCalls = <MethodCall>[];
@@ -1323,7 +1325,7 @@ void main() {
         await tester.ensureVisible(find.text('Adatvédelmi tájékoztató'));
         await tester.tap(find.text('Adatvédelmi tájékoztató'));
         await tester.pumpAndSettle();
-        expect(find.text('Adatvédelem és jogi nyilatkozat'), findsNWidgets(2));
+        expect(find.text('Adatvédelem és jogi nyilatkozat'), findsOneWidget);
         expect(find.text('Nem hivatalos kliens'), findsOneWidget);
         expect(find.text('Licenc (CC BY-NC-SA 4.0)'), findsOneWidget);
         expect(find.text('Adatkezelés & Biztonság'), findsOneWidget);
@@ -1333,7 +1335,7 @@ void main() {
         expect(find.textContaining('ticket.tintanaplo.hu'), findsOneWidget);
         await tester.tap(find.byIcon(Icons.close_rounded));
         await tester.pumpAndSettle();
-        expect(find.text('Adatvédelem és jogi nyilatkozat'), findsOneWidget);
+        expect(find.text('Adatvédelem és jogi nyilatkozat'), findsNothing);
 
         await tester.ensureVisible(find.text('Nyílt forráskódú licencek'));
         await tester.tap(find.text('Nyílt forráskódú licencek'));
@@ -1341,30 +1343,6 @@ void main() {
         expect(find.byType(LicensePage), findsOneWidget);
         Navigator.of(tester.element(find.byType(LicensePage))).pop();
         await tester.pumpAndSettle();
-
-        // Verify TintaSplashOverlay dynamically renders classic icon
-        await tester.pumpWidget(
-          AppProvidersScope(
-            settings: settings,
-            theme: theme,
-            commute: commute,
-            child: const MaterialApp(
-              home: TintaSplashOverlay(isLoading: true),
-            ),
-          ),
-        );
-        await tester.pump(const Duration(milliseconds: 100));
-
-        expect(
-          find.byWidgetPredicate(
-            (w) =>
-                w is Image &&
-                w.image is AssetImage &&
-                (w.image as AssetImage).assetName ==
-                    'assets/images/tinta_icon_classic.png',
-          ),
-          findsOneWidget,
-        );
       },
     );
   });
@@ -1744,10 +1722,6 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Fun üdvözlő üzenetek'), findsOneWidget);
-        expect(
-          find.text('Laza, vicces és napszakhoz illő köszönések a főoldalon'),
-          findsOneWidget,
-        );
         expect(settings.funGreetingsEnabled, isTrue);
 
         await Scrollable.ensureVisible(

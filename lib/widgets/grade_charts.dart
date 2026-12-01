@@ -437,17 +437,98 @@ class _DistributionBarColumn extends StatelessWidget {
 /// Interactive colorful per-subject grade progression chart for
 /// [SubjectGradesDetailScreen]. Plots chronological numeric grades colored
 /// individually (5 green → 1 red) with a smooth curve, average reference line,
+class SubjectGradeBreakdownStrip extends StatelessWidget {
+  final Map<int, int> counts;
+  final UserProfilePrefs prefs;
+
+  const SubjectGradeBreakdownStrip({
+    super.key,
+    required this.counts,
+    required this.prefs,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Row(
+      key: const ValueKey<String>('subject-grade-breakdown-strip'),
+      children: [
+        for (int g = 5; g >= 1; g--) ...[
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 3),
+              decoration: BoxDecoration(
+                color: OledTheme.gradeColor(g, prefs)
+                    .withValues(alpha: (counts[g] ?? 0) > 0 ? 0.14 : 0.05),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: OledTheme.gradeColor(g, prefs)
+                      .withValues(alpha: (counts[g] ?? 0) > 0 ? 0.28 : 0.10),
+                  width: 0.75,
+                ),
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 17,
+                      height: 17,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: OledTheme.gradeColor(g, prefs),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        '$g',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '${counts[g] ?? 0}x',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: (counts[g] ?? 0) > 0
+                            ? scheme.onSurface
+                            : scheme.onSurface.withValues(alpha: 0.35),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (g > 1) const SizedBox(width: 5),
+        ],
+      ],
+    );
+  }
+}
+
 /// interactive tap/drag inspector, and compact grade count strip.
 class SubjectGradeTrendChart extends StatefulWidget {
   final List<Grade> grades;
   final UserProfilePrefs prefs;
   final double? average;
+  final String title;
+  final bool showBreakdownStrip;
 
   const SubjectGradeTrendChart({
     super.key,
     required this.grades,
     required this.prefs,
     this.average,
+    this.title = 'Jegyek alakulása',
+    this.showBreakdownStrip = true,
   });
 
   @override
@@ -525,7 +606,7 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
-                  uwuLabel('Jegyek alakulása', enabled: uwuOn),
+                  uwuLabel(widget.title, enabled: uwuOn),
                   style: theme.textTheme.labelLarge?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
@@ -667,58 +748,13 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
               ),
             ),
           ],
-          const SizedBox(height: 10),
-          // Compact colorful grade-count bar strip
-          Row(
-            children: [
-              for (int g = 5; g >= 1; g--) ...[
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    decoration: BoxDecoration(
-                      color: OledTheme.gradeColor(g, widget.prefs)
-                          .withValues(alpha: (counts[g] ?? 0) > 0 ? 0.14 : 0.05),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 17,
-                          height: 17,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: OledTheme.gradeColor(g, widget.prefs),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: Text(
-                            '$g',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${counts[g] ?? 0}x',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: (counts[g] ?? 0) > 0
-                                ? scheme.onSurface
-                                : scheme.onSurface.withValues(alpha: 0.35),
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (g > 1) const SizedBox(width: 5),
-              ],
-            ],
-          ),
+          if (widget.showBreakdownStrip) ...[
+            const SizedBox(height: 10),
+            SubjectGradeBreakdownStrip(
+              counts: counts,
+              prefs: widget.prefs,
+            ),
+          ],
         ],
       ),
     );

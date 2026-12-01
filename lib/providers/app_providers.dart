@@ -305,13 +305,37 @@ class SettingsProvider extends ChangeNotifier {
     _safeNotifyListeners();
   }
 
-  /// Switches per-account scoped state (completed homeworks & first-seen grade
-  /// glow baseline) cleanly when switching between saved KRÉTA accounts.
+  /// Switches per-account scoped state (completed homeworks, first-seen grade
+  /// glow baseline, and isolated nickname/avatar photo) cleanly when switching
+  /// between saved KRÉTA accounts.
   Future<void> setActiveAccountKey(String accountKey) async {
     final normalized =
         accountKey.trim().isEmpty ? 'default' : accountKey.trim();
-    if (_activeAccountKey == normalized) return;
+    final wasAlreadyActive = _activeAccountKey == normalized;
     _activeAccountKey = normalized;
+
+    final prevHadMigrated = _prefs.extras['accountProfileMigrated'] == true;
+    final scopedPrefs = _prefs.scopedForAccount(normalized).effectiveForPlatform();
+    final profileChanged = scopedPrefs.nickname != _prefs.nickname ||
+        scopedPrefs.customPhotoPath != _prefs.customPhotoPath ||
+        !prevHadMigrated;
+    if (profileChanged) {
+      _prefs = scopedPrefs;
+      _prefsVersion++;
+      UserProfilePrefs.syncActiveGlobals(scopedPrefs);
+      if (!prevHadMigrated) {
+        final queued = _saveQueue.then((_) async {
+          await _storage.saveProfilePrefs(scopedPrefs);
+        }).catchError((_) {});
+        _saveQueue = queued;
+      }
+    }
+
+    if (wasAlreadyActive) {
+      if (profileChanged) _safeNotifyListeners();
+      return;
+    }
+
     _glowingGradeIds = <String>{};
     _gradePrefsLoaded = false;
     _gradePrefsLoadFuture = null;
@@ -435,7 +459,11 @@ class SettingsProvider extends ChangeNotifier {
   /// Synchronously updates in-memory state, notifies all listeners immediately,
   /// writes to `SharedPreferences` right away, and serializes full persistence.
   Future<void> updatePrefs(UserProfilePrefs nextPrefs) {
-    final normalized = nextPrefs.effectiveForPlatform();
+    final synced = nextPrefs.syncActiveAccountProfileBucket(
+      _activeAccountKey,
+      previous: _prefs,
+    );
+    final normalized = synced.effectiveForPlatform();
     _prefs = normalized;
     _prefsVersion++;
     UserProfilePrefs.syncActiveGlobals(normalized);

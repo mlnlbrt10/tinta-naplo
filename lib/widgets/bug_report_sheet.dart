@@ -980,6 +980,8 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
         TextField(
           controller: _descriptionController,
           enabled: !_isSubmitting,
+          autocorrect: true,
+          enableSuggestions: true,
           minLines: 4,
           maxLines: 7,
           onChanged: (_) {

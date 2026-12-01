@@ -1277,7 +1277,9 @@ class KretaNotificationService {
   }
 
   void initializeDeepLinkListener() {
-    if (_deepLinkListenerAttached || !isAndroidPlatform) return;
+    if (_deepLinkListenerAttached || (!isAndroidPlatform && !isIOSPlatform)) {
+      return;
+    }
     _deepLinkListenerAttached = true;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onNotificationTapped') {
@@ -1292,7 +1294,7 @@ class KretaNotificationService {
   }
 
   Future<NotificationDeepLinkPayload?> consumePendingNotificationPayload() async {
-    if (!isAndroidPlatform) return null;
+    if (!isAndroidPlatform && !isIOSPlatform) return null;
     try {
       final raw = await _channel
           .invokeMethod<String>('consumePendingNotificationPayload');
@@ -1542,7 +1544,7 @@ class KretaNotificationService {
   }
 
   Future<bool> hasNotificationPermissions() async {
-    if (!isAndroidPlatform) return false;
+    if (!isAndroidPlatform && !isIOSPlatform) return false;
     try {
       final granted =
           await _channel.invokeMethod<bool>('hasNotificationPermissions');
@@ -1555,7 +1557,7 @@ class KretaNotificationService {
   }
 
   Future<bool> requestNotificationPermissions() async {
-    if (!isAndroidPlatform) return false;
+    if (!isAndroidPlatform && !isIOSPlatform) return false;
     try {
       final granted =
           await _channel.invokeMethod<bool>('requestNotificationPermissions');
@@ -1574,7 +1576,7 @@ class KretaNotificationService {
     required String body,
     NotificationDeepLinkPayload? payload,
   }) async {
-    if (!isAndroidPlatform) return;
+    if (!isAndroidPlatform && !isIOSPlatform) return;
     try {
       await _channel.invokeMethod<bool>(
         'showNotification',
@@ -1583,6 +1585,13 @@ class KretaNotificationService {
           'category': category.keyName,
           'title': title,
           'body': body,
+          'presentAlert': true,
+          'presentBanner': true,
+          'presentList': true,
+          'presentSound': true,
+          'appIconPreset': UserProfilePrefs.activeFitymaModeEnabled
+              ? 'icon_fityma'
+              : UserProfilePrefs.activeAppIconPreset,
           if (payload != null) 'payloadJson': payload.toJsonString(),
         },
       );

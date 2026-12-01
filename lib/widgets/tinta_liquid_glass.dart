@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
@@ -193,9 +196,9 @@ class LiquidGlassTuning {
       frost: effFrost,
       dispersion: effDispersion,
       highlight: effHighlight,
-      contourStrength: isDark ? 0.68 : 0.42,
-      contourDirectionality: isDark ? 0.92 : 0.75,
-      bevelShadowStrength: isDroplet ? 0.02 : 0.036,
+      contourStrength: isDark ? 0.78 : 0.50,
+      contourDirectionality: isDark ? 0.94 : 0.80,
+      bevelShadowStrength: isDroplet ? 0.025 : 0.044,
       tintAmount: isDroplet ? 0.0 : (isDark ? 0.08 : 0.14),
     );
   }
@@ -250,6 +253,7 @@ class TintaLiquidGlassManager {
     final parsed = LiquidGlassTuning.fromJson(map);
     if (_activeTuning != parsed) {
       _activeTuning = parsed;
+      revision.value++;
     }
   }
 
@@ -284,9 +288,258 @@ class TintaLiquidGlassManager {
   }
 }
 
+/// Builds an optical glass [ui.ImageFilter] combining Gaussian frosted blur
+/// (`TileMode.mirror` to preserve edge color bleed without dark halo seams)
+/// with subtle center-anchored lens magnification distortion.
+ui.ImageFilter buildOpticalGlassImageFilter({
+  required double blurSigma,
+  double zoomFactor = 1.032,
+  Offset? focalCenter,
+}) {
+  final sigma = blurSigma.clamp(0.0, 28.0);
+  final blur = ui.ImageFilter.blur(
+    sigmaX: sigma,
+    sigmaY: sigma,
+    tileMode: ui.TileMode.mirror,
+  );
+  if (sigma <= 0.25 || zoomFactor <= 1.001 || focalCenter == null) {
+    return blur;
+  }
+  final z = zoomFactor.clamp(1.0, 1.08);
+  final cx = focalCenter.dx;
+  final cy = focalCenter.dy;
+  final matrix = Float64List.fromList(<double>[
+    z, 0.0, 0.0, 0.0,
+    0.0, z, 0.0, 0.0,
+    0.0, 0.0, 1.0, 0.0,
+    cx * (1.0 - z), cy * (1.0 - z), 0.0, 1.0,
+  ]);
+  return ui.ImageFilter.compose(
+    outer: blur,
+    inner: ui.ImageFilter.matrix(
+      matrix,
+      filterQuality: FilterQuality.medium,
+    ),
+  );
+}
+
+/// Renders optical frosted glass backdrop filtering with `TileMode.mirror` edge
+/// preservation and subtle optical refraction depth while preserving
+/// [BackdropFilter] in the widget tree.
+class OpticalBackdropGlass extends StatelessWidget {
+  final double blurSigma;
+  final double zoomFactor;
+  final Widget child;
+
+  const OpticalBackdropGlass({
+    super.key,
+    required this.blurSigma,
+    this.zoomFactor = 1.032,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return BackdropFilter(
+      filter: buildOpticalGlassImageFilter(
+        blurSigma: blurSigma,
+        zoomFactor: zoomFactor,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Crisp dual-edge Fresnel specular rim highlight + subtle curved inner edge
+/// refraction sheen for genuine thick-glass depth.
+class OpticalGlassSpecularRim extends StatelessWidget {
+  final BorderRadius borderRadius;
+  final bool isDark;
+  final double intensity;
+  final Color? accentTint;
+
+  const OpticalGlassSpecularRim({
+    super.key,
+    required this.borderRadius,
+    required this.isDark,
+    this.intensity = 1.0,
+    this.accentTint,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = intensity.clamp(0.0, 1.0);
+    if (t <= 0.01) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: CustomPaint(
+        painter: _OpticalSpecularRimPainter(
+          borderRadius: borderRadius,
+          isDark: isDark,
+          intensity: t,
+          accentTint: accentTint,
+        ),
+      ),
+    );
+  }
+}
+
+class _OpticalSpecularRimPainter extends CustomPainter {
+  final BorderRadius borderRadius;
+  final bool isDark;
+  final double intensity;
+  final Color? accentTint;
+
+  const _OpticalSpecularRimPainter({
+    required this.borderRadius,
+    required this.isDark,
+    required this.intensity,
+    this.accentTint,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final rrect = borderRadius.toRRect(rect);
+
+    final sheenPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        stops: const [0.0, 0.24, 0.78, 1.0],
+        colors: [
+          Colors.white.withValues(alpha: (isDark ? 0.075 : 0.26) * intensity),
+          Colors.transparent,
+          Colors.transparent,
+          (accentTint ?? Colors.white).withValues(
+            alpha: (isDark ? 0.03 : 0.10) * intensity,
+          ),
+        ],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, sheenPaint);
+
+    final topColor = Colors.white.withValues(
+      alpha: (isDark ? 0.28 : 0.72) * intensity,
+    );
+    final midColor = (accentTint ?? Colors.white).withValues(
+      alpha: (isDark ? 0.06 : 0.15) * intensity,
+    );
+    final bottomColor = Colors.white.withValues(
+      alpha: (isDark ? 0.14 : 0.36) * intensity,
+    );
+    final strokePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        stops: const [0.0, 0.45, 1.0],
+        colors: [topColor, midColor, bottomColor],
+      ).createShader(rect);
+    canvas.drawRRect(rrect.deflate(0.5), strokePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _OpticalSpecularRimPainter oldDelegate) =>
+      oldDelegate.borderRadius != borderRadius ||
+      oldDelegate.isDark != isDark ||
+      oldDelegate.intensity != intensity ||
+      oldDelegate.accentTint != accentTint;
+}
+
+/// Native iOS 26/27 `UIGlassEffect` / `UIVisualEffectView` platform view
+/// bridge (`"tinta/native_liquid_glass"`), with zero touch interception.
+class NativeIosLiquidGlassSurface extends StatefulWidget {
+  final BorderRadius borderRadius;
+  final Color? tintColor;
+  final double tintOpacity;
+  final bool isInteractive;
+  final bool isCapsule;
+  final bool isDark;
+
+  @visibleForTesting
+  static bool? useNativeIosPlatformViewOverride;
+
+  static bool get shouldUseNativeView {
+    if (useNativeIosPlatformViewOverride != null) {
+      return useNativeIosPlatformViewOverride!;
+    }
+    if (!isIOSPlatform) return false;
+    try {
+      return !Platform.environment.containsKey('FLUTTER_TEST');
+    } catch (_) {
+      return true;
+    }
+  }
+
+  const NativeIosLiquidGlassSurface({
+    super.key,
+    required this.borderRadius,
+    this.tintColor,
+    this.tintOpacity = 0.18,
+    this.isInteractive = false,
+    this.isCapsule = false,
+    this.isDark = true,
+  });
+
+  @override
+  State<NativeIosLiquidGlassSurface> createState() =>
+      _NativeIosLiquidGlassSurfaceState();
+}
+
+class _NativeIosLiquidGlassSurfaceState
+    extends State<NativeIosLiquidGlassSurface> {
+  MethodChannel? _channel;
+
+  double get _resolvedRadius => math.max(
+        math.max(widget.borderRadius.topLeft.x, widget.borderRadius.topRight.x),
+        math.max(
+          widget.borderRadius.bottomLeft.x,
+          widget.borderRadius.bottomRight.x,
+        ),
+      );
+
+  Map<String, dynamic> _buildParams() => <String, dynamic>{
+        'cornerRadius': _resolvedRadius,
+        'tintColor': widget.tintColor?.toARGB32(),
+        'tintOpacity': widget.tintOpacity,
+        'isInteractive': widget.isInteractive,
+        'isCapsule': widget.isCapsule,
+        'isDark': widget.isDark,
+      };
+
+  @override
+  void didUpdateWidget(covariant NativeIosLiquidGlassSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.borderRadius != widget.borderRadius ||
+        oldWidget.tintColor != widget.tintColor ||
+        oldWidget.tintOpacity != widget.tintOpacity ||
+        oldWidget.isInteractive != widget.isInteractive ||
+        oldWidget.isCapsule != widget.isCapsule ||
+        oldWidget.isDark != widget.isDark) {
+      _channel?.invokeMethod<void>('update', _buildParams()).catchError((_) {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: UiKitView(
+        viewType: 'tinta/native_liquid_glass',
+        hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+        creationParams: _buildParams(),
+        creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: (int id) {
+          _channel = MethodChannel('tinta/native_liquid_glass_$id');
+        },
+      ),
+    );
+  }
+}
+
 /// Unified `liquid_glass_renderer` optical glass container with automatic
-/// [FakeGlass] fallback when Impeller shader filters are unsupported or
-/// disabled, plus optional [LiquidStretch] spring press/drag physics.
+/// native iOS `UIGlassEffect` bridging, [FakeGlass] fallback when Impeller shader
+/// filters are unsupported or disabled, plus optional [LiquidStretch] physics.
 class TintaLiquidGlassBox extends StatelessWidget {
   final Widget child;
   final BorderRadius borderRadius;
@@ -357,6 +610,53 @@ class TintaLiquidGlassBox extends StatelessWidget {
 
     final Widget paddedChild =
         padding != null ? Padding(padding: padding!, child: child) : child;
+
+    if (enabled && NativeIosLiquidGlassSurface.shouldUseNativeView) {
+      final accentTint = tintColor ?? theme.colorScheme.primary;
+      final nativeGlass = ClipRRect(
+        borderRadius: borderRadius,
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Positioned.fill(
+              child: NativeIosLiquidGlassSurface(
+                borderRadius: borderRadius,
+                tintColor: accentTint,
+                tintOpacity: isDroplet ? 0.12 : 0.16,
+                isInteractive: enableStretch,
+                isCapsule: cornerR >= 900,
+                isDark: isDark,
+              ),
+            ),
+            Positioned.fill(
+              child: OpticalGlassSpecularRim(
+                borderRadius: borderRadius,
+                isDark: isDark,
+                intensity: isDroplet ? 0.85 : 0.70,
+                accentTint: accentTint,
+              ),
+            ),
+            paddedChild,
+          ],
+        ),
+      );
+      final wrapped = boxShadow != null && boxShadow!.isNotEmpty
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: borderRadius,
+                boxShadow: boxShadow,
+              ),
+              child: nativeGlass,
+            )
+          : nativeGlass;
+      if (!enableStretch) return wrapped;
+      return LiquidStretch(
+        interactionScale: stretchScale,
+        stretch: stretchFactor,
+        resistance: 0.08,
+        child: wrapped,
+      );
+    }
 
     return ValueListenableBuilder<int>(
       valueListenable: TintaLiquidGlassManager.revision,
@@ -575,6 +875,13 @@ class _LiquidGlassToggleState extends State<LiquidGlassToggle>
     final effectivePrefs =
         widget.prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
     if (!TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
+      if (isIOSPlatform) {
+        return TintaIosSwitch(
+          value: widget.value,
+          onChanged: widget.onChanged,
+          activeColor: widget.activeColor,
+        );
+      }
       return Switch.adaptive(
         value: widget.value,
         onChanged: widget.onChanged,
@@ -974,6 +1281,310 @@ class _LiquidGlassSliderState extends State<LiquidGlassSlider>
           ),
         );
       },
+    );
+  }
+}
+
+/// iOS 26/27 Liquid Glass pill toggle switch with an elongated frosted droplet
+/// thumb that stretches smoothly while pressed/dragged and snaps with spring
+/// physics.
+class TintaIosSwitch extends StatefulWidget {
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final Color? activeColor;
+
+  const TintaIosSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.activeColor,
+  });
+
+  @override
+  State<TintaIosSwitch> createState() => _TintaIosSwitchState();
+}
+
+class _TintaIosSwitchState extends State<TintaIosSwitch>
+    with TickerProviderStateMixin {
+  static const double _trackW = 58.0;
+  static const double _trackH = 30.0;
+  static const double _baseThumbW = 32.0;
+  static const double _thumbH = 24.0;
+  static const double _inset = 3.0;
+
+  late final AnimationController _posCtrl;
+  late final AnimationController _pressCtrl;
+  bool _isDragging = false;
+  double _dragVelocityNorm = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _posCtrl = AnimationController(
+      vsync: this,
+      value: widget.value ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 240),
+    );
+    _pressCtrl = AnimationController(
+      vsync: this,
+      value: 0.0,
+      duration: const Duration(milliseconds: 130),
+      reverseDuration: const Duration(milliseconds: 210),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant TintaIosSwitch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value && !_isDragging) {
+      _animatePos(widget.value ? 1.0 : 0.0);
+    }
+  }
+
+  void _animatePos(double target) {
+    const spring = SpringDescription(mass: 1.0, stiffness: 520.0, damping: 32.0);
+    _posCtrl.animateWith(
+      SpringSimulation(spring, _posCtrl.value, target, _dragVelocityNorm),
+    );
+    _dragVelocityNorm = 0.0;
+  }
+
+  @override
+  void dispose() {
+    _posCtrl.dispose();
+    _pressCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final enabled = widget.onChanged != null;
+    final accent = widget.activeColor ??
+        (isDark ? const Color(0xFF30D158) : const Color(0xFF34C759));
+    final inactiveTrack = isDark
+        ? const Color(0xFF787880).withValues(alpha: 0.38)
+        : const Color(0xFF787878).withValues(alpha: 0.24);
+    final anim = Listenable.merge(<Listenable>[_posCtrl, _pressCtrl]);
+
+    return Semantics(
+      toggled: widget.value,
+      enabled: enabled,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: !enabled
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                widget.onChanged!(!widget.value);
+              },
+        onTapDown: !enabled
+            ? null
+            : (_) => _pressCtrl.animateTo(1.0, curve: Curves.easeOutCubic),
+        onTapUp: !enabled
+            ? null
+            : (_) => _pressCtrl.animateBack(0.0, curve: Curves.easeOutBack),
+        onTapCancel: !enabled
+            ? null
+            : () => _pressCtrl.animateBack(0.0, curve: Curves.easeOutBack),
+        onHorizontalDragStart: !enabled
+            ? null
+            : (_) {
+                _isDragging = true;
+                _pressCtrl.animateTo(1.0, curve: Curves.easeOutCubic);
+              },
+        onHorizontalDragUpdate: !enabled
+            ? null
+            : (details) {
+                const travel = _trackW - _baseThumbW - _inset * 2;
+                _posCtrl.value =
+                    (_posCtrl.value + details.delta.dx / travel).clamp(0.0, 1.0);
+                _dragVelocityNorm =
+                    (details.delta.dx / travel * 24.0).clamp(-3.5, 3.5);
+              },
+        onHorizontalDragEnd: !enabled
+            ? null
+            : (details) {
+                final vx = details.primaryVelocity ?? 0.0;
+                final bool nextVal =
+                    vx.abs() > 140 ? vx > 0 : _posCtrl.value >= 0.5;
+                _isDragging = false;
+                _pressCtrl.animateBack(0.0, curve: Curves.easeOutBack);
+                if (nextVal != widget.value) {
+                  HapticFeedback.selectionClick();
+                  widget.onChanged!(nextVal);
+                } else {
+                  _animatePos(widget.value ? 1.0 : 0.0);
+                }
+              },
+        onHorizontalDragCancel: !enabled
+            ? null
+            : () {
+                _isDragging = false;
+                _pressCtrl.animateBack(0.0, curve: Curves.easeOutBack);
+                _animatePos(widget.value ? 1.0 : 0.0);
+              },
+        child: AnimatedBuilder(
+          animation: anim,
+          builder: (context, _) {
+            final t = _posCtrl.value.clamp(0.0, 1.0);
+            final p = Curves.easeOutCubic.transform(_pressCtrl.value.clamp(0.0, 1.0));
+            final thumbW = ui.lerpDouble(_baseThumbW, _baseThumbW + 7.5, p)!;
+            final thumbH = ui.lerpDouble(_thumbH, _thumbH + 1.5, p)!;
+            final travel = _trackW - thumbW - _inset * 2;
+            final thumbLeft = _inset + travel * t;
+            final baseTrackColor = Color.lerp(inactiveTrack, accent, t)!;
+            final trackColor = enabled
+                ? baseTrackColor
+                : baseTrackColor.withValues(alpha: baseTrackColor.a * 0.45);
+
+            return SizedBox(
+              width: _trackW,
+              height: _trackH,
+              child: Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.centerLeft,
+                children: [
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: trackColor,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: Colors.white.withValues(
+                            alpha: isDark ? (0.14 + 0.12 * t) : (0.35 + 0.25 * t),
+                          ),
+                          width: 0.75,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: thumbLeft,
+                    child: Container(
+                      width: thumbW,
+                      height: thumbH,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(999),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.white.withValues(alpha: 0.98 - 0.16 * p),
+                            const Color(0xFFF2F5F9)
+                                .withValues(alpha: 0.92 - 0.18 * p),
+                          ],
+                        ),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.95),
+                          width: 0.85,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: ui.lerpDouble(0.20, 0.14, p)!,
+                            ),
+                            blurRadius: ui.lerpDouble(6.0, 10.0, p)!,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Drop-in replacement for `SwitchListTile.adaptive` that renders
+/// [TintaIosSwitch] on iOS (with iOS 26/27 stretch physics) and preserves
+/// Liquid Glass / Material switches on Android.
+class TintaSwitchListTile extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final Widget? title;
+  final Widget? subtitle;
+  final Widget? secondary;
+  final EdgeInsetsGeometry? contentPadding;
+  final Color? activeThumbColor;
+  final Color? activeTrackColor;
+  final bool dense;
+  final bool isThreeLine;
+  final VisualDensity? visualDensity;
+  final UserProfilePrefs? prefs;
+
+  const TintaSwitchListTile({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.title,
+    this.subtitle,
+    this.secondary,
+    this.contentPadding,
+    this.activeThumbColor,
+    this.activeTrackColor,
+    this.dense = false,
+    this.isThreeLine = false,
+    this.visualDensity,
+    this.prefs,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final effectivePrefs =
+        prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
+    final activeAccent = activeTrackColor ?? activeThumbColor;
+    final Widget trailingSwitch;
+    if (isIOSPlatform) {
+      trailingSwitch = TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)
+          ? LiquidGlassToggle(
+              value: value,
+              onChanged: onChanged,
+              prefs: effectivePrefs,
+              activeColor: activeAccent,
+            )
+          : TintaIosSwitch(
+              value: value,
+              onChanged: onChanged,
+              activeColor: activeAccent,
+            );
+    } else if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
+      trailingSwitch = LiquidGlassToggle(
+        value: value,
+        onChanged: onChanged,
+        prefs: effectivePrefs,
+        activeColor: activeAccent,
+      );
+    } else {
+      trailingSwitch = Switch.adaptive(
+        value: value,
+        onChanged: onChanged,
+        activeThumbColor: activeThumbColor,
+        activeTrackColor: activeTrackColor,
+      );
+    }
+
+    return ListTile(
+      contentPadding: contentPadding,
+      dense: dense,
+      isThreeLine: isThreeLine,
+      visualDensity: visualDensity,
+      leading: secondary,
+      title: title,
+      subtitle: subtitle,
+      enabled: onChanged != null,
+      onTap: onChanged == null
+          ? null
+          : () {
+              HapticFeedback.selectionClick();
+              onChanged!(!value);
+            },
+      trailing: trailingSwitch,
     );
   }
 }

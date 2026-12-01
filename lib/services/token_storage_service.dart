@@ -366,6 +366,7 @@ class UserProfilePrefs {
   static bool activeDemoModeEnabled = false;
   static bool activeFitymaModeEnabled = false;
   static bool activeDevMommyModeEnabled = false;
+  static String activeAppIconPreset = 'default';
   static String globalAppIconAsset = 'assets/images/tinta_icon.png';
   static CustomSkinConfig activeCustomSkin = const CustomSkinConfig();
 
@@ -410,6 +411,7 @@ class UserProfilePrefs {
     activeDemoModeEnabled = effective.demoModeEnabled;
     activeFitymaModeEnabled = effective.fitymaModeEnabled;
     activeDevMommyModeEnabled = effective.devMommyModeEnabled;
+    activeAppIconPreset = effective.appIconPreset;
     globalAppIconAsset = effective.activeAppIconAsset;
     activeCustomSkin = effective.customSkinConfig;
     UwuHelper.isEnabled = effective.uwuModeEnabled;
@@ -481,9 +483,9 @@ class UserProfilePrefs {
   static const Map<int, int> defaultGradeColors = {
     5: 0xFF2E7D32, // Green
     4: 0xFF1565C0, // Blue
-    3: 0xFFD97706, // Rich Amber (crisp contrast for pure white #FFFFFF text)
-    2: 0xFFEF6C00, // Orange
-    1: 0xFFC62828, // Red
+    3: 0xFFEAB308, // Warm Yellow (clearly distinct from Grade 2 Orange)
+    2: 0xFFF97316, // Distinct Orange
+    1: 0xFFEF4444, // Red
   };
 
   const UserProfilePrefs({
@@ -723,8 +725,9 @@ class UserProfilePrefs {
     return withExtra('previousNormalIcon', clean);
   }
 
-  /// Enforces platform-native UI constraints (strict Liquid Glass lock on iOS)
-  /// without mutating Android preferences.
+  /// Enforces platform-native UI constraints (Liquid Glass always active on iOS,
+  /// Android-only visual overrides stripped) while allowing iOS background,
+  /// accent/tint color, and Liquid Glass style customization.
   UserProfilePrefs effectiveForPlatform() {
     if (!isIOSPlatform) {
       return this;
@@ -739,15 +742,187 @@ class UserProfilePrefs {
     return copyWith(
       useDynamicColor: false,
       liquidGlassEnabled: true,
-      liquidGlassMode: LiquidGlassMode.classicFrost,
-      animatedBackdropPreset: AnimatedBackdropPreset.off,
-      backgroundPreset: 'pure_oled',
       clearCustomBackdropPath: true,
-      cardOpacity: 0.9,
-      cardBlurSigma: 4.0,
       appIconPreset: allowedIosIcon ? appIconPreset : 'default',
       extras: sanitizedExtras,
     );
+  }
+
+  static String _normalizeAccountBucketKey(String? accountKey) {
+    final trimmed = accountKey?.trim() ?? '';
+    return trimmed.isEmpty ? 'default' : trimmed;
+  }
+
+  Map<String, String> get accountNicknames {
+    final raw = extras['accountNicknames'];
+    if (raw is! Map) return const <String, String>{};
+    final out = <String, String>{};
+    for (final entry in raw.entries) {
+      final k = entry.key.toString().trim();
+      final v = entry.value?.toString().trim() ?? '';
+      if (k.isNotEmpty && v.isNotEmpty) {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  Map<String, String> get accountPhotoPaths {
+    final raw = extras['accountPhotoPaths'];
+    if (raw is! Map) return const <String, String>{};
+    final out = <String, String>{};
+    for (final entry in raw.entries) {
+      final k = entry.key.toString().trim();
+      final v = entry.value?.toString().trim() ?? '';
+      if (k.isNotEmpty && v.isNotEmpty) {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  bool get _hasMigratedAccountProfiles =>
+      extras['accountProfileMigrated'] == true;
+
+  String? nicknameForAccount(String? accountKey) {
+    final key = _normalizeAccountBucketKey(accountKey);
+    final map = accountNicknames;
+    if (map.containsKey(key)) return map[key];
+    if (!_hasMigratedAccountProfiles) {
+      final clean = nickname?.trim() ?? '';
+      if (clean.isNotEmpty) return clean;
+    }
+    return null;
+  }
+
+  String? photoPathForAccount(String? accountKey) {
+    final key = _normalizeAccountBucketKey(accountKey);
+    final map = accountPhotoPaths;
+    if (map.containsKey(key)) return map[key];
+    if (!_hasMigratedAccountProfiles) {
+      final clean = customPhotoPath?.trim() ?? '';
+      if (clean.isNotEmpty) return clean;
+    }
+    return null;
+  }
+
+  UserProfilePrefs withAccountNickname(
+    String? accountKey,
+    String? nextNickname,
+  ) {
+    final key = _normalizeAccountBucketKey(accountKey);
+    final nextMap = Map<String, String>.from(accountNicknames);
+    final clean = nextNickname?.trim() ?? '';
+    if (clean.isEmpty) {
+      nextMap.remove(key);
+    } else {
+      nextMap[key] = clean;
+    }
+    final nextExtras = Map<String, dynamic>.from(extras)
+      ..['accountNicknames'] = nextMap
+      ..['accountProfileMigrated'] = true;
+    return copyWith(
+      nickname: clean.isEmpty ? null : clean,
+      clearNickname: clean.isEmpty,
+      extras: nextExtras,
+    );
+  }
+
+  UserProfilePrefs withAccountPhotoPath(
+    String? accountKey,
+    String? nextPhotoPath,
+  ) {
+    final key = _normalizeAccountBucketKey(accountKey);
+    final nextMap = Map<String, String>.from(accountPhotoPaths);
+    final clean = nextPhotoPath?.trim() ?? '';
+    if (clean.isEmpty) {
+      nextMap.remove(key);
+    } else {
+      nextMap[key] = clean;
+    }
+    final nextExtras = Map<String, dynamic>.from(extras)
+      ..['accountPhotoPaths'] = nextMap
+      ..['accountProfileMigrated'] = true;
+    return copyWith(
+      customPhotoPath: clean.isEmpty ? null : clean,
+      clearCustomPhoto: clean.isEmpty,
+      extras: nextExtras,
+    );
+  }
+
+  /// Projects [nickname] and [customPhotoPath] strictly for [accountKey],
+  /// migrating any legacy global values once into that account's bucket so
+  /// separate accounts maintain independent nicknames and profile photos.
+  UserProfilePrefs scopedForAccount(String? accountKey) {
+    final key = _normalizeAccountBucketKey(accountKey);
+    final nextNickMap = Map<String, String>.from(accountNicknames);
+    final nextPhotoMap = Map<String, String>.from(accountPhotoPaths);
+    if (!_hasMigratedAccountProfiles) {
+      final legacyNick = nickname?.trim() ?? '';
+      if (legacyNick.isNotEmpty &&
+          !nextNickMap.containsKey(key) &&
+          nextNickMap.isEmpty) {
+        nextNickMap[key] = legacyNick;
+      }
+      final legacyPhoto = customPhotoPath?.trim() ?? '';
+      if (legacyPhoto.isNotEmpty &&
+          !nextPhotoMap.containsKey(key) &&
+          nextPhotoMap.isEmpty) {
+        nextPhotoMap[key] = legacyPhoto;
+      }
+    }
+    final scopedNick = nextNickMap[key];
+    final scopedPhoto = nextPhotoMap[key];
+    final nextExtras = Map<String, dynamic>.from(extras)
+      ..['accountNicknames'] = nextNickMap
+      ..['accountPhotoPaths'] = nextPhotoMap
+      ..['accountProfileMigrated'] = true;
+    return copyWith(
+      nickname: scopedNick,
+      clearNickname: scopedNick == null || scopedNick.isEmpty,
+      customPhotoPath: scopedPhoto,
+      clearCustomPhoto: scopedPhoto == null || scopedPhoto.isEmpty,
+      extras: nextExtras,
+    );
+  }
+
+  /// Keeps the active account's profile bucket synchronized when callers
+  /// mutate top-level [nickname] or [customPhotoPath] via `copyWith`.
+  UserProfilePrefs syncActiveAccountProfileBucket(
+    String? accountKey, {
+    UserProfilePrefs? previous,
+  }) {
+    final key = _normalizeAccountBucketKey(accountKey);
+    final nextNickMap = Map<String, String>.from(accountNicknames);
+    final nextPhotoMap = Map<String, String>.from(accountPhotoPaths);
+    final prevNick = previous?.nickname?.trim() ?? '';
+    final currNick = nickname?.trim() ?? '';
+    final prevPhoto = previous?.customPhotoPath?.trim() ?? '';
+    final currPhoto = customPhotoPath?.trim() ?? '';
+    final nickChanged = previous == null || currNick != prevNick;
+    final photoChanged = previous == null || currPhoto != prevPhoto;
+    if (!nickChanged && !photoChanged && _hasMigratedAccountProfiles) {
+      return this;
+    }
+    if (nickChanged) {
+      if (currNick.isEmpty) {
+        nextNickMap.remove(key);
+      } else {
+        nextNickMap[key] = currNick;
+      }
+    }
+    if (photoChanged) {
+      if (currPhoto.isEmpty) {
+        nextPhotoMap.remove(key);
+      } else {
+        nextPhotoMap[key] = currPhoto;
+      }
+    }
+    final nextExtras = Map<String, dynamic>.from(extras)
+      ..['accountNicknames'] = nextNickMap
+      ..['accountPhotoPaths'] = nextPhotoMap
+      ..['accountProfileMigrated'] = true;
+    return copyWith(extras: nextExtras);
   }
 
   /// Appearance: "Fun üdvözlő üzenetek" playful greeting pool toggle.
@@ -1311,7 +1486,15 @@ class UserProfilePrefs {
         final v = entry.value;
         if (k != null && v is num) {
           final parsed = v.toInt();
-          gradeColors[k] = (k == 3 && parsed == 0xFFF9A825) ? 0xFFD97706 : parsed;
+          if (k == 3 && (parsed == 0xFFF9A825 || parsed == 0xFFD97706)) {
+            gradeColors[k] = 0xFFEAB308;
+          } else if (k == 2 && parsed == 0xFFEF6C00) {
+            gradeColors[k] = 0xFFF97316;
+          } else if (k == 1 && parsed == 0xFFC62828) {
+            gradeColors[k] = 0xFFEF4444;
+          } else {
+            gradeColors[k] = parsed;
+          }
         }
       }
     }
@@ -1734,8 +1917,10 @@ class TokenStorageService {
   static const int maxAuthEventTimelineEntries = 25;
   static const String _keyHasEverLoggedIn = 'tinta_has_ever_logged_in_v1';
 
-  static Completer<bool>? _refreshCompleter;
-  static Object? _lastRefreshError;
+  static final Map<String, Completer<bool>> _refreshCompleters =
+      <String, Completer<bool>>{};
+  static final Map<String, Object?> _lastRefreshErrors =
+      <String, Object?>{};
   static int _sessionGeneration = 0;
   static StoredSession? _lastRefreshedSession;
   static StoredSession? get latestSession => _lastRefreshedSession;
@@ -2076,6 +2261,7 @@ class TokenStorageService {
     await _saveSessionBackupToSharedPrefs(session);
     await setPreviousLoginMarker(true);
     await _writeSessionToSecureStorage(session);
+    await _syncSessionIntoSavedAccounts(session);
     await recordAuthEvent(
       caller: 'TokenStorageService.saveSession',
       action: 'session_saved (${session.instituteCode})',
@@ -2173,7 +2359,23 @@ class TokenStorageService {
     }
   }
 
+  Future<String?> loadActiveAccountKey() async {
+    try {
+      final sp = await _safeSharedPrefs();
+      final raw = sp?.getString(_keyActiveAccountKey)?.trim();
+      if (raw != null && raw.isNotEmpty) return raw;
+    } catch (_) {}
+    return null;
+  }
+
+  static bool _matchesAccountKey(StoredSession? candidate, String? accountKey) {
+    if (candidate == null) return false;
+    if (accountKey == null || accountKey.trim().isEmpty) return true;
+    return accountKeyForSession(candidate) == accountKey.trim();
+  }
+
   Future<StoredSession?> loadSession() async {
+    final activeKey = await loadActiveAccountKey();
     final fromSecure = await _readSessionFromSecureStorageResilient();
     final fromBackup = await _loadSessionBackupFromSharedPrefs();
     StoredSession? fromExternal;
@@ -2190,12 +2392,26 @@ class TokenStorageService {
       }
     }
 
-    final chosen = pickNewestSession([
-      fromSecure,
-      _lastRefreshedSession,
-      fromBackup,
-      fromExternal,
-    ]);
+    final scopedCandidates = <StoredSession?>[
+      if (_matchesAccountKey(fromSecure, activeKey)) fromSecure,
+      if (_matchesAccountKey(_lastRefreshedSession, activeKey))
+        _lastRefreshedSession,
+      if (_matchesAccountKey(fromBackup, activeKey)) fromBackup,
+      if (_matchesAccountKey(fromExternal, activeKey)) fromExternal,
+    ];
+
+    StoredSession? chosen = pickNewestSession(scopedCandidates);
+    if (chosen == null && activeKey != null && activeKey.isNotEmpty) {
+      try {
+        final accounts = await loadSavedAccounts();
+        for (final acc in accounts) {
+          if (acc.accountKey == activeKey) {
+            chosen = acc.session;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
     if (chosen != null) {
       _lastRefreshedSession = chosen;
       if (sessionNotifier.value?.accessToken != chosen.accessToken ||
@@ -2204,6 +2420,7 @@ class TokenStorageService {
         sessionNotifier.value = chosen;
       }
       final needsBackupBackfill = fromBackup == null ||
+          !_matchesAccountKey(fromBackup, activeKey) ||
           chosen.refreshToken != fromBackup.refreshToken ||
           chosen.accessToken != fromBackup.accessToken ||
           chosen.expiresAt.isAfter(fromBackup.expiresAt);
@@ -2214,6 +2431,7 @@ class TokenStorageService {
       // WearSessionBridge (e.g. after Watch token rotation or KeyStore hiccup),
       // backfill FlutterSecureStorage so all stores converge immediately.
       final needsSecureBackfill = fromSecure == null ||
+          !_matchesAccountKey(fromSecure, activeKey) ||
           chosen.refreshToken != fromSecure.refreshToken ||
           chosen.accessToken != fromSecure.accessToken ||
           chosen.expiresAt.isAfter(fromSecure.expiresAt);
@@ -2267,7 +2485,27 @@ class TokenStorageService {
     http.Client? httpClient,
     String clientId = KretaAuthConfig.clientIdIos,
   }) async {
-    final existingCompleter = _refreshCompleter;
+    final targetKey = session != null
+        ? accountKeyForSession(session)
+        : (await loadActiveAccountKey() ??
+            accountKeyForSession(_lastRefreshedSession ?? sessionNotifier.value));
+    bool isTargetAccount(StoredSession? candidate) {
+      if (candidate == null) return false;
+      if (targetKey == 'default') return true;
+      return accountKeyForSession(candidate) == targetKey;
+    }
+
+    Future<StoredSession?> loadSavedAccountSession() async {
+      try {
+        final accounts = await loadSavedAccounts();
+        for (final acc in accounts) {
+          if (acc.accountKey == targetKey) return acc.session;
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    final existingCompleter = _refreshCompleters[targetKey];
     if (existingCompleter != null) {
       final succeeded = await existingCompleter.future.timeout(
         const Duration(seconds: 45),
@@ -2277,9 +2515,11 @@ class TokenStorageService {
       try {
         storedAfterWait = await loadSession();
       } catch (_) {}
+      final savedAfterWait = await loadSavedAccountSession();
       final latest = pickNewestSession([
-        storedAfterWait,
-        _lastRefreshedSession,
+        if (isTargetAccount(storedAfterWait)) storedAfterWait,
+        if (isTargetAccount(savedAfterWait)) savedAfterWait,
+        if (isTargetAccount(_lastRefreshedSession)) _lastRefreshedSession,
         session,
       ]);
       if (succeeded &&
@@ -2293,7 +2533,7 @@ class TokenStorageService {
       if (latest != null && !latest.isExpired) {
         return latest;
       }
-      final leaderErr = _lastRefreshError;
+      final leaderErr = _lastRefreshErrors[targetKey];
       if (leaderErr is VerifiedInvalidGrantException) {
         throw leaderErr;
       }
@@ -2301,8 +2541,8 @@ class TokenStorageService {
     }
 
     final completer = Completer<bool>();
-    _refreshCompleter = completer;
-    _lastRefreshError = null;
+    _refreshCompleters[targetKey] = completer;
+    _lastRefreshErrors[targetKey] = null;
     final startGeneration = _sessionGeneration;
     final ownedClient = httpClient == null;
     final client = httpClient ?? http.Client();
@@ -2314,10 +2554,12 @@ class TokenStorageService {
       } catch (_) {
         stored = null;
       }
+      final savedAccountSession = await loadSavedAccountSession();
 
       final active = pickNewestSession([
-        stored,
-        _lastRefreshedSession,
+        if (isTargetAccount(stored)) stored,
+        if (isTargetAccount(savedAccountSession)) savedAccountSession,
+        if (isTargetAccount(_lastRefreshedSession)) _lastRefreshedSession,
         session,
       ]);
 
@@ -2328,9 +2570,12 @@ class TokenStorageService {
           (active.accessToken != session.accessToken ||
               active.refreshToken != session.refreshToken) &&
           !active.isExpired) {
-        _lastRefreshedSession = active;
-        sessionNotifier.value = active;
-        clearReauthRequired();
+        final activeKey = await loadActiveAccountKey();
+        if (activeKey == null || activeKey == targetKey) {
+          _lastRefreshedSession = active;
+          sessionNotifier.value = active;
+          clearReauthRequired();
+        }
         if (!completer.isCompleted) {
           completer.complete(true);
         }
@@ -2394,7 +2639,12 @@ class TokenStorageService {
               await Future<void>.delayed(delay);
             }
             // Before retrying, check if another component rotated the token.
-            final fresher = await loadSession();
+            final fresherStored = await loadSession();
+            final fresherSaved = await loadSavedAccountSession();
+            final fresher = pickNewestSession([
+              if (isTargetAccount(fresherStored)) fresherStored,
+              if (isTargetAccount(fresherSaved)) fresherSaved,
+            ]);
             if (fresher != null &&
                 fresher.refreshToken != refreshTokenStr &&
                 !fresher.isExpired) {
@@ -2436,9 +2686,15 @@ class TokenStorageService {
       );
 
       if (response.statusCode == 400 || response.statusCode == 401) {
-        // 1. Check if another caller, background isolate, or Wear OS watch already
-        // rotated and saved a newer refresh_token in the meantime.
-        final latestCheck = await loadSession();
+        // 1. Check if another caller, background isolate, saved account roster, or
+        // Wear OS watch already rotated and saved a newer refresh_token in the meantime.
+        final latestStored = await loadSession();
+        final latestSaved = await loadSavedAccountSession();
+        final latestCheck = pickNewestSession([
+          if (isTargetAccount(latestStored)) latestStored,
+          if (isTargetAccount(latestSaved)) latestSaved,
+          if (isTargetAccount(_lastRefreshedSession)) _lastRefreshedSession,
+        ]);
         if (latestCheck != null &&
             latestCheck.refreshToken != effectiveActive.refreshToken) {
           await recordAuthEvent(
@@ -2447,9 +2703,12 @@ class TokenStorageService {
             httpStatus: response.statusCode,
           );
           if (!latestCheck.isExpired) {
-            _lastRefreshedSession = latestCheck;
-            sessionNotifier.value = latestCheck;
-            clearReauthRequired();
+            final activeKey = await loadActiveAccountKey();
+            if (activeKey == null || activeKey == targetKey) {
+              _lastRefreshedSession = latestCheck;
+              sessionNotifier.value = latestCheck;
+              clearReauthRequired();
+            }
             if (!completer.isCompleted) {
               completer.complete(true);
             }
@@ -2465,7 +2724,7 @@ class TokenStorageService {
 
       if (_isExplicitInvalidGrantResponse(response)) {
         // 2. Wait briefly to let any in-flight Watch/background sync settle, re-check
-        // storage (including reloaded SharedPreferences + native WearSessionBridge),
+        // storage (including reloaded SharedPreferences + saved accounts + native WearSessionBridge),
         // and retry once before confirming permanent invalid_grant.
         await recordAuthEvent(
           caller: 'TokenStorageService.refreshToken',
@@ -2476,7 +2735,13 @@ class TokenStorageService {
         if (invalidGrantRetryDelay > Duration.zero) {
           await Future<void>.delayed(invalidGrantRetryDelay);
         }
-        final settledCheck = await loadSession();
+        final settledStored = await loadSession();
+        final settledSaved = await loadSavedAccountSession();
+        final settledCheck = pickNewestSession([
+          if (isTargetAccount(settledStored)) settledStored,
+          if (isTargetAccount(settledSaved)) settledSaved,
+          if (isTargetAccount(_lastRefreshedSession)) _lastRefreshedSession,
+        ]);
         if (settledCheck != null &&
             settledCheck.refreshToken != effectiveActive.refreshToken) {
           await recordAuthEvent(
@@ -2484,9 +2749,12 @@ class TokenStorageService {
             action: 'recovered_rotated_token_after_settle',
           );
           if (!settledCheck.isExpired) {
-            _lastRefreshedSession = settledCheck;
-            sessionNotifier.value = settledCheck;
-            clearReauthRequired();
+            final activeKey = await loadActiveAccountKey();
+            if (activeKey == null || activeKey == targetKey) {
+              _lastRefreshedSession = settledCheck;
+              sessionNotifier.value = settledCheck;
+              clearReauthRequired();
+            }
             if (!completer.isCompleted) {
               completer.complete(true);
             }
@@ -2507,11 +2775,14 @@ class TokenStorageService {
             responseBody: response.body,
             caller: 'TokenStorageService.refreshToken',
           );
-          _lastRefreshError = verifiedErr;
-          // ZERO AUTO-KICK: mark re-auth required WITHOUT wiping tokens or cache.
-          markReauthRequired(
-            'A KRÉTA munkamenet lejárt (HTTP ${response.statusCode}, invalid_grant).',
-          );
+          _lastRefreshErrors[targetKey] = verifiedErr;
+          final currentActiveKey = await loadActiveAccountKey();
+          if (currentActiveKey == null || currentActiveKey == targetKey) {
+            // ZERO AUTO-KICK: mark re-auth required WITHOUT wiping tokens or cache.
+            markReauthRequired(
+              'A KRÉTA munkamenet lejárt (HTTP ${response.statusCode}, invalid_grant).',
+            );
+          }
           await recordAuthEvent(
             caller: 'TokenStorageService.refreshToken',
             action: 'verified_invalid_grant_reauth_required',
@@ -2566,13 +2837,28 @@ class TokenStorageService {
       );
 
       // Guard against session resurrection if user explicitly logged out while
-      // this refresh was in flight!
+      // this refresh was in flight, or cross-account overwrite on account switch.
       if (_sessionGeneration != startGeneration) {
         await recordAuthEvent(
           caller: 'TokenStorageService.refreshToken',
-          action: 'refresh_discarded_after_explicit_logout',
+          action: 'aborted_after_clear_session',
         );
-        throw Exception('Session was explicitly cleared during token refresh.');
+        throw Exception('Session cleared while token refresh was in flight.');
+      }
+      final currentActiveKey = await loadActiveAccountKey();
+      if (currentActiveKey != null &&
+          currentActiveKey.isNotEmpty &&
+          currentActiveKey != targetKey &&
+          targetKey != 'default') {
+        await _syncSessionIntoSavedAccounts(refreshed);
+        await recordAuthEvent(
+          caller: 'TokenStorageService.refreshToken',
+          action: 'refresh_synced_to_saved_account_only',
+        );
+        if (!completer.isCompleted) {
+          completer.complete(true);
+        }
+        return refreshed;
       }
 
       await saveSession(refreshed);
@@ -2586,7 +2872,7 @@ class TokenStorageService {
       }
       return refreshed;
     } catch (e) {
-      _lastRefreshError = e;
+      _lastRefreshErrors[targetKey] = e;
       rethrow;
     } finally {
       if (ownedClient) {
@@ -2595,8 +2881,8 @@ class TokenStorageService {
       if (!completer.isCompleted) {
         completer.complete(false);
       }
-      if (identical(_refreshCompleter, completer)) {
-        _refreshCompleter = null;
+      if (identical(_refreshCompleters[targetKey], completer)) {
+        _refreshCompleters.remove(targetKey);
       }
     }
   }
@@ -2791,7 +3077,15 @@ class TokenStorageService {
           final k = int.tryParse(entry.key);
           final v = entry.value;
           if (k != null && v is int) {
-            gradeColors[k] = v;
+            if (k == 3 && (v == 0xFFF9A825 || v == 0xFFD97706)) {
+              gradeColors[k] = 0xFFEAB308;
+            } else if (k == 2 && v == 0xFFEF6C00) {
+              gradeColors[k] = 0xFFF97316;
+            } else if (k == 1 && v == 0xFFC62828) {
+              gradeColors[k] = 0xFFEF4444;
+            } else {
+              gradeColors[k] = v;
+            }
           }
         }
       } catch (_) {}
@@ -3140,11 +3434,37 @@ class TokenStorageService {
     } catch (_) {}
   }
 
+  Future<void> _syncSessionIntoSavedAccounts(StoredSession session) async {
+    try {
+      final key = accountKeyForSession(session);
+      final accounts = List<SavedKretaAccount>.from(await loadSavedAccounts());
+      final idx = accounts.indexWhere((a) => a.accountKey == key);
+      if (idx < 0) return;
+      final existing = accounts[idx];
+      if (existing.session.accessToken == session.accessToken &&
+          existing.session.refreshToken == session.refreshToken &&
+          existing.session.expiresAt == session.expiresAt) {
+        return;
+      }
+      accounts[idx] = SavedKretaAccount(
+        accountKey: existing.accountKey,
+        session: session,
+        studentName: existing.studentName,
+        instituteName: existing.instituteName,
+        nickname: existing.nickname,
+        customPhotoPath: existing.customPhotoPath,
+      );
+      await _persistSavedAccounts(accounts);
+    } catch (_) {}
+  }
+
   /// Inserts or updates [session] in the saved multi-account roster.
   Future<List<SavedKretaAccount>> upsertSavedAccount(
     StoredSession session, {
     String? studentName,
     String? instituteName,
+    String? nickname,
+    String? customPhotoPath,
     bool setAsActive = true,
   }) async {
     final key = accountKeyForSession(session);
@@ -3160,6 +3480,8 @@ class TokenStorageService {
       instituteName: (instituteName != null && instituteName.trim().isNotEmpty)
           ? instituteName.trim()
           : existing?.instituteName,
+      nickname: nickname ?? existing?.nickname,
+      customPhotoPath: customPhotoPath ?? existing?.customPhotoPath,
     );
     if (idx >= 0) {
       accounts[idx] = updated;
@@ -3177,9 +3499,16 @@ class TokenStorageService {
     return accounts;
   }
 
-  /// Switches the active KRÉTA session to [accountKey], isolating caches and
-  /// updating active storage so background sync & Wear sync track the switch.
+  /// Switches the active KRÉTA session to [accountKey], flushing any rotated
+  /// outgoing tokens into saved accounts, isolating caches, and updating active
+  /// storage so background sync & Wear sync track the switch cleanly.
   Future<StoredSession?> switchActiveAccount(String accountKey) async {
+    // Flush the outgoing account's newest rotated tokens before switching away.
+    final outgoing = _lastRefreshedSession ?? sessionNotifier.value;
+    if (outgoing != null && accountKeyForSession(outgoing) != accountKey) {
+      await _syncSessionIntoSavedAccounts(outgoing);
+    }
+
     final accounts = await loadSavedAccounts();
     final match = accounts.cast<SavedKretaAccount?>().firstWhere(
           (a) => a?.accountKey == accountKey,
@@ -3188,6 +3517,7 @@ class TokenStorageService {
     if (match == null) return null;
     _sessionGeneration++;
     _lastRefreshedSession = null;
+    clearReauthRequired();
     try {
       final sp = await SharedPreferences.getInstance();
       await sp.setString(_keyActiveAccountKey, accountKey);
@@ -3455,15 +3785,22 @@ class SavedKretaAccount {
   final StoredSession session;
   final String? studentName;
   final String? instituteName;
+  final String? nickname;
+  final String? customPhotoPath;
 
   const SavedKretaAccount({
     required this.accountKey,
     required this.session,
     this.studentName,
     this.instituteName,
+    this.nickname,
+    this.customPhotoPath,
   });
 
   String get displayLabel {
+    if (nickname != null && nickname!.trim().isNotEmpty) {
+      return nickname!.trim();
+    }
     if (studentName != null && studentName!.trim().isNotEmpty) {
       return studentName!.trim();
     }
@@ -3490,6 +3827,9 @@ class SavedKretaAccount {
         'expiresAt': session.expiresAt.toUtc().toIso8601String(),
         'studentName': studentName,
         'instituteName': instituteName,
+        if (nickname != null && nickname!.trim().isNotEmpty) 'nickname': nickname,
+        if (customPhotoPath != null && customPhotoPath!.trim().isNotEmpty)
+          'customPhotoPath': customPhotoPath,
       };
 
   static SavedKretaAccount? fromJson(Map<String, dynamic> json) {
@@ -3519,6 +3859,8 @@ class SavedKretaAccount {
       session: session,
       studentName: (json['studentName'] as String?)?.trim(),
       instituteName: (json['instituteName'] as String?)?.trim(),
+      nickname: (json['nickname'] as String?)?.trim(),
+      customPhotoPath: (json['customPhotoPath'] as String?)?.trim(),
     );
   }
 }

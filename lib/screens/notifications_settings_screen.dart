@@ -10,6 +10,7 @@ import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
+import '../widgets/edge_fade_horizontal_scroll.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_toast.dart';
@@ -133,9 +134,7 @@ class _NotificationsSettingsScreenState
 
   Future<void> _load() async {
     final loaded = await _service.loadConfig();
-    final perm = isAndroidPlatform
-        ? await _service.hasNotificationPermissions()
-        : true;
+    final perm = await _service.hasNotificationPermissions();
     if (!mounted) return;
     setState(() {
       _config = loaded;
@@ -365,7 +364,12 @@ class _NotificationsSettingsScreenState
                 physics: const BouncingScrollPhysics(
                   parent: AlwaysScrollableScrollPhysics(),
                 ),
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  4,
+                  16,
+                  28 + MediaQuery.paddingOf(context).bottom,
+                ),
                 children: [
                 if (isIOSPlatform) ...[
                   SoftGlassCard(
@@ -385,7 +389,7 @@ class _NotificationsSettingsScreenState
                         Expanded(
                           child: Text(
                             uwu(
-                              'A háttér-értesítések és értesítési csatornák Androidon érhetők el. A sablon-testreszabás és előnézet itt is teljes értékűen szerkeszthető.',
+                              'iOS rendszeren azonnali helyi és teszt értesítések küldhetők, a sablonok pedig szabadon testreszabhatók. Az időzített háttér-lekérdezés Androidon érhető el.',
                               enabled: uwuOn,
                             ),
                             style: theme.textTheme.bodySmall,
@@ -395,7 +399,8 @@ class _NotificationsSettingsScreenState
                     ),
                   ),
                   const SizedBox(height: 12),
-                ] else if (!_hasPermission) ...[
+                ],
+                if (!_hasPermission) ...[
                   SoftGlassCard(
                     prefs: activePrefs,
                     padding: const EdgeInsets.all(14),
@@ -412,7 +417,9 @@ class _NotificationsSettingsScreenState
                         Expanded(
                           child: Text(
                             uwu(
-                              'Az értesítések megjelenítéséhez Android értesítési engedély szükséges.',
+                              isIOSPlatform
+                                  ? 'Az értesítések és a Teszt értesítés megjelenítéséhez iOS értesítési engedély szükséges.'
+                                  : 'Az értesítések megjelenítéséhez Android értesítési engedély szükséges.',
                               enabled: uwuOn,
                             ),
                             style: theme.textTheme.bodySmall,
@@ -435,7 +442,7 @@ class _NotificationsSettingsScreenState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      SwitchListTile.adaptive(
+                      TintaSwitchListTile(
                         key: const ValueKey<String>('notifications-master-switch'),
                         contentPadding: EdgeInsets.zero,
                         secondary: Icon(
@@ -452,15 +459,6 @@ class _NotificationsSettingsScreenState
                           style: const TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        subtitle: Text(
-                          uwuLabel(
-                            'Új jegyek, számonkérések, óraváltozások, késések, hiányzások és üzenetek figyelése.',
-                            enabled: uwuOn,
-                          ),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurface.withValues(alpha: 0.68),
                           ),
                         ),
                         value: _config.masterEnabled,
@@ -507,22 +505,28 @@ class _NotificationsSettingsScreenState
                             );
                           }).toList(),
                         ),
-                        const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          key: const ValueKey<String>(
-                            'notifications-global-test-btn',
-                          ),
-                          onPressed: () =>
-                              _sendTest(KretaNotificationCategory.newGrade),
-                          icon: const Icon(Icons.send_rounded, size: 17),
-                          label: Text(
-                            uwuLabel(
-                              'Teszt értesítés küldése',
-                              enabled: uwuOn,
-                            ),
+                      ],
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        key: const ValueKey<String>(
+                          'notifications-global-test-btn',
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 14,
                           ),
                         ),
-                      ],
+                        onPressed: () =>
+                            _sendTest(KretaNotificationCategory.newGrade),
+                        icon: const Icon(Icons.send_rounded, size: 17),
+                        label: Text(
+                          uwuLabel(
+                            'Teszt értesítés küldése',
+                            enabled: uwuOn,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -605,22 +609,11 @@ class _NotificationsSettingsScreenState
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      uwuLabel(category.label, enabled: uwuOn),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    Text(
-                      uwuLabel(category.subtitle, enabled: uwuOn),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurface.withValues(alpha: 0.65),
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  uwuLabel(category.label, enabled: uwuOn),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
               LiquidGlassToggle(
@@ -670,16 +663,23 @@ class _NotificationsSettingsScreenState
                       child: Icon(category.icon, size: 11, color: accent),
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      uwuLabel('Tinta Napló • most • Élő előnézet', enabled: uwuOn),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: accent,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 10.5,
+                    Expanded(
+                      child: Text(
+                        uwuLabel(
+                          'Tinta Napló • most • Élő előnézet',
+                          enabled: uwuOn,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: accent,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 10.5,
+                        ),
                       ),
                     ),
-                    const Spacer(),
-                    if (isNewGrade)
+                    if (isNewGrade) ...[
+                      const SizedBox(width: 8),
                       Container(
                         width: 22,
                         height: 22,
@@ -697,6 +697,7 @@ class _NotificationsSettingsScreenState
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -722,8 +723,8 @@ class _NotificationsSettingsScreenState
                 ],
                 if (isNewGrade || category == KretaNotificationCategory.newExam) ...[
                   const SizedBox(height: 10),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  EdgeFadeHorizontalScroll(
+                    padding: const EdgeInsets.only(right: 16),
                     child: Row(
                       children: [
                         Text(
@@ -872,6 +873,8 @@ class _NotificationsSettingsScreenState
             key: ValueKey<String>('notification-title-${category.keyName}'),
             controller: _titleControllers[category],
             focusNode: _titleFocusNodes[category],
+            autocorrect: true,
+            enableSuggestions: true,
             decoration: InputDecoration(
               labelText: uwuLabel(
                 selectedGrade != null
@@ -895,6 +898,8 @@ class _NotificationsSettingsScreenState
             key: ValueKey<String>('notification-body-${category.keyName}'),
             controller: _bodyControllers[category],
             focusNode: _bodyFocusNodes[category],
+            autocorrect: true,
+            enableSuggestions: true,
             maxLines: 2,
             minLines: 1,
             decoration: InputDecoration(
@@ -1076,7 +1081,11 @@ class _NotificationsSettingsScreenState
                   ),
                   onPressed: () => _sendTest(category),
                   icon: const Icon(Icons.notifications_none_rounded, size: 16),
-                  label: Text(uwuLabel('Teszt', enabled: uwuOn)),
+                  label: Text(
+                    uwuLabel('Teszt', enabled: uwuOn),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -1087,7 +1096,11 @@ class _NotificationsSettingsScreenState
                   ),
                   onPressed: () => _resetCategoryToDefault(category),
                   icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                  label: Text(uwuLabel('Alaphelyzet', enabled: uwuOn)),
+                  label: Text(
+                    uwuLabel('Alaphelyzet', enabled: uwuOn),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ],

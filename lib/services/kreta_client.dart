@@ -810,8 +810,8 @@ class KretaClient {
   final String clientId;
 
   StoredSession? _latestSession;
-  Completer<bool>? _refreshCompleter;
-  Object? _lastRefreshError;
+  final Map<String, Completer<bool>> _refreshCompleters = {};
+  final Map<String, Object?> _lastRefreshErrors = {};
   final List<KretaMessage> _localSentMessages = [];
   final Map<String, List<Lesson>> _dayTimetableCache = {};
 
@@ -828,8 +828,16 @@ class KretaClient {
 
   void clearLocalState() {
     _latestSession = null;
+    _refreshCompleters.clear();
+    _lastRefreshErrors.clear();
     _localSentMessages.clear();
     _dayTimetableCache.clear();
+  }
+
+  static bool _isSameAccount(StoredSession? candidate, StoredSession target) {
+    if (candidate == null) return false;
+    return TokenStorageService.accountKeyForSession(candidate) ==
+        TokenStorageService.accountKeyForSession(target);
   }
 
   void close() {
@@ -910,7 +918,7 @@ class KretaClient {
   }
 
   /// Refreshes an expired [StoredSession] using `TokenStorageService.refreshToken()`,
-  /// enforcing a strict single-flight [Completer] lock across concurrent callers.
+  /// enforcing a strict per-account single-flight [Completer] lock across concurrent callers.
   Future<StoredSession> refreshSession(
     StoredSession current, {
     bool force = false,
@@ -918,7 +926,8 @@ class KretaClient {
     if (_isDemoActive(current)) {
       return DemoDataService.instance.buildDemoSession();
     }
-    final existingCompleter = _refreshCompleter;
+    final acctKey = TokenStorageService.accountKeyForSession(current);
+    final existingCompleter = _refreshCompleters[acctKey];
     if (existingCompleter != null) {
       final ok = await existingCompleter.future.timeout(
         const Duration(seconds: 45),
@@ -929,9 +938,10 @@ class KretaClient {
         storedAfterWait = await _storage.loadSession();
       } catch (_) {}
       final latest = TokenStorageService.pickNewestSession([
-            storedAfterWait,
-            TokenStorageService.latestSession,
-            _latestSession,
+            if (_isSameAccount(storedAfterWait, current)) storedAfterWait,
+            if (_isSameAccount(TokenStorageService.latestSession, current))
+              TokenStorageService.latestSession,
+            if (_isSameAccount(_latestSession, current)) _latestSession,
             current,
           ]) ??
           current;
@@ -939,7 +949,7 @@ class KretaClient {
         _latestSession = latest;
         return latest;
       }
-      final leaderErr = _lastRefreshError;
+      final leaderErr = _lastRefreshErrors[acctKey];
       if (leaderErr is VerifiedInvalidGrantException) {
         throw leaderErr;
       }
@@ -948,8 +958,9 @@ class KretaClient {
 
     if (!force) {
       final newer = TokenStorageService.pickNewestSession([
-        TokenStorageService.latestSession,
-        _latestSession,
+        if (_isSameAccount(TokenStorageService.latestSession, current))
+          TokenStorageService.latestSession,
+        if (_isSameAccount(_latestSession, current)) _latestSession,
       ]);
       if (newer != null &&
           !newer.isExpired &&
@@ -960,13 +971,14 @@ class KretaClient {
     }
 
     final completer = Completer<bool>();
-    _refreshCompleter = completer;
-    _lastRefreshError = null;
+    _refreshCompleters[acctKey] = completer;
+    _lastRefreshErrors[acctKey] = null;
 
     try {
       final newestInput = TokenStorageService.pickNewestSession([
-            TokenStorageService.latestSession,
-            _latestSession,
+            if (_isSameAccount(TokenStorageService.latestSession, current))
+              TokenStorageService.latestSession,
+            if (_isSameAccount(_latestSession, current)) _latestSession,
             current,
           ]) ??
           current;
@@ -981,14 +993,14 @@ class KretaClient {
       }
       return refreshed;
     } catch (e) {
-      _lastRefreshError = e;
+      _lastRefreshErrors[acctKey] = e;
       rethrow;
     } finally {
       if (!completer.isCompleted) {
         completer.complete(false);
       }
-      if (identical(_refreshCompleter, completer)) {
-        _refreshCompleter = null;
+      if (identical(_refreshCompleters[acctKey], completer)) {
+        _refreshCompleters.remove(acctKey);
       }
     }
   }
@@ -1005,9 +1017,10 @@ class KretaClient {
       stored = null;
     }
     final candidate = TokenStorageService.pickNewestSession([
-          stored,
-          TokenStorageService.latestSession,
-          _latestSession,
+          if (_isSameAccount(stored, session)) stored,
+          if (_isSameAccount(TokenStorageService.latestSession, session))
+            TokenStorageService.latestSession,
+          if (_isSameAccount(_latestSession, session)) _latestSession,
           session,
         ]) ??
         session;
@@ -1026,8 +1039,9 @@ class KretaClient {
     Future<http.Response> Function(String accessToken) sendRequest,
   ) async {
     StoredSession active = TokenStorageService.pickNewestSession([
-          TokenStorageService.latestSession,
-          _latestSession,
+          if (_isSameAccount(TokenStorageService.latestSession, session))
+            TokenStorageService.latestSession,
+          if (_isSameAccount(_latestSession, session)) _latestSession,
           session,
         ]) ??
         session;
@@ -1055,8 +1069,9 @@ class KretaClient {
     }
 
     final concurrentLatest = TokenStorageService.pickNewestSession([
-      TokenStorageService.latestSession,
-      _latestSession,
+      if (_isSameAccount(TokenStorageService.latestSession, active))
+        TokenStorageService.latestSession,
+      if (_isSameAccount(_latestSession, active)) _latestSession,
     ]);
     if (concurrentLatest != null &&
         concurrentLatest.accessToken != usedAccessToken &&

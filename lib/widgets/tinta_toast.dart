@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
-import '../services/token_storage_service.dart';
+import '../providers/app_providers.dart';
 import '../utils/uwu_helper.dart';
+import 'glass_card.dart';
 
 enum TintaToastType {
   info,
@@ -225,7 +225,8 @@ class _TintaToastOverlayState extends State<_TintaToastOverlay>
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final liquidGlass = UserProfilePrefs.activeLiquidGlassEnabled;
+    final activePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
+    final liquidGlass = resolveLiquidGlassEnabled(activePrefs);
 
     final Color accent;
     final IconData badgeIcon;
@@ -321,42 +322,7 @@ class _TintaToastOverlayState extends State<_TintaToastOverlay>
       ],
     );
 
-    final Widget pillContent = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: surfaceFill,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: accent.withValues(alpha: isDark ? 0.38 : 0.34),
-          width: 1.0,
-        ),
-      ),
-      child: pillContentRow,
-    );
-
-    final Widget decoratedPill = Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.14),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: liquidGlass
-          ? RepaintBoundary(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 10.0, sigmaY: 10.0),
-                  child: pillContent,
-                ),
-              ),
-            )
-          : pillContent,
-    );
+    final radius = BorderRadius.circular(22);
 
     return Positioned(
       top: topMargin,
@@ -368,46 +334,97 @@ class _TintaToastOverlayState extends State<_TintaToastOverlay>
           child: AnimatedBuilder(
             animation: _controller,
             builder: (context, child) {
+              final fadeFactor = _fade.value.clamp(0.0, 1.0);
+              final Widget surfacedPill;
+              if (liquidGlass) {
+                surfacedPill = LiquidGlassSurface(
+                  prefs: activePrefs,
+                  borderRadius: radius,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  glassTintColor: surfaceFill.withValues(
+                    alpha: (surfaceFill.a * 0.72).clamp(0.25, 0.85),
+                  ),
+                  border: Border.all(
+                    color: accent.withValues(alpha: isDark ? 0.42 : 0.36),
+                    width: 1.0,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color:
+                          Colors.black.withValues(alpha: isDark ? 0.36 : 0.14),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                  contentOpacityAnimation: _fade,
+                  child: pillContentRow,
+                );
+              } else {
+                surfacedPill = Opacity(
+                  opacity: fadeFactor,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: surfaceFill,
+                      borderRadius: radius,
+                      border: Border.all(
+                        color: accent.withValues(alpha: isDark ? 0.38 : 0.34),
+                        width: 1.0,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.36 : 0.14,
+                          ),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: pillContentRow,
+                  ),
+                );
+              }
               return Transform.translate(
                 offset: Offset(_slide.value.dx, _slide.value.dy + _dragOffsetY),
-                child: Opacity(
-                  opacity: _fade.value.clamp(0.0, 1.0),
-                  child: child,
+                child: Dismissible(
+                  key: ValueKey<String>('tinta-toast-${widget.hashCode}'),
+                  direction: DismissDirection.horizontal,
+                  onDismissed: (_) {
+                    _isDismissing = true;
+                    _dismissTimer?.cancel();
+                    _dismissTimer = null;
+                    widget.onDismissComplete();
+                  },
+                  child: GestureDetector(
+                    onVerticalDragUpdate: (details) {
+                      if (details.delta.dy < 0 || _dragOffsetY < 0) {
+                        setState(() {
+                          _dragOffsetY =
+                              (_dragOffsetY + details.delta.dy).clamp(-64.0, 0.0);
+                        });
+                      }
+                    },
+                    onVerticalDragEnd: (details) {
+                      if (_dragOffsetY < -16 ||
+                          (details.primaryVelocity ?? 0.0) < -240) {
+                        _dismissWithAnimation();
+                      } else if (_dragOffsetY != 0.0) {
+                        setState(() => _dragOffsetY = 0.0);
+                      }
+                    },
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: surfacedPill,
+                    ),
+                  ),
                 ),
               );
             },
-            child: Dismissible(
-              key: ValueKey<String>('tinta-toast-${widget.hashCode}'),
-              direction: DismissDirection.horizontal,
-              onDismissed: (_) {
-                _isDismissing = true;
-                _dismissTimer?.cancel();
-                _dismissTimer = null;
-                widget.onDismissComplete();
-              },
-              child: GestureDetector(
-                onVerticalDragUpdate: (details) {
-                  if (details.delta.dy < 0 || _dragOffsetY < 0) {
-                    setState(() {
-                      _dragOffsetY =
-                          (_dragOffsetY + details.delta.dy).clamp(-64.0, 0.0);
-                    });
-                  }
-                },
-                onVerticalDragEnd: (details) {
-                  if (_dragOffsetY < -16 ||
-                      (details.primaryVelocity ?? 0.0) < -240) {
-                    _dismissWithAnimation();
-                  } else if (_dragOffsetY != 0.0) {
-                    setState(() => _dragOffsetY = 0.0);
-                  }
-                },
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: decoratedPill,
-                ),
-              ),
-            ),
           ),
         ),
       ),

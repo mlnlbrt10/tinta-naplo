@@ -26,7 +26,6 @@ import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
-import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_toast.dart';
@@ -227,7 +226,11 @@ class DeveloperOptionsMenuList extends StatelessWidget {
               icon: Icons.memory_rounded,
               accent: OledTheme.uwuPastelLavender,
               title: uwu('Rendszer, Cache és Naplók'),
-              subtitle: uwu('Verzió, OS telemetria, OTA előnézet és karbantartás'),
+              subtitle: uwu(
+                isIOSPlatform
+                    ? 'Verzió, OS telemetria és karbantartás'
+                    : 'Verzió, OS telemetria, OTA előnézet és karbantartás',
+              ),
               onTap: () => _pushSubPage(
                 context,
                 DeveloperSystemCacheSubPage(
@@ -257,8 +260,7 @@ class DeveloperOptionsMenuList extends StatelessWidget {
                 icon: Icons.watch_rounded,
                 accent: const Color(0xFFF59E0B),
                 title: uwu('Wear OS és Külső Integrációk'),
-                subtitle: uwu('Okosóra szinkron állapot, Now Bar és MenetrendGO'),
-                statusBadge: prefs.liveActivityEnabled ? 'Aktív' : null,
+                subtitle: uwu('Okosóra szinkron állapot és MenetrendGO'),
                 onTap: () => _pushSubPage(
                   context,
                   DeveloperIntegrationsSubPage(
@@ -349,7 +351,7 @@ class DeveloperOptionsMenuList extends StatelessWidget {
           icon: Icons.notifications_active_outlined,
           accent: const Color(0xFFEC4899),
           title: uwu('Értesítés tesztelés'),
-          subtitle: uwu('Helyi próbaértesítések és élő tevékenység tesztelése'),
+          subtitle: uwu('Helyi próbaértesítések és Live Activity tesztelése'),
           initiallyExpanded: false,
           children: [
             Wrap(
@@ -1318,7 +1320,7 @@ class _DeveloperAppearanceSubPageState
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                child: SwitchListTile.adaptive(
+                child: TintaSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: OledTheme.uwuPastelPink,
                   title: Text(
@@ -1366,7 +1368,7 @@ class _DeveloperAppearanceSubPageState
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                child: SwitchListTile.adaptive(
+                child: TintaSwitchListTile(
                   key: const ValueKey<String>('dev-mommy-mode-switch'),
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: const Color(0xFFE11D48),
@@ -1406,7 +1408,7 @@ class _DeveloperAppearanceSubPageState
                 child: Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  child: SwitchListTile.adaptive(
+                  child: TintaSwitchListTile(
                     key: const ValueKey<String>('dev-fityma-mode-switch'),
                     contentPadding: EdgeInsets.zero,
                     activeThumbColor: const Color(0xFFFFB74D),
@@ -1455,7 +1457,7 @@ class _DeveloperAppearanceSubPageState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SwitchListTile.adaptive(
+                    TintaSwitchListTile(
                       key: const ValueKey<String>('dev-custom-skin-switch'),
                       contentPadding: EdgeInsets.zero,
                       activeThumbColor: scheme.primary,
@@ -1494,6 +1496,8 @@ class _DeveloperAppearanceSubPageState
                     TextField(
                       key: const ValueKey<String>('dev-custom-skin-editor'),
                       controller: _cssSkinController,
+                      autocorrect: false,
+                      enableSuggestions: false,
                       minLines: 7,
                       maxLines: 12,
                       style: const TextStyle(
@@ -1699,7 +1703,7 @@ class _DeveloperDemoModeSubPageState extends State<DeveloperDemoModeSubPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SwitchListTile.adaptive(
+                  TintaSwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     activeThumbColor: demoAccent,
                     title: Text(
@@ -2368,61 +2372,26 @@ class DeveloperIntegrationsSubPage extends StatefulWidget {
 }
 
 class _DeveloperIntegrationsSubPageState
-    extends State<DeveloperIntegrationsSubPage>
-    with WidgetsBindingObserver {
+    extends State<DeveloperIntegrationsSubPage> {
   late UserProfilePrefs _localPrefs;
   WearConnectionStatus _status = WearConnectionStatus.disconnected;
   bool _loading = true;
   bool _syncing = false;
-  bool _togglingLiveActivity = false;
-  bool _refreshingLiveActivity = false;
-  bool _canPromoteLiveNotifications = true;
 
   WearSyncService get _wear =>
       widget.wearSyncService ?? WearSyncService.instance;
   TokenStorageService get _storage =>
       widget.tokenStorage ?? const TokenStorageService();
-  HomeWidgetSyncService get _widgetSync =>
-      widget.homeWidgetSyncService ?? HomeWidgetSyncService.instance;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _localPrefs = widget.initialPrefs;
     if (isAndroidPlatform) {
       _refreshWear();
-      unawaited(_refreshPromotionStatus());
     } else {
       _loading = false;
     }
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (isAndroidPlatform && state == AppLifecycleState.resumed && mounted) {
-      unawaited(_refreshPromotionStatus(refreshIfGranted: true));
-    }
-  }
-
-  Future<void> _refreshPromotionStatus({bool refreshIfGranted = false}) async {
-    try {
-      final canPromote = await _widgetSync.canPostPromotedNotifications();
-      if (!mounted) return;
-      final becameGranted = !_canPromoteLiveNotifications && canPromote;
-      setState(() => _canPromoteLiveNotifications = canPromote);
-      if (refreshIfGranted &&
-          becameGranted &&
-          _activePrefs(context).liveActivityEnabled) {
-        await _widgetSync.refreshLiveUpdateNow();
-      }
-    } catch (_) {}
   }
 
   UserProfilePrefs _activePrefs(BuildContext context) =>
@@ -2475,202 +2444,6 @@ class _DeveloperIntegrationsSubPageState
     }
   }
 
-  Future<void> _toggleLiveActivity(
-    UserProfilePrefs activePrefs,
-    bool enabled,
-  ) async {
-    if (!isAndroidPlatform || _togglingLiveActivity) return;
-    HapticFeedback.mediumImpact();
-    final primaryColor = Theme.of(context).colorScheme.primary;
-    setState(() => _togglingLiveActivity = true);
-    try {
-      final granted = await _widgetSync.setLiveActivityEnabled(
-        enabled,
-        requestPermissionIfNeeded: enabled,
-      );
-      if (!mounted) return;
-
-      if (enabled && !granted) {
-        TintaToast.error(
-          context,
-          'Az élő értesítéshez értesítési engedély szükséges.',
-        );
-        return;
-      }
-
-      final nextPrefs = activePrefs.withLiveActivityEnabled(enabled);
-      _applyDevPrefs(
-        context,
-        nextPrefs: nextPrefs,
-        onPrefsChanged: widget.onPrefsChanged,
-        setLocalState: (p) => setState(() => _localPrefs = p),
-      );
-      await _widgetSync.syncPreferencesWithCachedLessons(
-        prefs: nextPrefs,
-        themeAccent: primaryColor,
-      );
-      if (!mounted) return;
-      if (enabled) {
-        await _widgetSync.refreshLiveUpdateNow();
-        final canPromote = await _widgetSync.canPostPromotedNotifications();
-        if (!mounted) return;
-        setState(() => _canPromoteLiveNotifications = canPromote);
-        if (!canPromote) {
-          await _promptPromotedNotificationSettings();
-        } else {
-          TintaToast.success(
-            context,
-            'Élő tevékenység (Now Bar) aktiválva',
-          );
-        }
-      } else {
-        setState(() => _canPromoteLiveNotifications = true);
-        TintaToast.info(
-          context,
-          'Élő tevékenység kikapcsolva',
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        TintaToast.error(context, 'Nem sikerült módosítani az élő tevékenységet');
-      }
-    } finally {
-      if (mounted) setState(() => _togglingLiveActivity = false);
-    }
-  }
-
-  Future<void> _promptPromotedNotificationSettings() async {
-    if (!mounted) return;
-    final activePrefs =
-        AppProvidersScope.maybeOf(context)?.settings.prefs ?? widget.initialPrefs;
-    await showFloatingGlassSheet<void>(
-      context: context,
-      prefs: activePrefs,
-      builder: (dialogCtx) {
-        final theme = Theme.of(dialogCtx);
-        final scheme = theme.colorScheme;
-        final closeMode = activePrefs.modalCloseMode;
-        return ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: FrostedBottomSheetSurface(
-            prefs: activePrefs,
-            showDragHandle: true,
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        Icons.notifications_active_rounded,
-                        size: 20,
-                        color: scheme.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        uwuLabel(
-                          'Samsung Now Bar / Live Updates engedély',
-                          enabled: activePrefs.uwuModeEnabled,
-                        ),
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                    if (closeMode.showTopX) ...[
-                      const SizedBox(width: 8),
-                      PopupTopCloseButton(
-                        onTap: () => Navigator.of(dialogCtx).pop(),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  uwu(
-                    'Android 16 és One UI alatt az állapotsoron és a zárolási képernyőn való kiemelt megjelenítéshez engedélyezd az „Élő értesítések” opciót a Tinta Napló rendszerbeállításaiban.',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    height: 1.45,
-                    color: scheme.onSurface.withValues(alpha: 0.85),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(dialogCtx).pop(),
-                      child: Text(
-                        uwuLabel('Később', enabled: activePrefs.uwuModeEnabled),
-                      ),
-                    ),
-                    FilledButton.icon(
-                      onPressed: () {
-                        Navigator.of(dialogCtx).pop();
-                        unawaited(_widgetSync.openPromotedNotificationSettings());
-                      },
-                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                      label: Text(
-                        uwuLabel(
-                          'Beállítások megnyitása',
-                          enabled: activePrefs.uwuModeEnabled,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (closeMode.showBottomButton) ...[
-                  const SizedBox(height: 12),
-                  PopupBottomCloseButton(
-                    onTap: () => Navigator.of(dialogCtx).pop(),
-                    uwuEnabled: activePrefs.uwuModeEnabled,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _refreshLiveNow(UserProfilePrefs activePrefs) async {
-    if (!isAndroidPlatform || _refreshingLiveActivity) return;
-    HapticFeedback.lightImpact();
-    final primaryColor = Theme.of(context).colorScheme.primary;
-    setState(() => _refreshingLiveActivity = true);
-    try {
-      await _widgetSync.syncPreferencesWithCachedLessons(
-        prefs: activePrefs,
-        themeAccent: primaryColor,
-      );
-      await _widgetSync.refreshLiveUpdateNow();
-      if (!mounted) return;
-      TintaToast.success(
-        context,
-        activePrefs.liveActivityEnabled
-            ? 'Élő értesítés és kezdőképernyő modul frissítve'
-            : 'Kezdőképernyő modulok frissítve',
-      );
-    } finally {
-      if (mounted) setState(() => _refreshingLiveActivity = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final scope = AppProvidersScope.maybeOf(context);
@@ -2691,7 +2464,7 @@ class _DeveloperIntegrationsSubPageState
               16,
               adaptiveAppBarTopPadding(context),
               16,
-              36,
+              28 + MediaQuery.paddingOf(context).bottom,
             ),
             children: [
               SoftGlassCard(
@@ -2700,7 +2473,7 @@ class _DeveloperIntegrationsSubPageState
                 borderRadius: OledTheme.largeRadius,
                 child: Text(
                   uwu(
-                    'A Wear OS, Android zárolási képernyő értesítés és MenetrendGO alkalmazásindítás funkciók iOS rendszeren nem érhetők el.',
+                    'A Wear OS és MenetrendGO alkalmazásindítás funkciók iOS rendszeren nem érhetők el.',
                   ),
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         height: 1.4,
@@ -2712,9 +2485,7 @@ class _DeveloperIntegrationsSubPageState
         );
       }
       final theme = Theme.of(context);
-      final scheme = theme.colorScheme;
       final timeFmt = DateFormat('yyyy. MM. dd. HH:mm');
-      final liveEnabled = activePrefs.liveActivityEnabled;
 
       return AdaptiveBackgroundScaffold(
         prefs: activePrefs,
@@ -2730,193 +2501,9 @@ class _DeveloperIntegrationsSubPageState
             16,
             adaptiveAppBarTopPadding(context),
             16,
-            36,
+            28 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
-            const _DevSectionHeader('Zárolási Képernyő és Élő Értesítés', icon: Icons.notifications_active_outlined),
-            SoftGlassCard(
-              prefs: activePrefs,
-              padding: const EdgeInsets.all(18),
-              borderRadius: OledTheme.largeRadius,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SwitchListTile.adaptive(
-                    key: const ValueKey<String>(
-                      'dev-live-activity-switch',
-                    ),
-                    contentPadding: EdgeInsets.zero,
-                    activeThumbColor: scheme.primary,
-                    title: Text(
-                      uwuLabel(
-                        'Élő tevékenység (Now Bar)',
-                        enabled: activePrefs.uwuModeEnabled,
-                      ),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 15,
-                      ),
-                    ),
-                    subtitle: Text(
-                      uwuLabel(
-                        'Aktuális óra és visszaszámláló megjelenítése a zárolási képernyőn és az állapotsoron',
-                        enabled: activePrefs.uwuModeEnabled,
-                      ),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurface.withValues(alpha: 0.74),
-                      ),
-                    ),
-                    value: liveEnabled,
-                    onChanged: _togglingLiveActivity
-                        ? null
-                        : (val) => _toggleLiveActivity(activePrefs, val),
-                  ),
-                  if (liveEnabled && !_canPromoteLiveNotifications) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      key: const ValueKey<String>(
-                        'dev-live-activity-promotion-banner',
-                      ),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: const Color(0xFFF59E0B).withValues(alpha: 0.42),
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            uwuLabel(
-                              'Now Bar / Live Updates kiemelési engedély hiányzik.',
-                              enabled: activePrefs.uwuModeEnabled,
-                            ),
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: scheme.onSurface,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          FilledButton.tonalIcon(
-                            key: const ValueKey<String>(
-                              'dev-live-activity-open-promo-btn',
-                            ),
-                            onPressed: () {
-                              HapticFeedback.lightImpact();
-                              unawaited(
-                                _widgetSync.openPromotedNotificationSettings(),
-                              );
-                            },
-                            icon: const Icon(Icons.tune_rounded, size: 16),
-                            label: Text(
-                              uwuLabel(
-                                'Now Bar engedélyezése',
-                                enabled: activePrefs.uwuModeEnabled,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      key: const ValueKey<String>(
-                        'dev-live-activity-refresh-btn',
-                      ),
-                      onPressed: _refreshingLiveActivity
-                          ? null
-                          : () => _refreshLiveNow(activePrefs),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                      ),
-                      icon: _refreshingLiveActivity
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.notifications_active_outlined, size: 16),
-                      label: Text(
-                        uwuLabel(
-                          'Élő értesítés frissítése most',
-                          enabled: activePrefs.uwuModeEnabled,
-                        ),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    key: const ValueKey<String>(
-                      'dev-live-activity-tutorial-card',
-                    ),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHigh.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: theme.dividerColor.withValues(alpha: 0.6),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.info_outline_rounded,
-                              size: 16,
-                              color: scheme.primary,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                uwuLabel(
-                                  'Bekapcsolási útmutató (Samsung / Android 16+):',
-                                  enabled: activePrefs.uwuModeEnabled,
-                                ),
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          uwuLabel(
-                            'Beállítások → Fejlesztői beállítások → További beállítások (More settings) → Élő tevékenységek engedélyezése minden alkalmazáshoz (Allow Live Activities for all apps)',
-                            enabled: activePrefs.uwuModeEnabled,
-                          ),
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 1.4,
-                            color: scheme.onSurface.withValues(alpha: 0.78),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
             const _DevSectionHeader('Viselhető Eszközök (Wear OS)', icon: Icons.watch_outlined),
             SoftGlassCard(
               prefs: activePrefs,
@@ -3206,62 +2793,60 @@ class _DeveloperSystemCacheSubPageState
                       'Alapértelmezett',
                   ].join(', '),
                 ),
-                const SizedBox(height: 14),
-                TactileBounce(
-                  onTap: () {
-                    final apkName =
-                        GitHubUpdaterService.apkFileNameForTag('v$_version');
-                    GitHubUpdaterService.showFrostedUpdateDialog(
-                      context,
-                      currentVersion: _version,
-                      release: GitHubReleaseInfo(
-                        tagName: 'v$_version',
-                        title: 'Tinta Napló v$_version - Frissítő Előnézet',
-                        releaseNotes: isIOSPlatform
-                            ? '• 120Hz-es fizikai animációk és Hero átmenetek\n'
-                                '• MenetrendGO reggeli/délutáni helyreállítás és Szünet visszaszámláló\n'
-                                '• iOS Liquid Glass megjelenés és GitHub Releases kiadásfigyelő'
-                            : '• 120Hz-es fizikai animációk és Hero átmenetek\n'
-                                '• MenetrendGO reggeli/délutáni helyreállítás és Szünet visszaszámláló\n'
-                                '• Többoldalas Fejlesztői Központ, elszigetelt Demó mód és Minimalista javítások\n'
-                                '• Közvetlen GitHub Releases APK letöltés és telepítés ($apkName)',
-                        htmlUrl: GitHubUpdaterService.repoUrl,
-                        apkDownloadUrl: isIOSPlatform
-                            ? null
-                            : '${GitHubUpdaterService.repoUrl}/releases/latest/download/$apkName',
+                if (!isIOSPlatform) ...[
+                  const SizedBox(height: 14),
+                  TactileBounce(
+                    onTap: () {
+                      final apkName =
+                          GitHubUpdaterService.apkFileNameForTag('v$_version');
+                      GitHubUpdaterService.showFrostedUpdateDialog(
+                        context,
+                        currentVersion: _version,
+                        release: GitHubReleaseInfo(
+                          tagName: 'v$_version',
+                          title: 'Tinta Napló v$_version - Frissítő Előnézet',
+                          releaseNotes:
+                              '• 120Hz-es fizikai animációk és Hero átmenetek\n'
+                                  '• MenetrendGO reggeli/délutáni helyreállítás és Szünet visszaszámláló\n'
+                                  '• Többoldalas Fejlesztői Központ, elszigetelt Demó mód és Minimalista javítások\n'
+                                  '• Közvetlen GitHub Releases APK letöltés és telepítés ($apkName)',
+                          htmlUrl: GitHubUpdaterService.repoUrl,
+                          apkDownloadUrl:
+                              '${GitHubUpdaterService.repoUrl}/releases/latest/download/$apkName',
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 12,
+                        horizontal: 14,
                       ),
-                    );
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 12,
-                      horizontal: 14,
-                    ),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(color: theme.dividerColor),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(
-                          Icons.preview_rounded,
-                          size: 18,
-                          color: OledTheme.uwuPastelLavender,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          uwu('OTA Frissítő ablak előnézete'),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 13,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(color: theme.dividerColor),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.preview_rounded,
+                            size: 18,
+                            color: OledTheme.uwuPastelLavender,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          Text(
+                            uwu('OTA Frissítő ablak előnézete'),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

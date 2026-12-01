@@ -26,6 +26,7 @@ import hu.mlnlbrt.tintanaplo.wear.data.StoredSession
 import hu.mlnlbrt.tintanaplo.wear.data.TimetablePhase
 import hu.mlnlbrt.tintanaplo.wear.data.TimetableStatus
 import hu.mlnlbrt.tintanaplo.wear.data.TimetableStatusEvaluator
+import hu.mlnlbrt.tintanaplo.wear.data.WearPrefsStore
 import hu.mlnlbrt.tintanaplo.wear.sync.KretaSyncScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,12 +77,15 @@ class TintaTimetableTileService : TileService() {
         } catch (_: Throwable) {
         }
 
+        val christmas = runCatching { WearPrefsStore.load(applicationContext).christmasModeEnabled }
+            .getOrDefault(false)
         val timeline = buildTimeline(
             context = applicationContext,
             deviceParameters = requestParams.deviceConfiguration,
             session = session,
             lessons = lessons,
             nowMs = nowMs,
+            christmas = christmas,
         )
 
         TileBuilders.Tile.Builder()
@@ -110,10 +114,11 @@ class TintaTimetableTileService : TileService() {
         session: StoredSession?,
         lessons: List<Lesson>,
         nowMs: Long,
+        christmas: Boolean,
     ): TimelineBuilders.Timeline {
         val timelineBuilder = TimelineBuilders.Timeline.Builder()
         if (session == null) {
-            val layout = buildUnauthenticatedLayout(context, deviceParameters)
+            val layout = buildUnauthenticatedLayout(context, deviceParameters, christmas)
             timelineBuilder.addTimelineEntry(
                 TimelineBuilders.TimelineEntry.Builder()
                     .setLayout(
@@ -131,7 +136,7 @@ class TintaTimetableTileService : TileService() {
             if (end <= start) continue
             val sampleTime = start + ((end - start).coerceAtMost(2_000L) / 2L)
             val status = TimetableStatusEvaluator.evaluate(lessons, sampleTime)
-            val root = buildTimetableLayout(context, deviceParameters, status)
+            val root = buildTimetableLayout(context, deviceParameters, status, christmas)
             timelineBuilder.addTimelineEntry(
                 TimelineBuilders.TimelineEntry.Builder()
                     .setValidity(
@@ -153,7 +158,7 @@ class TintaTimetableTileService : TileService() {
             TimelineBuilders.TimelineEntry.Builder()
                 .setLayout(
                     LayoutElementBuilders.Layout.Builder()
-                        .setRoot(buildTimetableLayout(context, deviceParameters, fallbackStatus))
+                        .setRoot(buildTimetableLayout(context, deviceParameters, fallbackStatus, christmas))
                         .build(),
                 )
                 .build(),
@@ -199,8 +204,12 @@ class TintaTimetableTileService : TileService() {
     private fun buildUnauthenticatedLayout(
         context: Context,
         deviceParameters: DeviceParametersBuilders.DeviceParameters,
+        christmas: Boolean,
     ): LayoutElementBuilders.LayoutElement {
         val openClickable = openAppClickable(context)
+        val pillBg = if (christmas) COLOR_PINE_HERO_PILL_BG else COLOR_HERO_PILL_BG
+        val pillBorder = if (christmas) COLOR_PINE_BORDER else COLOR_PILL_BORDER
+        val accent = if (christmas) COLOR_PINE_GREEN else COLOR_ACCENT_BLUE
 
         val pill = LayoutElementBuilders.Box.Builder()
             .setWidth(DimensionBuilders.expand())
@@ -209,7 +218,7 @@ class TintaTimetableTileService : TileService() {
                 ModifiersBuilders.Modifiers.Builder()
                     .setBackground(
                         ModifiersBuilders.Background.Builder()
-                            .setColor(ColorBuilders.argb(COLOR_HERO_PILL_BG))
+                            .setColor(ColorBuilders.argb(pillBg))
                             .setCorner(
                                 ModifiersBuilders.Corner.Builder()
                                     .setRadius(DimensionBuilders.dp(24f))
@@ -220,7 +229,7 @@ class TintaTimetableTileService : TileService() {
                     .setBorder(
                         ModifiersBuilders.Border.Builder()
                             .setWidth(DimensionBuilders.dp(1f))
-                            .setColor(ColorBuilders.argb(COLOR_PILL_BORDER))
+                            .setColor(ColorBuilders.argb(pillBorder))
                             .build(),
                     )
                     .setPadding(
@@ -252,7 +261,7 @@ class TintaTimetableTileService : TileService() {
                     .addContent(
                         Text.Builder(context, "Érintsd meg a megnyitáshoz")
                             .setTypography(Typography.TYPOGRAPHY_CAPTION2)
-                            .setColor(ColorBuilders.argb(COLOR_ACCENT_BLUE))
+                            .setColor(ColorBuilders.argb(accent))
                             .setMaxLines(1)
                             .build(),
                     )
@@ -272,6 +281,7 @@ class TintaTimetableTileService : TileService() {
         context: Context,
         deviceParameters: DeviceParametersBuilders.DeviceParameters,
         status: TimetableStatus,
+        christmas: Boolean,
     ): LayoutElementBuilders.LayoutElement {
         val openClickable = openAppClickable(context)
 
@@ -283,13 +293,13 @@ class TintaTimetableTileService : TileService() {
                     .setClickable(openClickable)
                     .build(),
             )
-            .addContent(buildCurrentLessonPill(context, status, openClickable))
+            .addContent(buildCurrentLessonPill(context, status, openClickable, christmas))
             .addContent(
                 LayoutElementBuilders.Spacer.Builder()
                     .setHeight(DimensionBuilders.dp(8f))
                     .build(),
             )
-            .addContent(buildNextLessonPill(context, status, openClickable))
+            .addContent(buildNextLessonPill(context, status, openClickable, christmas))
             .build()
 
         val primary = PrimaryLayout.Builder(deviceParameters)
@@ -304,18 +314,23 @@ class TintaTimetableTileService : TileService() {
         context: Context,
         status: TimetableStatus,
         openClickable: ModifiersBuilders.Clickable,
+        christmas: Boolean,
     ): LayoutElementBuilders.LayoutElement {
         val activeLesson = status.currentLesson
         val isActive = status.phase == TimetablePhase.ACTIVE_LESSON
         val isBreak = status.phase == TimetablePhase.BREAK
         val isBeforeFirst = status.phase == TimetablePhase.BEFORE_FIRST_LESSON
         val isSubstituted = activeLesson?.isSubstituted == true
+        val activeAccent = if (christmas) COLOR_PINE_GREEN else COLOR_ACCENT_BLUE
+        val breakAccent = if (christmas) COLOR_CRANBERRY_RED else COLOR_ACCENT_TEAL
+        val breakDim = if (christmas) COLOR_CRANBERRY_DIM else COLOR_ACCENT_TEAL_DIM
+        val beforeAccent = if (christmas) COLOR_PINE_GREEN else COLOR_ACCENT_INDIGO
 
         val badgeColor = when {
             isSubstituted -> COLOR_AMBER
-            isActive -> COLOR_ACCENT_BLUE
-            isBreak -> COLOR_ACCENT_TEAL
-            isBeforeFirst -> COLOR_ACCENT_INDIGO
+            isActive -> activeAccent
+            isBreak -> breakAccent
+            isBeforeFirst -> beforeAccent
             else -> COLOR_HERO_BADGE_MUTED
         }
         val badgeTextColor = if (isActive || isBreak || isBeforeFirst || isSubstituted) {
@@ -340,21 +355,21 @@ class TintaTimetableTileService : TileService() {
                 roomText = activeLesson.cleanRoomName
                 val endHm = KretaDateParser.formatHm(activeLesson.endEpochMs)
                 subLineText = if (remainingText != null) "$remainingText • $endHm" else endHm
-                subLineColor = if (isSubstituted) COLOR_AMBER else COLOR_ACCENT_BLUE
+                subLineColor = if (isSubstituted) COLOR_AMBER else activeAccent
             }
 
             isBreak -> {
                 headlineText = "Szünet"
                 roomText = null
                 subLineText = listOfNotNull(remainingText, status.subtitleLabel).joinToString(" • ")
-                subLineColor = COLOR_ACCENT_TEAL
+                subLineColor = breakAccent
             }
 
             isBeforeFirst -> {
                 headlineText = "Tanítás előtt"
                 roomText = null
                 subLineText = remainingText ?: status.subtitleLabel
-                subLineColor = COLOR_ACCENT_INDIGO
+                subLineColor = beforeAccent
             }
 
             else -> {
@@ -462,11 +477,17 @@ class TintaTimetableTileService : TileService() {
             )
             .build()
 
-        val cardBg = if (isActive) COLOR_ACTIVE_HERO_BG else COLOR_HERO_PILL_BG
+        val cardBg = when {
+            christmas && isActive -> COLOR_PINE_ACTIVE_HERO_BG
+            christmas -> COLOR_PINE_HERO_PILL_BG
+            isActive -> COLOR_ACTIVE_HERO_BG
+            else -> COLOR_HERO_PILL_BG
+        }
         val borderColor = when {
             isSubstituted -> COLOR_AMBER
-            isActive -> COLOR_ACCENT_BLUE
-            isBreak -> COLOR_ACCENT_TEAL_DIM
+            isActive -> activeAccent
+            isBreak -> breakDim
+            christmas -> COLOR_PINE_BORDER
             else -> COLOR_PILL_BORDER
         }
 
@@ -509,8 +530,11 @@ class TintaTimetableTileService : TileService() {
         context: Context,
         status: TimetableStatus,
         openClickable: ModifiersBuilders.Clickable,
+        christmas: Boolean,
     ): LayoutElementBuilders.LayoutElement {
         val next = status.nextLesson
+        val slimBg = if (christmas) COLOR_PINE_HERO_PILL_BG else COLOR_SLIM_PILL_BG
+        val slimBorder = if (christmas) COLOR_PINE_BORDER else COLOR_SLIM_PILL_BORDER
         if (next == null) {
             return LayoutElementBuilders.Box.Builder()
                 .setWidth(DimensionBuilders.expand())
@@ -519,7 +543,7 @@ class TintaTimetableTileService : TileService() {
                     ModifiersBuilders.Modifiers.Builder()
                         .setBackground(
                             ModifiersBuilders.Background.Builder()
-                                .setColor(ColorBuilders.argb(COLOR_SLIM_PILL_BG))
+                                .setColor(ColorBuilders.argb(slimBg))
                                 .setCorner(
                                     ModifiersBuilders.Corner.Builder()
                                         .setRadius(DimensionBuilders.dp(22f))
@@ -530,7 +554,7 @@ class TintaTimetableTileService : TileService() {
                         .setBorder(
                             ModifiersBuilders.Border.Builder()
                                 .setWidth(DimensionBuilders.dp(0.8f))
-                                .setColor(ColorBuilders.argb(COLOR_SLIM_PILL_BORDER))
+                                .setColor(ColorBuilders.argb(slimBorder))
                                 .build(),
                         )
                         .setPadding(
@@ -642,7 +666,7 @@ class TintaTimetableTileService : TileService() {
                 ModifiersBuilders.Modifiers.Builder()
                     .setBackground(
                         ModifiersBuilders.Background.Builder()
-                            .setColor(ColorBuilders.argb(COLOR_SLIM_PILL_BG))
+                            .setColor(ColorBuilders.argb(slimBg))
                             .setCorner(
                                 ModifiersBuilders.Corner.Builder()
                                     .setRadius(DimensionBuilders.dp(22f))
@@ -655,7 +679,7 @@ class TintaTimetableTileService : TileService() {
                             .setWidth(DimensionBuilders.dp(0.8f))
                             .setColor(
                                 ColorBuilders.argb(
-                                    if (next.isSubstituted) COLOR_AMBER_DIM else COLOR_SLIM_PILL_BORDER,
+                                    if (next.isSubstituted) COLOR_AMBER_DIM else slimBorder,
                                 ),
                             )
                             .build(),
@@ -712,6 +736,12 @@ class TintaTimetableTileService : TileService() {
         private const val COLOR_ACCENT_TEAL = 0xFF26D0A8.toInt()
         private const val COLOR_ACCENT_TEAL_DIM = 0x8026D0A8.toInt()
         private const val COLOR_ACCENT_INDIGO = 0xFF7B9CFF.toInt()
+        private const val COLOR_PINE_GREEN = 0xFF34A86B.toInt()
+        private const val COLOR_PINE_HERO_PILL_BG = 0xFF121C17.toInt()
+        private const val COLOR_PINE_ACTIVE_HERO_BG = 0xFF10281D.toInt()
+        private const val COLOR_PINE_BORDER = 0x8C34A86B.toInt()
+        private const val COLOR_CRANBERRY_RED = 0xFFD95353.toInt()
+        private const val COLOR_CRANBERRY_DIM = 0x8CD95353.toInt()
         private const val COLOR_AMBER = 0xFFFFB74D.toInt()
         private const val COLOR_AMBER_DIM = 0x66FFB74D
         private const val COLOR_TEXT_PRIMARY = 0xFFFFFFFF.toInt()

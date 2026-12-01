@@ -33,6 +33,7 @@ import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import hu.mlnlbrt.tintanaplo.wear.R
 import hu.mlnlbrt.tintanaplo.wear.auth.RemoteAuthStatus
+import hu.mlnlbrt.tintanaplo.wear.ui.theme.LocalWearChristmasMode
 import hu.mlnlbrt.tintanaplo.wear.ui.theme.TintaColors
 
 @Composable
@@ -41,6 +42,7 @@ fun WearLoginScreen(
     noticeMessage: String?,
     onStartPhoneLogin: () -> Unit,
 ) {
+    val christmas = LocalWearChristmasMode.current
     val isBusy = authStatus is RemoteAuthStatus.WaitingOnPhone ||
         authStatus is RemoteAuthStatus.SavingSession
 
@@ -51,11 +53,13 @@ fun WearLoginScreen(
         else -> noticeMessage?.takeIf { it.isNotBlank() } ?: "Nyisd meg a telefonod a csatlakozáshoz"
     }
 
+    val primaryAccent = TintaColors.primaryAccent(christmas)
     val subtitleColor = when {
         authStatus is RemoteAuthStatus.Error -> TintaColors.Crimson
         !noticeMessage.isNullOrBlank() && authStatus is RemoteAuthStatus.Idle -> TintaColors.Crimson
-        authStatus is RemoteAuthStatus.WaitingOnPhone -> TintaColors.AccentBlue
-        authStatus is RemoteAuthStatus.SavingSession -> TintaColors.AccentTeal
+        authStatus is RemoteAuthStatus.WaitingOnPhone -> primaryAccent
+        authStatus is RemoteAuthStatus.SavingSession ->
+            if (christmas) TintaColors.ChristmasCranberry else TintaColors.AccentTeal
         else -> TintaColors.TextSecondary
     }
 
@@ -116,7 +120,7 @@ fun WearLoginScreen(
                         }
                     },
                     colors = ChipDefaults.primaryChipColors(
-                        backgroundColor = TintaColors.AccentBlue,
+                        backgroundColor = primaryAccent,
                         contentColor = TintaColors.PureBlack,
                     ),
                 )

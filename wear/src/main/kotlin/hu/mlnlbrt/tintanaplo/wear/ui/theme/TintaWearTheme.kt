@@ -1,9 +1,13 @@
 package hu.mlnlbrt.tintanaplo.wear.ui.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.wear.compose.material.Colors
 import androidx.wear.compose.material.MaterialTheme
+
+val LocalWearChristmasMode = staticCompositionLocalOf { false }
 
 object TintaColors {
     val PureBlack = Color(0xFF000000)
@@ -26,6 +30,19 @@ object TintaColors {
     val AccentIndigoBorder = Color(0x8C7B9CFF)
     val AccentIndigoSoft = Color(0xFF151A30)
 
+    // Festive Christmas pine-green & cranberry-red palette
+    val ChristmasPineGreen = Color(0xFF34A86B)
+    val ChristmasPineDark = Color(0xFF2E8B57)
+    val ChristmasPineSurface = Color(0xFF121C17)
+    val ChristmasPineSurfaceAlt = Color(0xFF0E1612)
+    val ChristmasPineHeroSurface = Color(0xFF10281D)
+    val ChristmasPineBorder = Color(0x8C34A86B)
+    val ChristmasPineSubtleBorder = Color(0xFF1E2D24)
+
+    val ChristmasCranberry = Color(0xFFD95353)
+    val ChristmasCranberrySoft = Color(0xFF2A1417)
+    val ChristmasCranberryBorder = Color(0x8CD95353)
+
     val Amber = Color(0xFFFFB74D)
     val AmberSoft = Color(0xFF261D0D)
     val AmberBorder = Color(0x8CFFB74D)
@@ -43,6 +60,21 @@ object TintaColors {
     val TextPrimary = Color(0xFFFFFFFF)
     val TextSecondary = Color(0xFFA4B0C2)
     val TextMuted = Color(0xFF6B778A)
+
+    fun cardSurface(christmas: Boolean): Color =
+        if (christmas) ChristmasPineSurface else SmokedSurface
+
+    fun subtleBorder(christmas: Boolean): Color =
+        if (christmas) ChristmasPineSubtleBorder else SubtleBorder
+
+    fun pillBorder(christmas: Boolean): Color =
+        if (christmas) ChristmasPineBorder.copy(alpha = 0.45f) else PillBorder
+
+    fun primaryAccent(christmas: Boolean): Color =
+        if (christmas) ChristmasPineGreen else AccentBlue
+
+    fun secondaryAccent(christmas: Boolean): Color =
+        if (christmas) ChristmasCranberry else AccentIndigo
 }
 
 private val TintaWearColors = Colors(
@@ -61,10 +93,31 @@ private val TintaWearColors = Colors(
     onError = TintaColors.PureBlack,
 )
 
+private val TintaChristmasWearColors = Colors(
+    primary = TintaColors.ChristmasPineGreen,
+    primaryVariant = TintaColors.ChristmasPineDark,
+    secondary = TintaColors.ChristmasCranberry,
+    secondaryVariant = TintaColors.ChristmasCranberry,
+    background = TintaColors.PureBlack,
+    surface = TintaColors.ChristmasPineSurface,
+    error = TintaColors.ChristmasCranberry,
+    onPrimary = TintaColors.PureBlack,
+    onSecondary = TintaColors.TextPrimary,
+    onBackground = TintaColors.TextPrimary,
+    onSurface = TintaColors.TextPrimary,
+    onSurfaceVariant = TintaColors.TextSecondary,
+    onError = TintaColors.PureBlack,
+)
+
 @Composable
-fun TintaWearTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colors = TintaWearColors,
-        content = content,
-    )
+fun TintaWearTheme(
+    christmasModeEnabled: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalWearChristmasMode provides christmasModeEnabled) {
+        MaterialTheme(
+            colors = if (christmasModeEnabled) TintaChristmasWearColors else TintaWearColors,
+            content = content,
+        )
+    }
 }

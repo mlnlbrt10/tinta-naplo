@@ -258,7 +258,7 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
           16,
           adaptiveAppBarTopPadding(context),
           16,
-          36,
+          28 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
           _buildHeroIdentityCard(theme, scheme).staggeredEntrance(0),
@@ -279,7 +279,7 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
                     enabled: _currentPrefs.uwuModeEnabled,
                   ),
                   textAlign: TextAlign.center,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11,
@@ -411,10 +411,18 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
                 color: scheme.primary,
               ),
               const SizedBox(width: 8),
-              Text(
-                uwu(isIOSPlatform ? 'Forráskód' : 'Frissítések és Forráskód'),
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
+              Expanded(
+                child: Text(
+                  uwu(
+                    isIOSPlatform
+                        ? 'Forráskód és Névjegy'
+                        : 'Frissítések és Forráskód',
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ],
@@ -572,12 +580,6 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
               uwu('Adatvédelmi tájékoztató'),
               style: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w700,
-              ),
-            ),
-            subtitle: Text(
-              uwu('Adatvédelem és jogi nyilatkozat'),
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: scheme.onSurface.withValues(alpha: 0.62),
               ),
             ),
             trailing: Icon(
