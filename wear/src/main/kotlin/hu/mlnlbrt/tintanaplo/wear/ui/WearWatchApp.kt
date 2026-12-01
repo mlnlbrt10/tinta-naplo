@@ -91,6 +91,7 @@ import hu.mlnlbrt.tintanaplo.wear.data.TimetablePhase
 import hu.mlnlbrt.tintanaplo.wear.data.TimetableStatus
 import hu.mlnlbrt.tintanaplo.wear.data.TimetableStatusEvaluator
 import hu.mlnlbrt.tintanaplo.wear.data.TokenExpiredException
+import hu.mlnlbrt.tintanaplo.wear.data.WearPrefsStore
 import hu.mlnlbrt.tintanaplo.wear.sync.KretaSyncScheduler
 import hu.mlnlbrt.tintanaplo.wear.sync.KretaSyncWorker
 import hu.mlnlbrt.tintanaplo.wear.ui.theme.TintaColors
@@ -242,9 +243,17 @@ private fun WearThreePageWatchUi(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val pagerState = rememberPagerState(pageCount = { 3 })
+    val wearPrefs by WearPrefsStore.prefs.collectAsState()
+    LaunchedEffect(Unit) {
+        WearPrefsStore.ensureLoaded(context)
+        withContext(Dispatchers.IO) {
+            WearPrefsStore.pullInitialPrefsFromDataLayer(context)
+        }
+    }
+    val pagerState = rememberPagerState(pageCount = { 4 })
     val timetableListState = rememberScalingLazyListState(initialCenterItemIndex = 0)
     val gradesExamsListState = rememberScalingLazyListState(initialCenterItemIndex = 0)
+    val settingsListState = rememberScalingLazyListState(initialCenterItemIndex = 0)
 
     val accountKey = remember(session.instituteCode, session.userName) {
         SecureTokenStorage.accountKeyFor(session)
@@ -428,10 +437,16 @@ private fun WearThreePageWatchUi(
     )
     val pageIndicatorState = remember(pagerState) {
         object : PageIndicatorState {
-            override val pageCount: Int get() = 3
+            override val pageCount: Int get() = 4
             override val selectedPage: Int get() = pagerState.currentPage
             override val pageOffset: Float get() = pagerState.currentPageOffsetFraction
         }
+    }
+
+    val indicatorSelectedColor = if (wearPrefs.christmasModeEnabled) {
+        Color(0xFFE53935)
+    } else {
+        TintaColors.AccentBlue
     }
 
     Scaffold(
@@ -444,10 +459,10 @@ private fun WearThreePageWatchUi(
         },
         positionIndicator = {
             if (showSecondaryOverlay) {
-                val activeListState = if (pagerState.currentPage >= 2) {
-                    gradesExamsListState
-                } else {
-                    timetableListState
+                val activeListState = when (pagerState.currentPage) {
+                    1 -> timetableListState
+                    2 -> gradesExamsListState
+                    else -> settingsListState
                 }
                 PositionIndicator(
                     scalingLazyListState = activeListState,
@@ -458,7 +473,7 @@ private fun WearThreePageWatchUi(
         pageIndicator = {
             HorizontalPageIndicator(
                 pageIndicatorState = pageIndicatorState,
-                selectedColor = TintaColors.AccentBlue,
+                selectedColor = indicatorSelectedColor,
                 unselectedColor = TintaColors.PillBorder,
                 indicatorSize = 4.5.dp,
                 spacing = 4.dp,
@@ -513,11 +528,26 @@ private fun WearThreePageWatchUi(
                     modifier = pageModifier,
                 )
 
-                else -> GradesAndExamsPage(
+                2 -> GradesAndExamsPage(
                     listState = gradesExamsListState,
                     examRows = upcomingExamRows,
                     gradeRows = recentGradeRows,
                     isLoadingInitial = !hasLoadedOnce && isSyncing,
+                    modifier = pageModifier,
+                )
+
+                else -> WearSettingsAndProfilePage(
+                    listState = settingsListState,
+                    session = session,
+                    wearPrefs = wearPrefs,
+                    isSyncing = isSyncing,
+                    lastSyncedAtMs = lastForegroundSyncAtMs,
+                    onToggleChristmasMode = { enabled ->
+                        WearPrefsStore.setChristmasMode(context, enabled, syncToPhone = true)
+                    },
+                    onSelectAppIcon = { iconId ->
+                        WearPrefsStore.setAppIcon(context, iconId)
+                    },
                     modifier = pageModifier,
                 )
             }
@@ -1616,5 +1646,216 @@ private fun StatusPillTag(label: String, fg: Color, bg: Color) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@OptIn(ExperimentalWearFoundationApi::class)
+@Composable
+private fun WearSettingsAndProfilePage(
+    listState: ScalingLazyListState,
+    session: StoredSession,
+    wearPrefs: WearPrefsStore.WearUiPrefs,
+    isSyncing: Boolean,
+    lastSyncedAtMs: Long,
+    onToggleChristmasMode: (Boolean) -> Unit,
+    onSelectAppIcon: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val studentDisplay = session.studentName?.takeIf { it.isNotBlank() }
+        ?: session.userName?.takeIf { it.isNotBlank() }
+        ?: "Tanuló"
+    val schoolDisplay = session.instituteName?.takeIf { it.isNotBlank() }
+        ?: session.instituteCode
+    val syncLabel = when {
+        isSyncing -> "Szinkronizálás..."
+        lastSyncedAtMs > 0L -> "Szinkronizálva"
+        else -> "Offline cache aktív"
+    }
+    val festiveRed = Color(0xFFE53935)
+    val festiveGreen = Color(0xFF2E7D32)
+    val accentColor = if (wearPrefs.christmasModeEnabled) festiveRed else TintaColors.AccentBlue
+
+    val iconOptions = remember {
+        listOf(
+            "default" to "Alap Tinta",
+            "icon_christmas_lights" to "Fényfüzér",
+            "icon_christmas_cookies_oled" to "Süti (OLED)",
+            "icon_christmas_cookies_red" to "Süti (Piros)",
+        )
+    }
+
+    ScalingLazyColumn(
+        state = listState,
+        modifier = modifier
+            .fillMaxSize()
+            .requestFocusOnHierarchyActive(),
+        flingBehavior = ScalingLazyColumnDefaults.snapFlingBehavior(state = listState),
+        rotaryScrollableBehavior = RotaryScrollableDefaults.behavior(scrollableState = listState),
+        contentPadding = PaddingValues(top = 28.dp, bottom = 36.dp, start = 10.dp, end = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        item(key = "settings_header") {
+            Text(
+                text = if (wearPrefs.christmasModeEnabled) "❄ Profil és Beállítások" else "Profil és Beállítások",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = accentColor,
+                textAlign = TextAlign.Center,
+            )
+        }
+
+        item(key = "profile_info_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(LessonCardShape)
+                    .background(TintaColors.SmokedSurface)
+                    .border(
+                        1.dp,
+                        if (wearPrefs.christmasModeEnabled) festiveGreen.copy(alpha = 0.65f) else TintaColors.SubtleBorder,
+                        LessonCardShape,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = studentDisplay,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TintaColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = schoolDisplay,
+                    fontSize = 10.sp,
+                    color = TintaColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                StatusPillTag(
+                    label = syncLabel,
+                    fg = if (isSyncing) TintaColors.Amber else TintaColors.AccentTeal,
+                    bg = (if (isSyncing) TintaColors.Amber else TintaColors.AccentTeal).copy(alpha = 0.16f),
+                )
+            }
+        }
+
+        item(key = "christmas_toggle_card") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(LessonCardShape)
+                    .background(
+                        if (wearPrefs.christmasModeEnabled) {
+                            festiveRed.copy(alpha = 0.22f)
+                        } else {
+                            TintaColors.SmokedSurface
+                        },
+                    )
+                    .border(
+                        1.dp,
+                        if (wearPrefs.christmasModeEnabled) festiveRed.copy(alpha = 0.7f) else TintaColors.SubtleBorder,
+                        LessonCardShape,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleChristmasMode(!wearPrefs.christmasModeEnabled)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Karácsonyi mód",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TintaColors.TextPrimary,
+                    )
+                    Text(
+                        text = if (wearPrefs.christmasModeEnabled) "Bekapcsolva (szinkr.)" else "Kikapcsolva",
+                        fontSize = 9.5.sp,
+                        color = TintaColors.TextSecondary,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(width = 30.dp, height = 17.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (wearPrefs.christmasModeEnabled) festiveGreen else TintaColors.PillBorder,
+                        )
+                        .padding(2.dp),
+                    contentAlignment = if (wearPrefs.christmasModeEnabled) Alignment.CenterEnd else Alignment.CenterStart,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(13.dp)
+                            .clip(CircleShape)
+                            .background(Color.White),
+                    )
+                }
+            }
+        }
+
+        item(key = "icon_section_header") {
+            Text(
+                text = "App ikon",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TintaColors.TextSecondary,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+
+        items(iconOptions, key = { it.first }) { (id, label) ->
+            val selected = wearPrefs.appIconPreset == id
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(
+                        if (selected) accentColor.copy(alpha = 0.24f) else TintaColors.SmokedSurface,
+                    )
+                    .border(
+                        1.dp,
+                        if (selected) accentColor else TintaColors.SubtleBorder,
+                        CircleShape,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectAppIcon(id)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) TintaColors.TextPrimary else TintaColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (selected) {
+                    Text(
+                        text = "✓",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                    )
+                }
+            }
+        }
     }
 }

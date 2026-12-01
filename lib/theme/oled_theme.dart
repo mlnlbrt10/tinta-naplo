@@ -480,8 +480,8 @@ class OledTheme {
     Color(0xFF1565C0), // Classic Blue (4)
     Color(0xFF4DA3FF), // Sky Blue
     Color(0xFF7B1FA2), // Royal Purple
-    Color(0xFFF9A825), // Classic Amber (3)
-    Color(0xFFFFB300), // Gold
+    Color(0xFFD97706), // Classic Rich Amber (3)
+    Color(0xFFE08200), // Warm Amber
     Color(0xFFEF6C00), // Classic Orange (2)
     Color(0xFFFF5722), // Deep Orange
     Color(0xFFC62828), // Classic Red (1)
@@ -489,7 +489,7 @@ class OledTheme {
   ];
 
   /// Default color-coded grade badge color:
-  /// 5 = green, 4 = blue, 3 = amber, 2 = orange, 1 = red.
+  /// 5 = green, 4 = blue, 3 = rich amber (#D97706 for crisp white text), 2 = orange, 1 = red.
   static Color gradeColor(
     int? numericValue, [
     UserProfilePrefs? prefs,
@@ -503,7 +503,7 @@ class OledTheme {
       case 4:
         return const Color(0xFF1565C0);
       case 3:
-        return const Color(0xFFF9A825);
+        return const Color(0xFFD97706);
       case 2:
         return const Color(0xFFEF6C00);
       case 1:

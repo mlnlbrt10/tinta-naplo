@@ -30,6 +30,14 @@ class PhoneWearAuthListenerService : WearableListenerService() {
             return
         }
 
+        if (messageEvent.path == WearSessionBridge.WEAR_PATH_WATCH_PREFS) {
+            runCatching {
+                val enabled = String(messageEvent.data, StandardCharsets.UTF_8).trim() == "1"
+                WearSessionBridge.notifyChristmasModeFromWatch(enabled)
+            }
+            return
+        }
+
         if (messageEvent.path != KretaSharedConfig.WEAR_MSG_REQUEST_AUTH) {
             super.onMessageReceived(messageEvent)
             return
@@ -62,6 +70,16 @@ class PhoneWearAuthListenerService : WearableListenerService() {
             for (event in dataEvents) {
                 if (event.type != DataEvent.TYPE_CHANGED) continue
                 val path = event.dataItem.uri.path ?: continue
+                if (path == WearSessionBridge.WEAR_PATH_WATCH_PREFS) {
+                    val dataMap = runCatching { DataMapItem.fromDataItem(event.dataItem).dataMap }.getOrNull()
+                        ?: continue
+                    if (dataMap.containsKey("christmas_mode_enabled")) {
+                        WearSessionBridge.notifyChristmasModeFromWatch(
+                            dataMap.getBoolean("christmas_mode_enabled", false),
+                        )
+                    }
+                    continue
+                }
                 if (path != WearSessionBridge.WEAR_PATH_WATCH_TOKEN_SYNC) continue
                 val dataMap = runCatching { DataMapItem.fromDataItem(event.dataItem).dataMap }.getOrNull()
                     ?: continue

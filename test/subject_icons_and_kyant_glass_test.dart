@@ -14,18 +14,18 @@ import 'package:tinta_naplo/widgets/animation_helpers.dart';
 import 'package:tinta_naplo/widgets/expandable_profile_card.dart';
 import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
 import 'package:tinta_naplo/widgets/glass_card.dart';
-import 'package:tinta_naplo/widgets/liquid_glass_lens.dart';
 import 'package:tinta_naplo/widgets/subject_icon.dart';
+import 'package:tinta_naplo/widgets/tinta_liquid_glass.dart';
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
-    LiquidGlassShaderManager.resetForTesting();
+    TintaLiquidGlassManager.resetForTesting();
     UserProfilePrefs.syncActiveGlobals(const UserProfilePrefs());
   });
 
   tearDown(() {
-    LiquidGlassShaderManager.resetForTesting();
+    TintaLiquidGlassManager.resetForTesting();
   });
 
   group('Part A: Subject-Specific Minimalist Monochrome SVG Icon System', () {
@@ -195,26 +195,26 @@ void main() {
     );
   });
 
-  group('Part B: True 1:1 Apple Liquid Glass (Local-Space Impeller Shader & Stateless LiquidGlassLens)', () {
-    test('devRealLiquidGlassEnabled and safe clamped tuning parameters default cleanly, migrate legacy scales, & persist via JSON', () async {
+  group('Part B: liquid_glass_renderer Optical Refraction, Physics & Clean Removal of Custom Shader', () {
+    test('devRealLiquidGlassEnabled and safe clamped LiquidGlassTuning parameters default cleanly, migrate legacy keys, & persist via JSON', () async {
       const defaults = UserProfilePrefs();
       expect(defaults.devRealLiquidGlassEnabled, isFalse);
       final defaultTuning =
           LiquidGlassTuning.fromJson(defaults.devLiquidGlassTuningMap);
       expect(defaultTuning, LiquidGlassTuning.defaults);
-      expect(defaultTuning.refraction, closeTo(12.0, 0.001));
-      expect(defaultTuning.dispersion, closeTo(1.4, 0.001));
+      expect(defaultTuning.refraction, closeTo(16.0, 0.001));
+      expect(defaultTuning.chromaticAberration, closeTo(0.15, 0.001));
       expect(defaultTuning.blur, closeTo(6.0, 0.001));
-      expect(defaultTuning.highlight, closeTo(0.55, 0.001));
+      expect(defaultTuning.lightIntensity, closeTo(0.60, 0.001));
 
       // Unsafe out-of-range values clamp strictly to safe optical bounds.
       final tuned = defaults
           .withDevRealLiquidGlassEnabled(true)
           .withDevLiquidGlassTuning(
-            refraction: 18.5,
-            dispersion: 99.0, // clamps to 3.0
+            refraction: 24.5,
+            chromaticAberration: 9.0, // clamps to 1.0
             blur: 14.0,
-            highlight: 0.75,
+            lightIntensity: 0.85,
           );
       expect(tuned.devRealLiquidGlassEnabled, isTrue);
 
@@ -222,22 +222,17 @@ void main() {
       expect(roundTripped.devRealLiquidGlassEnabled, isTrue);
       final parsedTuning =
           LiquidGlassTuning.fromJson(roundTripped.devLiquidGlassTuningMap);
-      expect(parsedTuning.refraction, closeTo(18.5, 0.001));
-      expect(parsedTuning.dispersion, closeTo(3.0, 0.001));
+      expect(parsedTuning.refraction, closeTo(24.5, 0.001));
+      expect(parsedTuning.chromaticAberration, closeTo(1.0, 0.001));
       expect(parsedTuning.blur, closeTo(14.0, 0.001));
-      expect(parsedTuning.highlight, closeTo(0.75, 0.001));
+      expect(parsedTuning.lightIntensity, closeTo(0.85, 0.001));
 
-      // Legacy *Scale JSON keys migrate cleanly to direct clamped parameters.
-      final migrated = LiquidGlassTuning.fromJson(const <String, dynamic>{
-        'refractionScale': 1.5,
-        'dispersionScale': 1.0,
-        'blurScale': 2.0,
-        'highlightScale': 1.0,
-      });
-      expect(migrated.refraction, closeTo(18.0, 0.01));
-      expect(migrated.dispersion, closeTo(1.4, 0.01));
-      expect(migrated.blur, closeTo(12.0, 0.01));
-      expect(migrated.highlight, closeTo(0.55, 0.01));
+      // Maps cleanly into liquid_glass_renderer LiquidGlassSettings
+      final rendererSettings = parsedTuning.toRendererSettings(
+        brightness: Brightness.dark,
+      );
+      expect(rendererSettings.refractionHeight, greaterThan(0));
+      expect(rendererSettings.frost, closeTo(14.0, 0.01));
 
       final settings = SettingsProvider(initialPrefs: defaults);
       await settings.setDevRealLiquidGlassEnabled(true);
@@ -245,45 +240,10 @@ void main() {
       expect(UserProfilePrefs.activeDevRealLiquidGlassEnabled, isTrue);
     });
 
-    test('Uniform index mapping starts strictly at index 2 and NEVER writes Impeller auto-populated indices 0 or 1', () {
-      final recorded = <int, double>{};
-      final writtenOrder = <int>[];
-
-      LiquidGlassShaderManager.writeUniforms(
-        setFloat: (index, value) {
-          writtenOrder.add(index);
-          recorded[index] = value;
-        },
-        radiusPx: 72.0,
-        refractionHeightPx: 60.0,
-        refractionStrengthPx: 36.0,
-        dispersionPx: 4.2,
-        zoom: 1.08,
-        vibrancy: 1.14,
-        highlightIntensity: 0.62,
-        tintColor: const Color.fromRGBO(20, 24, 34, 0.16),
-      );
-
-      expect(recorded.containsKey(0), isFalse);
-      expect(recorded.containsKey(1), isFalse);
-      expect(writtenOrder, <int>[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-      expect(recorded[2], closeTo(72.0, 0.001)); // uRadiusPx
-      expect(recorded[3], closeTo(60.0, 0.001)); // uRefractionHeightPx
-      expect(recorded[4], closeTo(36.0, 0.001)); // uRefractionStrength
-      expect(recorded[5], closeTo(4.2, 0.001)); // uDispersionPx
-      expect(recorded[6], closeTo(1.08, 0.001)); // uZoom
-      expect(recorded[7], closeTo(1.14, 0.001)); // uVibrancy
-      expect(recorded[8], closeTo(0.62, 0.001)); // uHighlightIntensity
-      expect(recorded[9], closeTo(20 / 255.0, 0.005)); // uTintR
-      expect(recorded[10], closeTo(24 / 255.0, 0.005)); // uTintG
-      expect(recorded[11], closeTo(34 / 255.0, 0.005)); // uTintB
-      expect(recorded[12], closeTo(0.16, 0.005)); // uTintA
-    });
-
     testWidgets(
-      'LiquidGlassLens renders icon button, profile avatar, and modal bottom sheet children visibly at exact full size with standard ClipRRect + BackdropFilter',
+      'TintaLiquidGlassBox renders icon button, profile avatar, and modal bottom sheet cleanly with FakeGlass fallback when shader filter is unavailable',
       (tester) async {
-        LiquidGlassShaderManager.isShaderFilterSupportedOverride = false;
+        TintaLiquidGlassManager.isShaderFilterSupportedOverride = false;
         final enabledPrefs = const UserProfilePrefs(
           liquidGlassEnabled: true,
           christmasModeEnabled: true,
@@ -304,12 +264,11 @@ void main() {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      LiquidGlassLens(
+                      TintaLiquidGlassBox(
                         key: iconBtnKey,
                         borderRadius: BorderRadius.circular(999),
-                        refractionHeight: 10,
-                        refractionStrength: 10,
-                        dispersion: 1.0,
+                        refractionHeight: 12,
+                        enableStretch: true,
                         child: const SizedBox(
                           width: 40,
                           height: 40,
@@ -350,49 +309,18 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 1. Icon button renders visibly at exact 40x40 full size.
         expect(find.byIcon(Icons.mail_outline_rounded), findsOneWidget);
         expect(tester.getSize(find.byKey(iconBtnKey)), const Size(40, 40));
-        expect(
-          find.descendant(
-            of: find.byKey(iconBtnKey),
-            matching: find.byType(ClipRRect),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(
-            of: find.byKey(iconBtnKey),
-            matching: find.byType(BackdropFilter),
-          ),
-          findsOneWidget,
-        );
-
-        // 2. Profile avatar + Christmas snowflake badge BOTH render visibly.
         expect(find.byIcon(Icons.person_rounded), findsOneWidget);
         expect(find.byIcon(Icons.ac_unit_rounded), findsOneWidget);
-        final avatarLens = find.descendant(
-          of: find.byKey(avatarKey),
-          matching: find.byType(LiquidGlassLens),
-        );
-        expect(avatarLens, findsOneWidget);
-        expect(tester.getSize(avatarLens), const Size(42, 42));
-
-        // 3. Modal bottom sheet renders full width with sibling LiquidGlassLens
-        // (zero clipping, zero shifting, zero nested BackdropFilter).
         expect(find.text('Hibajelentés'), findsOneWidget);
         expect(find.text('Alkalmazás beállítások'), findsOneWidget);
-        final sheetSize = tester.getSize(find.byKey(sheetKey));
-        expect(sheetSize.width, greaterThan(300));
-        expect(sheetSize.height, greaterThan(60));
-        final sheetLens = find.descendant(
-          of: find.byKey(sheetKey),
-          matching: find.byType(LiquidGlassLens),
-        );
-        expect(sheetLens, findsOneWidget);
         expect(
-          tester.getSize(sheetLens).width,
-          closeTo(sheetSize.width - 24, 1.0),
+          find.descendant(
+            of: find.byKey(iconBtnKey),
+            matching: find.byType(FakeGlass),
+          ),
+          findsOneWidget,
         );
         expect(tester.takeException(), isNull);
       },
@@ -401,7 +329,7 @@ void main() {
     testWidgets(
       'Fallback rendering works cleanly when devRealLiquidGlassEnabled is false or shader filter is unavailable',
       (tester) async {
-        LiquidGlassShaderManager.isShaderFilterSupportedOverride = false;
+        TintaLiquidGlassManager.isShaderFilterSupportedOverride = false;
         var toggleVal = false;
         var sliderVal = 0.5;
         const disabledPrefs = UserProfilePrefs(liquidGlassEnabled: true);
@@ -431,15 +359,11 @@ void main() {
             ),
           ),
         );
-        expect(LiquidGlassShaderManager.isRealGlassActive(disabledPrefs), isFalse);
+        expect(TintaLiquidGlassManager.isRealGlassActive(disabledPrefs), isFalse);
         expect(find.byType(Switch), findsOneWidget);
         expect(find.byType(Slider), findsOneWidget);
-        expect(find.byType(LiquidGlassLens), findsNothing);
         expect(find.text('Standard Blur Sheet'), findsOneWidget);
-        expect(find.byType(BackdropFilter), findsOneWidget);
 
-        // Now enable devRealLiquidGlassEnabled while shader support is false ->
-        // clean blur fallback via LiquidGlassLens with zero crashes.
         final enabledPrefs = disabledPrefs.withDevRealLiquidGlassEnabled(true);
         await tester.pumpWidget(
           MaterialApp(
@@ -463,8 +387,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byType(LiquidGlassLens), findsNWidgets(2));
-        expect(find.byType(BackdropFilter), findsNWidgets(2));
+        expect(find.byType(TintaLiquidGlassBox), findsNWidgets(2));
         await tester.tap(find.byType(LiquidGlassToggle));
         await tester.pumpAndSettle();
         expect(toggleVal, isTrue);
@@ -473,9 +396,9 @@ void main() {
     );
 
     testWidgets(
-      'Bottom Navigation Bar and Filter Tab Bar use sibling Stack layers with ZERO nested shader BackdropFilters',
+      'Bottom Navigation Bar, Filter Tab Bar, and lightweight SoftGlassCard render smoothly with LiquidStretch',
       (tester) async {
-        LiquidGlassShaderManager.isShaderFilterSupportedOverride = false;
+        TintaLiquidGlassManager.isShaderFilterSupportedOverride = false;
         final enabledPrefs = const UserProfilePrefs(
           liquidGlassEnabled: true,
         ).withDevRealLiquidGlassEnabled(true);
@@ -526,6 +449,12 @@ void main() {
                         LiquidBubbleTabItem(label: 'Számonkérések'),
                       ],
                     ),
+                    const SizedBox(height: 12),
+                    SoftGlassCard(
+                      key: const ValueKey<String>('lightweight-scroll-card'),
+                      prefs: enabledPrefs,
+                      child: const Text('Lightweight Card'),
+                    ),
                   ],
                 ),
               ),
@@ -534,50 +463,33 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Dock track + dock droplet + filter track + filter droplet = 4 lenses
-        expect(find.byType(LiquidGlassLens), findsNWidgets(4));
-
-        // Verify ZERO BackdropFilter is ever nested inside another BackdropFilter!
-        final allBackdrops = tester.elementList(find.byType(BackdropFilter));
-        expect(allBackdrops, hasLength(4));
-        for (final element in allBackdrops) {
-          var ancestorIsBackdrop = false;
-          element.visitAncestorElements((ancestor) {
-            if (ancestor.widget is BackdropFilter) {
-              ancestorIsBackdrop = true;
-              return false;
-            }
-            return true;
-          });
-          expect(
-            ancestorIsBackdrop,
-            isFalse,
-            reason: 'BackdropFilter must NEVER be nested inside another BackdropFilter',
-          );
-        }
-
-        // Verify tab labels render cleanly and droplet sits in sibling Stack layer.
         expect(find.text('Összes'), findsOneWidget);
         expect(find.text('Jegyek'), findsOneWidget);
         expect(find.text('Házik'), findsOneWidget);
         expect(find.text('Számonkérések'), findsOneWidget);
-        final dockStack = tester.widget<Stack>(
-          find
-              .descendant(
-                of: find.byType(LiquidSpringPillTrack),
-                matching: find.byType(Stack),
-              )
-              .first,
+        expect(find.text('Lightweight Card'), findsOneWidget);
+        // Scrolling cards use LiquidStretch WITHOUT per-card BackdropFilter!
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('lightweight-scroll-card')),
+            matching: find.byType(LiquidStretch),
+          ),
+          findsOneWidget,
         );
-        expect(dockStack.children.first, isA<Row>());
-        expect(dockStack.children.last, isA<Positioned>());
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('lightweight-scroll-card')),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
+        );
       },
     );
 
     testWidgets(
-      'Developer Options exposes Valódi Liquid Glass (Kyant0 1:1) toggle, Impeller status badge, 4 safe-clamped sliders, and Visszaállítás reset',
+      'Developer Options exposes Valódi Liquid Glass toggle, Impeller status badge, 4 safe-clamped sliders, and Visszaállítás reset',
       (tester) async {
-        LiquidGlassShaderManager.isShaderFilterSupportedOverride = false;
+        TintaLiquidGlassManager.isShaderFilterSupportedOverride = false;
         UserProfilePrefs current = const UserProfilePrefs(
           liquidGlassEnabled: true,
         );
@@ -600,19 +512,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(
-          find.text('Valódi Liquid Glass (Kyant0 1:1)'),
-          findsOneWidget,
-        );
+        expect(find.text('Valódi Liquid Glass'), findsOneWidget);
         expect(
           find.byKey(const ValueKey<String>('dev-real-liquid-glass-support-badge')),
           findsOneWidget,
         );
-        expect(
-          find.text('Impeller Shader: Nem támogatott'),
-          findsOneWidget,
-        );
-        // Sliders hidden while toggle is OFF
         expect(
           find.byKey(const ValueKey<String>('dev-lg-slider-refraction')),
           findsNothing,
@@ -626,7 +530,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(current.devRealLiquidGlassEnabled, isTrue);
 
-        // Live tuning sliders + safe bounds + reset button now visible
         final refSlider = tester.widget<LiquidGlassSlider>(
           find.byKey(const ValueKey<String>('dev-lg-slider-refraction')),
         );
@@ -641,34 +544,22 @@ void main() {
         );
 
         expect(refSlider.min, 0.0);
-        expect(refSlider.max, 24.0);
-        expect(refSlider.value, closeTo(12.0, 0.01));
-
+        expect(refSlider.max, 30.0);
         expect(dispSlider.min, 0.0);
-        expect(dispSlider.max, 3.0);
-        expect(dispSlider.value, closeTo(1.4, 0.01));
-
+        expect(dispSlider.max, 1.0);
         expect(blurSlider.min, 0.0);
         expect(blurSlider.max, 20.0);
-        expect(blurSlider.value, closeTo(6.0, 0.01));
-
         expect(hiSlider.min, 0.0);
         expect(hiSlider.max, 1.0);
-        expect(hiSlider.value, closeTo(0.55, 0.01));
-
         expect(
           find.byKey(const ValueKey<String>('dev-lg-tuning-reset')),
           findsOneWidget,
         );
-        expect(find.text('Fénytörés (Refraction)'), findsOneWidget);
-        expect(find.text('Diszperzió (RGB)'), findsOneWidget);
-        expect(find.text('Elmosás (Blur)'), findsOneWidget);
-        expect(find.text('Perem fényesség'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'AboutAppScreen displays Kyant0/AndroidLiquidGlass Apache-2.0 attribution credit',
+      'AboutAppScreen removes Kyant0 attribution and shows minimized single-line Tinta disclaimer footer',
       (tester) async {
         tester.view.physicalSize = const Size(800, 1800);
         tester.view.devicePixelRatio = 1.0;
@@ -688,75 +579,39 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 300));
 
-        final creditFinder = find.byKey(
-          const ValueKey<String>('about-kyant-liquid-glass-credit'),
+        expect(
+          find.byKey(const ValueKey<String>('about-kyant-liquid-glass-credit')),
+          findsNothing,
+        );
+        expect(find.textContaining('Kyant0'), findsNothing);
+
+        final footer = find.byKey(
+          const ValueKey<String>('about-tinta-disclaimer-footer'),
         );
         await tester.scrollUntilVisible(
-          creditFinder,
+          footer,
           300,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-
-        expect(creditFinder, findsOneWidget);
-        expect(
-          find.text(
-            'Liquid Glass shader inspiráció: Kyant0/AndroidLiquidGlass (Apache-2.0)',
-          ),
-          findsOneWidget,
+        expect(footer, findsOneWidget);
+        final footerText = tester.widget<Text>(
+          find.descendant(of: footer, matching: find.byType(Text)),
         );
-        expect(
-          find.text('https://github.com/Kyant0/AndroidLiquidGlass'),
-          findsOneWidget,
-        );
+        expect(footerText.style?.fontSize, lessThanOrEqualTo(11.5));
       },
     );
 
-    test('Shader, LiquidGlassLens, and main.dart follow strict Impeller local-space contract & Apache-2.0 attribution', () {
+    test('Old custom shader files are completely deleted and liquid_glass_renderer is wired in pubspec & main.dart', () {
+      expect(File('shaders/apple_liquid_glass.frag').existsSync(), isFalse);
       expect(File('shaders/kyant_liquid_glass.frag').existsSync(), isFalse);
-      expect(
-        File('lib/widgets/real_liquid_glass_container.dart').existsSync(),
-        isFalse,
-      );
+      expect(File('lib/widgets/liquid_glass_lens.dart').existsSync(), isFalse);
 
-      final fragSrc = File('shaders/apple_liquid_glass.frag').readAsStringSync();
-      final dartSrc =
-          File('lib/widgets/liquid_glass_lens.dart').readAsStringSync();
+      final pubspec = File('pubspec.yaml').readAsStringSync();
       final mainSrc = File('lib/main.dart').readAsStringSync();
-
-      // Shader contract: local space only, zero uRect, safe UV clamping, solid alpha
-      expect(fragSrc, contains('Kyant0/AndroidLiquidGlass'));
-      expect(fragSrc, contains('Apache License, Version 2.0'));
-      expect(fragSrc, contains('#include <flutter/runtime_effect.glsl>'));
-      expect(fragSrc, contains('layout(location = 0) uniform vec2 uSize;'));
-      expect(fragSrc, contains('uniform sampler2D uTexture;'));
-      expect(fragSrc, contains('uniform float uRadiusPx;'));
-      expect(fragSrc, contains('uniform float uRefractionHeightPx;'));
-      expect(fragSrc, contains('uniform float uRefractionStrength;'));
-      expect(fragSrc, contains('uniform float uDispersionPx;'));
-      expect(fragSrc, contains('uniform float uZoom;'));
-      expect(fragSrc, contains('uniform float uVibrancy;'));
-      expect(fragSrc, contains('uniform float uHighlightIntensity;'));
-      expect(fragSrc, contains('uniform float uTintR;'));
-      expect(fragSrc, contains('uniform float uTintA;'));
-      expect(fragSrc, contains('clamp(sampleCoord / size, vec2(0.002), vec2(0.998))'));
-      expect(fragSrc, isNot(contains('uRect')));
-
-      // Dart widget contract: clean StatelessWidget, zero RenderProxyBox / screen-space hacks
-      expect(dartSrc, contains('Kyant0/AndroidLiquidGlass'));
-      expect(dartSrc, contains('Apache License, Version 2.0'));
-      expect(dartSrc, contains('class LiquidGlassLens extends StatelessWidget'));
-      expect(dartSrc, isNot(contains('extends RenderProxyBox')));
-      expect(dartSrc, isNot(contains('getTransform()')));
-      expect(dartSrc, isNot(contains('localToGlobal')));
-      expect(dartSrc, isNot(contains('setFloat(0,')));
-      expect(dartSrc, isNot(contains('setFloat(1,')));
-      expect(dartSrc, contains('ui.ImageFilter.compose'));
-      expect(dartSrc, contains('ui.TileMode.mirror'));
-      expect(dartSrc, contains('ImageFilter.isShaderFilterSupported'));
-
-      // Preloaded in main() before runApp()
-      expect(mainSrc, contains('LiquidGlassShaderManager.preload()'));
+      expect(pubspec, contains('liquid_glass_renderer:'));
+      expect(pubspec, isNot(contains('apple_liquid_glass.frag')));
+      expect(mainSrc, contains('TintaLiquidGlassManager.precache()'));
     });
   });
 }

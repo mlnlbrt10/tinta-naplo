@@ -2983,6 +2983,10 @@ class MoreScreen extends StatefulWidget {
   /// shown; otherwise the non-settings view shows only absences (Hiányzások tab).
   final bool messagesOnly;
 
+  /// Optional message UID from notification deep-linking; when provided,
+  /// automatically opens that message's detail modal once available.
+  final String? initialMessageUid;
+
   /// Notified whenever the message list changes (refresh, read state).
   final ValueChanged<List<KretaMessage>>? onMessagesChanged;
 
@@ -3004,6 +3008,7 @@ class MoreScreen extends StatefulWidget {
     required this.onLogout,
     this.settingsOnly = false,
     this.messagesOnly = false,
+    this.initialMessageUid,
     this.onMessagesChanged,
     this.isActiveTab = true,
     this.wearSyncService,
@@ -3119,9 +3124,30 @@ class _MoreScreenState extends State<MoreScreen>
         (widget.messagesOnly || (_omissions.isEmpty && _messages.isEmpty))) {
       _refreshModules();
     }
+    if (widget.messagesOnly &&
+        (widget.initialMessageUid?.trim().isNotEmpty ?? false)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _tryOpenInitialMessageDeepLink();
+      });
+    }
     if (!widget.settingsOnly && !widget.messagesOnly) {
       _seedAttendanceDenominatorsSynchronously();
       unawaited(_hydrateReferenceLessonsForAttendance());
+    }
+  }
+
+  bool _initialMessageDeepLinkOpened = false;
+
+  void _tryOpenInitialMessageDeepLink() {
+    if (_initialMessageDeepLinkOpened) return;
+    final targetId = widget.initialMessageUid?.trim() ?? '';
+    if (targetId.isEmpty) return;
+    for (final m in _messages) {
+      if (m.uid.trim() == targetId) {
+        _initialMessageDeepLinkOpened = true;
+        _openMessageDetailModal(m);
+        return;
+      }
     }
   }
 
@@ -3702,6 +3728,7 @@ class _MoreScreenState extends State<MoreScreen>
           });
           widget.onMessagesChanged?.call(List<KretaMessage>.of(_messages));
         }
+        _tryOpenInitialMessageDeepLink();
         unawaited(
           KretaNotificationService.instance
               .processOmissionsAndMessagesDiff(
@@ -3733,6 +3760,7 @@ class _MoreScreenState extends State<MoreScreen>
         if (messagesChanged) {
           widget.onMessagesChanged?.call(List<KretaMessage>.of(_messages));
         }
+        _tryOpenInitialMessageDeepLink();
       }
       unawaited(
         KretaNotificationService.instance
@@ -3763,12 +3791,11 @@ class _MoreScreenState extends State<MoreScreen>
     if (!base.isClassicAppIcon &&
         base.christmasModeEnabled &&
         (nextIcon == 'default' ||
-            nextIcon == 'christmas' ||
-            nextIcon == 'icon_christmas' ||
-            nextIcon == 'icon_christmas_oled')) {
+            nextIcon == 'icon_christmas_lights' ||
+            nextIcon == 'icon_christmas_cookies_oled')) {
       nextIcon = style == AppThemeStyle.oledPureBlack
-          ? 'icon_christmas_oled'
-          : 'icon_christmas';
+          ? 'icon_christmas_cookies_oled'
+          : 'icon_christmas_lights';
     }
     var next = base.copyWith(
       themeStyle: style,
@@ -6405,6 +6432,10 @@ class _MoreScreenState extends State<MoreScreen>
         isDemo ? DemoDataService.instance.buildDemoStudent() : widget.student;
     final displaySession =
         isDemo ? DemoDataService.instance.buildDemoSession() : widget.session;
+    final settings = AppProvidersScope.maybeOf(subCtx)?.settings;
+    final savedAccounts = settings?.savedAccounts ?? const <SavedKretaAccount>[];
+    final currentAccountKey =
+        TokenStorageService.accountKeyForSession(widget.session);
     return [
       _buildRow(
         scheme,
@@ -6456,6 +6487,131 @@ class _MoreScreenState extends State<MoreScreen>
             enabled: activePrefs.uwuModeEnabled,
           ),
         ),
+      if (!isDemo && settings != null) ...[
+        const SizedBox(height: 14),
+        Text(
+          uwuLabel(
+            'Mentett KRÉTA fiókok (${savedAccounts.length})',
+            enabled: activePrefs.uwuModeEnabled,
+          ),
+          style: Theme.of(subCtx).textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: scheme.onSurface.withValues(alpha: 0.78),
+              ),
+        ),
+        const SizedBox(height: 8),
+        for (final acc in savedAccounts) ...[
+          Builder(
+            builder: (ctx) {
+              final isCurrent = acc.accountKey == currentAccountKey;
+              final title = (acc.studentName?.trim().isNotEmpty == true)
+                  ? acc.studentName!.trim()
+                  : (acc.session.userName?.trim().isNotEmpty == true
+                      ? acc.session.userName!.trim()
+                      : acc.session.instituteCode);
+              final subtitle = (acc.instituteName?.trim().isNotEmpty == true)
+                  ? acc.instituteName!.trim()
+                  : acc.session.instituteCode;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: isCurrent
+                      ? scheme.primary.withValues(alpha: 0.12)
+                      : scheme.onSurface.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isCurrent
+                        ? scheme.primary.withValues(alpha: 0.35)
+                        : scheme.outline.withValues(alpha: 0.16),
+                  ),
+                ),
+                child: ListTile(
+                  key: ValueKey<String>(
+                    'more-account-tile-${acc.accountKey}',
+                  ),
+                  dense: true,
+                  leading: CircleAvatar(
+                    radius: 17,
+                    backgroundColor: isCurrent
+                        ? scheme.primary
+                        : scheme.onSurface.withValues(alpha: 0.12),
+                    child: Text(
+                      title.isNotEmpty
+                          ? title.characters.first.toUpperCase()
+                          : '?',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        color: isCurrent ? Colors.white : scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  title: Text(
+                    uwuLabel(title, enabled: activePrefs.uwuModeEnabled),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  subtitle: Text(
+                    uwuLabel(subtitle, enabled: activePrefs.uwuModeEnabled),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: isCurrent
+                      ? Icon(
+                          Icons.check_circle_rounded,
+                          color: scheme.primary,
+                          size: 20,
+                        )
+                      : IconButton(
+                          key: ValueKey<String>(
+                            'more-remove-account-${acc.accountKey}',
+                          ),
+                          tooltip: uwu('Fiók eltávolítása'),
+                          icon: Icon(
+                            Icons.delete_outline_rounded,
+                            color: scheme.error,
+                            size: 20,
+                          ),
+                          onPressed: settings.onRemoveAccount == null
+                              ? null
+                              : () async {
+                                  HapticFeedback.lightImpact();
+                                  await settings.onRemoveAccount!(
+                                    acc.accountKey,
+                                  );
+                                },
+                        ),
+                  onTap: isCurrent || settings.onSwitchAccount == null
+                      ? null
+                      : () async {
+                          HapticFeedback.selectionClick();
+                          await settings.onSwitchAccount!(acc.accountKey);
+                        },
+                ),
+              );
+            },
+          ),
+        ],
+        if (settings.onAddAccount != null)
+          OutlinedButton.icon(
+            key: const ValueKey<String>('more-add-account-btn'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              shape: RoundedRectangleBorder(
+                borderRadius: OledTheme.cardRadius,
+              ),
+            ),
+            onPressed: () async {
+              HapticFeedback.selectionClick();
+              await settings.onAddAccount!();
+            },
+            icon: const Icon(Icons.person_add_alt_1_rounded),
+            label: Text(
+              uwu('+ Fiók hozzáadása'),
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+      ],
       const SizedBox(height: 12),
       FilledButton.icon(
         style: FilledButton.styleFrom(
@@ -6468,21 +6624,30 @@ class _MoreScreenState extends State<MoreScreen>
         ),
         onPressed: () async {
           final rootNav = Navigator.of(context, rootNavigator: true);
+          final hadOtherAccounts = savedAccounts.length > 1;
           try {
             await TokenStorageService.recordLogoutReason(
               caller: 'MoreScreen.logoutButton',
               reason: 'Felhasználó által indított kijelentkezés',
             );
-            await TokenStorageService.setPreviousLoginMarker(false);
+            if (!hadOtherAccounts) {
+              await TokenStorageService.setPreviousLoginMarker(false);
+            }
             await Future.sync(widget.onLogout);
           } catch (_) {}
-          if (rootNav.mounted) {
+          final stillHasAccounts =
+              (settings?.savedAccounts.isNotEmpty ?? false);
+          if (rootNav.mounted && !stillHasAccounts) {
             rootNav.pushNamedAndRemoveUntil('/login', (route) => false);
           }
         },
         icon: const Icon(Icons.logout_rounded),
         label: Text(
-          uwu('Kijelentkezés (beállítások megtartásával)'),
+          uwu(
+            savedAccounts.length > 1
+                ? 'Aktív fiók kijelentkeztetése'
+                : 'Kijelentkezés (beállítások megtartásával)',
+          ),
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -6495,16 +6660,12 @@ class _MoreScreenState extends State<MoreScreen>
     final scheme = theme.colorScheme;
     final resolvedIcon = AppIconPresetInfo.resolve(activePrefs);
     final isClassicIcon = resolvedIcon.id == 'classic';
-    final isChristmasIcon = resolvedIcon.id == 'icon_christmas';
-    final isChristmasOledIcon = resolvedIcon.id == 'icon_christmas_oled';
     final isChristmasCookiesOledIcon =
         resolvedIcon.id == 'icon_christmas_cookies_oled';
     final isChristmasCookiesRedIcon =
         resolvedIcon.id == 'icon_christmas_cookies_red';
     final isChristmasLightsIcon = resolvedIcon.id == 'icon_christmas_lights';
     final isDefaultIcon = !isClassicIcon &&
-        !isChristmasIcon &&
-        !isChristmasOledIcon &&
         !isChristmasCookiesOledIcon &&
         !isChristmasCookiesRedIcon &&
         !isChristmasLightsIcon;
@@ -8368,42 +8529,6 @@ class _MoreScreenState extends State<MoreScreen>
                     enabled: activePrefs.uwuModeEnabled,
                   ),
                   selected: isChristmasCookiesRedIcon,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: buildIconOptionCard(
-                  presetKey: 'icon_christmas',
-                  assetPath: AppIconPresetInfo.christmasIconAsset,
-                  title: uwuLabel(
-                    'Karácsonyi',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  subtitle: uwuLabel(
-                    'Ünnepi fenyőzöld',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  selected: isChristmasIcon,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: buildIconOptionCard(
-                  presetKey: 'icon_christmas_oled',
-                  assetPath: AppIconPresetInfo.christmasOledIconAsset,
-                  title: uwuLabel(
-                    'Karácsonyi OLED',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  subtitle: uwuLabel(
-                    'Ünnepi OLED fekete',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  selected: isChristmasOledIcon,
                 ),
               ),
               const SizedBox(width: 10),

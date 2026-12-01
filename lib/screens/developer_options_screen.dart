@@ -28,7 +28,7 @@ import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
-import '../widgets/liquid_glass_lens.dart';
+import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_toast.dart';
 
 /// Shared rounded icon bubble matching the Tinta Napló landing page aesthetic
@@ -186,6 +186,7 @@ class DeveloperOptionsMenuList extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final appearanceActive = prefs.uwuModeEnabled ||
+        prefs.devMommyModeEnabled ||
         prefs.customSkinEnabled ||
         prefs.fitymaModeEnabled;
 
@@ -559,17 +560,17 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
 
   void _updateTuning({
     double? refraction,
-    double? dispersion,
+    double? chromaticAberration,
     double? blur,
-    double? highlight,
+    double? lightIntensity,
   }) {
     final nextPrefs = prefs.withDevLiquidGlassTuning(
       refraction: refraction,
-      dispersion: dispersion,
+      chromaticAberration: chromaticAberration,
       blur: blur,
-      highlight: highlight,
+      lightIntensity: lightIntensity,
     );
-    LiquidGlassShaderManager.syncTuning(
+    TintaLiquidGlassManager.syncTuning(
       LiquidGlassTuning.fromJson(nextPrefs.devLiquidGlassTuningMap),
     );
     onPrefsChanged(nextPrefs);
@@ -629,7 +630,7 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isSupported = LiquidGlassShaderManager.isShaderSupported;
+    final isSupported = TintaLiquidGlassManager.isShaderSupported;
     final accent = isSupported ? const Color(0xFF38BDF8) : const Color(0xFFF59E0B);
     final fgAccent = OledTheme.semanticForeground(accent, theme.brightness);
     final tuning = LiquidGlassTuning.fromJson(prefs.devLiquidGlassTuningMap);
@@ -656,7 +657,7 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      uwu('Valódi Liquid Glass (Kyant0 1:1)'),
+                      uwu('Valódi Liquid Glass'),
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w800,
                         fontSize: 13.5,
@@ -665,7 +666,7 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       uwu(
-                        'Kísérleti több-lépcsős GPU fénytöréses üveg effekt (Impeller ImageFilter.compose + TileMode.mirror)',
+                        'Valódi Impeller fénytörés és rugalmas fizika (liquid_glass_renderer + FakeGlass fallback)',
                       ),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurface.withValues(alpha: 0.70),
@@ -684,13 +685,13 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
                 onChanged: (enabled) {
                   HapticFeedback.selectionClick();
                   if (enabled) {
-                    unawaited(LiquidGlassShaderManager.ensureLoaded());
+                    unawaited(TintaLiquidGlassManager.precache());
                   }
                   var next = prefs.withDevRealLiquidGlassEnabled(enabled);
                   if (enabled && !next.liquidGlassEnabled) {
                     next = next.copyWith(liquidGlassEnabled: true);
                   }
-                  LiquidGlassShaderManager.syncTuning(
+                  TintaLiquidGlassManager.syncTuning(
                     LiquidGlassTuning.fromJson(next.devLiquidGlassTuningMap),
                   );
                   onPrefsChanged(next);
@@ -698,7 +699,7 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
                     context,
                     uwu(
                       enabled
-                          ? 'Valódi Liquid Glass (Kyant0 1:1) engedélyezve'
+                          ? 'Valódi Liquid Glass engedélyezve'
                           : 'Valódi Liquid Glass kikapcsolva',
                     ),
                   );
@@ -742,7 +743,7 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
                       uwu(
                         isSupported
                             ? 'Impeller Shader: Aktív'
-                            : 'Impeller Shader: Nem támogatott',
+                            : 'FakeGlass Fallback (Impeller nem támogatott)',
                       ),
                       style: TextStyle(
                         fontSize: 11,
@@ -781,9 +782,11 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
                           HapticFeedback.selectionClick();
                           _updateTuning(
                             refraction: LiquidGlassTuning.defaultRefraction,
-                            dispersion: LiquidGlassTuning.defaultDispersion,
+                            chromaticAberration:
+                                LiquidGlassTuning.defaultChromaticAberration,
                             blur: LiquidGlassTuning.defaultBlur,
-                            highlight: LiquidGlassTuning.defaultHighlight,
+                            lightIntensity:
+                                LiquidGlassTuning.defaultLightIntensity,
                           );
                         },
                   style: TextButton.styleFrom(
@@ -808,31 +811,31 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
             _buildTuningSlider(
               context: context,
               sliderKey: const ValueKey<String>('dev-lg-slider-refraction'),
-              label: 'Fénytörés (Refraction)',
+              label: 'Thickness / Refraction',
               formattedValue: '${tuning.refraction.toStringAsFixed(1)} px',
               value: tuning.refraction,
               min: LiquidGlassTuning.minRefraction,
               max: LiquidGlassTuning.maxRefraction,
-              divisions: 48,
+              divisions: 60,
               onChanged: (v) => _updateTuning(refraction: v),
             ),
             const SizedBox(height: 4),
             _buildTuningSlider(
               context: context,
               sliderKey: const ValueKey<String>('dev-lg-slider-dispersion'),
-              label: 'Diszperzió (RGB)',
-              formattedValue: '${tuning.dispersion.toStringAsFixed(1)} px',
-              value: tuning.dispersion,
-              min: LiquidGlassTuning.minDispersion,
-              max: LiquidGlassTuning.maxDispersion,
-              divisions: 30,
-              onChanged: (v) => _updateTuning(dispersion: v),
+              label: 'Chromatic Aberration',
+              formattedValue: '${(tuning.chromaticAberration * 100).round()}%',
+              value: tuning.chromaticAberration,
+              min: LiquidGlassTuning.minChromaticAberration,
+              max: LiquidGlassTuning.maxChromaticAberration,
+              divisions: 20,
+              onChanged: (v) => _updateTuning(chromaticAberration: v),
             ),
             const SizedBox(height: 4),
             _buildTuningSlider(
               context: context,
               sliderKey: const ValueKey<String>('dev-lg-slider-blur'),
-              label: 'Elmosás (Blur)',
+              label: 'Blur',
               formattedValue: '${tuning.blur.toStringAsFixed(1)} σ',
               value: tuning.blur,
               min: LiquidGlassTuning.minBlur,
@@ -844,13 +847,13 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
             _buildTuningSlider(
               context: context,
               sliderKey: const ValueKey<String>('dev-lg-slider-highlight'),
-              label: 'Perem fényesség',
-              formattedValue: '${(tuning.highlight * 100).round()}%',
-              value: tuning.highlight,
-              min: LiquidGlassTuning.minHighlight,
-              max: LiquidGlassTuning.maxHighlight,
+              label: 'Light Intensity',
+              formattedValue: '${(tuning.lightIntensity * 100).round()}%',
+              value: tuning.lightIntensity,
+              min: LiquidGlassTuning.minLightIntensity,
+              max: LiquidGlassTuning.maxLightIntensity,
               divisions: 20,
-              onChanged: (v) => _updateTuning(highlight: v),
+              onChanged: (v) => _updateTuning(lightIntensity: v),
             ),
           ],
         ],
@@ -1030,6 +1033,7 @@ class DeveloperOptionsHubScreen extends StatelessWidget {
                 HapticFeedback.lightImpact();
                 final next = activePrefs
                     .withDemoMode(false)
+                    .withDevMommyModeEnabled(false)
                     .copyWith(
                       developerModeUnlocked: false,
                       uwuModeEnabled: false,
@@ -1340,7 +1344,50 @@ class _DeveloperAppearanceSubPageState
                   value: activePrefs.uwuModeEnabled,
                   onChanged: (val) {
                     HapticFeedback.mediumImpact();
-                    _update(activePrefs.copyWith(uwuModeEnabled: val));
+                    var next = activePrefs.copyWith(uwuModeEnabled: val);
+                    if (val && next.devMommyModeEnabled) {
+                      next = next.withDevMommyModeEnabled(false);
+                    }
+                    _update(next);
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Material(
+              color: const Color(0xFFE11D48).withValues(alpha: 0.14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+                side: BorderSide(
+                  color: const Color(0xFFE11D48).withValues(alpha: 0.45),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: SwitchListTile.adaptive(
+                  key: const ValueKey<String>('dev-mommy-mode-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: const Color(0xFFE11D48),
+                  title: const Text(
+                    'Mommy mód',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 15,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Dommy mommy dicséretek, reakciók és üzenetek az egész alkalmazásban',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurface.withValues(alpha: 0.75),
+                    ),
+                  ),
+                  value: activePrefs.devMommyModeEnabled,
+                  onChanged: (val) {
+                    HapticFeedback.mediumImpact();
+                    _update(activePrefs.withDevMommyModeEnabled(val));
                   },
                 ),
               ),

@@ -115,6 +115,7 @@ data class PhoneWearSessionSnapshot(
 
 object WearSessionBridge {
     const val WEAR_PATH_WATCH_TOKEN_SYNC = "/tinta/watch_token_sync"
+    const val WEAR_PATH_WATCH_PREFS = "/tinta/watch_prefs"
     const val WEAR_MSG_LOGOUT = "/tinta/logout"
     private const val PREFS_NAME = "tinta_phone_wear_bridge_v1"
     private const val FLUTTER_PREFS_NAME = "FlutterSharedPreferences"
@@ -135,12 +136,57 @@ object WearSessionBridge {
     @Volatile
     private var activeSessionUpdatedListener: ((PhoneWearSessionSnapshot) -> Unit)? = null
 
+    @Volatile
+    private var activeChristmasModeListener: ((Boolean) -> Unit)? = null
+
     fun registerAuthRequestListener(listener: (() -> Unit)?) {
         activeAuthRequestListener = listener
     }
 
     fun registerSessionUpdatedListener(listener: ((PhoneWearSessionSnapshot) -> Unit)?) {
         activeSessionUpdatedListener = listener
+    }
+
+    fun registerChristmasModeListener(listener: ((Boolean) -> Unit)?) {
+        activeChristmasModeListener = listener
+    }
+
+    fun notifyChristmasModeFromWatch(enabled: Boolean) {
+        mainHandler.post {
+            activeChristmasModeListener?.invoke(enabled)
+        }
+    }
+
+    fun pushChristmasModeToWatch(
+        context: Context,
+        enabled: Boolean,
+        onComplete: ((Boolean) -> Unit)? = null,
+    ) {
+        val appCtx = context.applicationContext
+        val nowMs = nextMonotonicTimestampMs()
+        val request = PutDataMapRequest.create(WEAR_PATH_WATCH_PREFS).apply {
+            dataMap.putBoolean("christmas_mode_enabled", enabled)
+            dataMap.putLong("updated_at_ms", nowMs)
+        }.asPutDataRequest().setUrgent()
+
+        runCatching {
+            Wearable.getDataClient(appCtx)
+                .putDataItem(request)
+                .addOnSuccessListener { onComplete?.invoke(true) }
+                .addOnFailureListener { onComplete?.invoke(false) }
+
+            val payload = (if (enabled) "1" else "0").toByteArray(Charsets.UTF_8)
+            Wearable.getNodeClient(appCtx).connectedNodes.addOnSuccessListener { nodes ->
+                for (node in nodes) {
+                    runCatching {
+                        Wearable.getMessageClient(appCtx)
+                            .sendMessage(node.id, WEAR_PATH_WATCH_PREFS, payload)
+                    }
+                }
+            }
+        }.onFailure {
+            onComplete?.invoke(false)
+        }
     }
 
     fun hasActiveListener(): Boolean = activeAuthRequestListener != null

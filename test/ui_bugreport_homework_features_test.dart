@@ -1304,21 +1304,18 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('https://firka.app/'), findsOneWidget);
-        expect(
-          find.text(
-            'A Tinta Napló nem azonos a Tinta alkalmazással (tinta.pacuka.hu).',
-          ),
-          findsOneWidget,
-        );
-        expect(find.text('https://tinta.pacuka.hu/'), findsOneWidget);
 
-        // Verify AboutAppScreen exposes Privacy Policy & Legal modal and Open-Source Licenses page
+        // Verify AboutAppScreen exposes Privacy Policy & Legal modal, Open-Source Licenses page, and minimized footer
         await tester.scrollUntilVisible(
-          find.text('Nyílt forráskódú licencek'),
+          find.byKey(const ValueKey<String>('about-tinta-disclaimer-footer')),
           150,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey<String>('about-tinta-disclaimer-footer')),
+          findsOneWidget,
+        );
         expect(find.text('Adatvédelmi tájékoztató'), findsOneWidget);
         expect(find.text('Licenc: CC BY-NC-SA 4.0'), findsOneWidget);
         expect(find.text('Nyílt forráskódú licencek'), findsOneWidget);

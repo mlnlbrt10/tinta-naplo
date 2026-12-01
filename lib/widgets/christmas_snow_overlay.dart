@@ -21,12 +21,15 @@ class SnowAccumulationController {
   Size _viewportSize = Size.zero;
   int _tickCounter = 0;
 
-  /// Speed multiplier (`1.0` normal, reduced to ~`0.36` when behind a popup scrim
-  /// so snowflakes drift gently instead of freezing mid-air).
+  /// Speed multiplier (`1.0` normal, smoothly damped to ~`0.36` when behind a
+  /// popup scrim so snowflakes drift gently instead of snapping/jumping).
   double speedScale = 1.0;
+  double targetSpeedScale = 1.0;
 
-  /// Opacity multiplier (`1.0` normal, reduced to ~`0.55` behind a popup scrim).
+  /// Opacity multiplier (`1.0` normal, smoothly damped to ~`0.55` behind a
+  /// popup scrim).
   double opacityScale = 1.0;
+  double targetOpacityScale = 1.0;
 
   /// Damped vertical scroll-velocity impulse (pixels/sec) driving subtle
   /// foreground vs background parallax during scrolling.
@@ -53,9 +56,10 @@ class SnowAccumulationController {
   /// depth-differentiated parallax to background and foreground snowflakes.
   void applyScrollDelta(double deltaPixels) {
     if (!deltaPixels.isFinite || deltaPixels == 0.0) return;
-    // Clamp impulse so fast flings feel atmospheric rather than chaotic.
+    // Clamp per-event scroll delta so fast flings or page jumps never teleport flakes.
+    final safeDelta = deltaPixels.clamp(-48.0, 48.0);
     _scrollVelocityY =
-        (_scrollVelocityY + deltaPixels * 3.4).clamp(-900.0, 900.0);
+        (_scrollVelocityY + safeDelta * 2.8).clamp(-720.0, 720.0);
   }
 
   /// Registers a card surface so falling snowflakes can collide with its top edge.
@@ -107,7 +111,13 @@ class SnowAccumulationController {
     _viewportSize = viewportSize;
     _tickCounter++;
 
-    final clampedDt = dtSeconds.clamp(0.004, 0.05);
+    final clampedDt = dtSeconds.clamp(0.002, 0.025);
+    // Smoothly interpolate speedScale and opacityScale so route/popup
+    // transitions never snap or visibly jump particle speed or alpha.
+    final transitionLerp = (clampedDt * 8.0).clamp(0.05, 0.35);
+    speedScale += (targetSpeedScale - speedScale) * transitionLerp;
+    opacityScale += (targetOpacityScale - opacityScale) * transitionLerp;
+
     final effectiveDt = clampedDt * speedScale.clamp(0.1, 1.0);
     _windPhase += effectiveDt * 0.45;
     final globalWindX = sin(_windPhase) * 0.008 + sin(_windPhase * 2.3) * 0.004;
@@ -491,7 +501,7 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
   late SnowAccumulationController _controller;
   late bool _ownsController;
   Ticker? _ticker;
-  Duration _lastElapsed = Duration.zero;
+  Duration? _lastElapsed;
   AppLifecycleState? _lifecycleState;
 
   @override
@@ -506,9 +516,14 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
 
   void _onTick(Duration elapsed) {
     if (!mounted || !widget.enabled) return;
-    final dtMicros = (elapsed - _lastElapsed).inMicroseconds;
+    final prev = _lastElapsed;
     _lastElapsed = elapsed;
-    final dtSeconds = dtMicros > 0 ? dtMicros / 1000000.0 : (1.0 / 60.0);
+    // Discard the first tick's elapsed jump after ticker start/resume so
+    // snowflakes never teleport across screen during route/lifecycle resumes.
+    if (prev == null) return;
+    final dtMicros = (elapsed - prev).inMicroseconds;
+    if (dtMicros <= 0) return;
+    final dtSeconds = (dtMicros / 1000000.0).clamp(0.002, 0.025);
 
     final box = _overlayKey.currentContext?.findRenderObject() as RenderBox?;
     final size = (box != null && box.hasSize)
@@ -539,15 +554,14 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
     final appActive =
         _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
 
-    // Keep snow gently drifting behind non-opaque popups/dialogs/sheets instead
-    // of freezing mid-air! Flutter automatically disables TickerMode when a
-    // full-screen opaque route covers this screen.
+    // Smoothly ramp snow speed/opacity behind non-opaque popups/sheets instead
+    // of snapping or freezing mid-air during route transitions.
     if (!routeIsCurrent && tickerEnabled) {
-      _controller.speedScale = 0.36;
-      _controller.opacityScale = 0.52;
+      _controller.targetSpeedScale = 0.36;
+      _controller.targetOpacityScale = 0.52;
     } else {
-      _controller.speedScale = 1.0;
-      _controller.opacityScale = 1.0;
+      _controller.targetSpeedScale = 1.0;
+      _controller.targetOpacityScale = 1.0;
     }
 
     final shouldRun = widget.enabled && tickerEnabled && appActive;
@@ -555,9 +569,10 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
     final ticker = _ticker;
     if (ticker == null) return;
     if (shouldRun && !ticker.isActive) {
-      _lastElapsed = Duration.zero;
+      _lastElapsed = null;
       ticker.start();
     } else if (!shouldRun && ticker.isActive) {
+      _lastElapsed = null;
       ticker.stop(canceled: false);
     }
     if (!widget.enabled) {
@@ -687,9 +702,6 @@ class _ChristmasSnowfallPainter extends CustomPainter {
     final opScale = controller.opacityScale.clamp(0.15, 1.0);
 
     final flakePaint = Paint()..style = PaintingStyle.fill;
-    if (isBg) {
-      flakePaint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.65);
-    }
     final glowPaint = Paint()..style = PaintingStyle.fill;
 
     for (final p in controller.particles) {
@@ -699,12 +711,21 @@ class _ChristmasSnowfallPainter extends CustomPainter {
       final alpha = (rawAlpha * opScale).clamp(0.0, 0.92);
       if (alpha <= 0.01) continue;
 
-      if (!isBg && p.depth > 0.80) {
-        glowPaint.color = baseColor.withValues(alpha: alpha * 0.22);
-        canvas.drawCircle(center, p.radius * 1.9, glowPaint);
+      if (isBg) {
+        // Soft bokeh halo without expensive per-particle MaskFilter.blur so
+        // 120Hz page/route transitions stay completely stutter-free on Impeller.
+        glowPaint.color = baseColor.withValues(alpha: alpha * 0.28);
+        canvas.drawCircle(center, p.radius * 1.72, glowPaint);
+        flakePaint.color = baseColor.withValues(alpha: alpha * 0.78);
+        canvas.drawCircle(center, p.radius * 0.92, flakePaint);
+      } else {
+        if (p.depth > 0.80) {
+          glowPaint.color = baseColor.withValues(alpha: alpha * 0.22);
+          canvas.drawCircle(center, p.radius * 1.9, glowPaint);
+        }
+        flakePaint.color = baseColor.withValues(alpha: alpha);
+        canvas.drawCircle(center, p.radius, flakePaint);
       }
-      flakePaint.color = baseColor.withValues(alpha: alpha);
-      canvas.drawCircle(center, p.radius, flakePaint);
     }
   }
 
@@ -816,7 +837,13 @@ class _SnowAccumulatingCardState extends State<SnowAccumulatingCard> {
     if (!_isEffectivelyEnabled) return widget.child;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final capBoxHeight = widget.maxCapHeight + 10.0;
+    // Keep the cap paint container at least as tall as the card's corner radius
+    // so ClipRRect never collapses corner arcs into jagged corner slivers!
+    final maxCornerRadius = max(
+      widget.borderRadius.topLeft.x,
+      widget.borderRadius.topRight.x,
+    );
+    final capBoxHeight = max(widget.maxCapHeight + 14.0, maxCornerRadius + 4.0);
 
     return _SnowCardAncestorScope(
       child: Stack(
@@ -920,15 +947,17 @@ class _DynamicSnowCapPainter extends CustomPainter {
     final stepX = size.width / (n - 1);
 
     // Build organic cubic-Bezier snow mound anchored flush to the card's top
-    // clipped RRect edge (y = 0) with smoothly draped lower skirt.
+    // clipped RRect edge (y = 0) with smoothly draped lower skirt. Zero-depth
+    // bins stay strictly at y = 0 so empty edges never show hairline slivers.
     Path buildDriftPath(double scaleY, double offsetY) {
       final pts = List<Offset>.generate(n, (i) {
         final x = i * stepX;
         final t = i / (n - 1);
         // Smooth edge taper so snow feathers naturally along the rounded corners.
-        final cornerEase = pow(sin(pi * t).clamp(0.0, 1.0), 0.38).toDouble();
+        final cornerEase = pow(sin(pi * t).clamp(0.0, 1.0), 0.52).toDouble();
         final d = (depths[i] * scaleY * cornerEase).clamp(0.0, maxCapHeight);
-        return Offset(x, offsetY + d);
+        final y = d <= 0.02 ? 0.0 : (offsetY + d);
+        return Offset(x, y);
       });
 
       final path = Path()

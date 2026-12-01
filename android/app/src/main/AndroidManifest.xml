@@ -86,34 +86,6 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".MainActivityIconChristmas"
-            android:targetActivity=".MainActivity"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/icon_christmas"
-            android:roundIcon="@mipmap/icon_christmas"
-            android:label="Tinta Napló">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <activity-alias
-            android:name=".MainActivityIconChristmasOled"
-            android:targetActivity=".MainActivity"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/icon_christmas_oled"
-            android:roundIcon="@mipmap/icon_christmas_oled"
-            android:label="Tinta Napló">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <activity-alias
             android:name=".MainActivityIconChristmasCookiesOled"
             android:targetActivity=".MainActivity"
             android:enabled="false"
@@ -203,6 +175,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/tinta_widget_2x1_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TintaPillWidgetProvider"
+            android:exported="true"
+            android:label="@string/tinta_widget_2x1_pill_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/tinta_widget_2x1_pill_info" />
         </receiver>
 
         <receiver

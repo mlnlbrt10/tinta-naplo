@@ -25,9 +25,6 @@ export 'christmas_snow_overlay.dart'
 class AppIconPresetInfo {
   static const String defaultIconAsset = 'assets/images/tinta_icon.png';
   static const String classicIconAsset = 'assets/images/tinta_icon_classic.png';
-  static const String christmasIconAsset = 'assets/images/icon_christmas.png';
-  static const String christmasOledIconAsset =
-      'assets/images/icon_christmas_oled.png';
   static const String christmasCookiesOledIconAsset =
       'assets/icons/icon_christmas_cookies_oled.png';
   static const String christmasCookiesRedIconAsset =
@@ -99,26 +96,6 @@ class AppIconPresetInfo {
       backgroundColor: Color(0xFF050505),
     ),
     AppIconPresetInfo(
-      id: 'icon_christmas',
-      label: 'Karácsonyi',
-      subtitle: 'Ünnepi fenyőzöld',
-      assetPath: christmasIconAsset,
-      activityAlias: '.MainActivityIconChristmas',
-      icon: Icons.ac_unit_rounded,
-      primaryColor: OledTheme.christmasGreenDark,
-      backgroundColor: Color(0xFF122C1F),
-    ),
-    AppIconPresetInfo(
-      id: 'icon_christmas_oled',
-      label: 'Karácsonyi OLED',
-      subtitle: 'Ünnepi OLED fekete',
-      assetPath: christmasOledIconAsset,
-      activityAlias: '.MainActivityIconChristmasOled',
-      icon: Icons.severe_cold_rounded,
-      primaryColor: OledTheme.christmasRedDark,
-      backgroundColor: Color(0xFF000000),
-    ),
-    AppIconPresetInfo(
       id: 'icon_christmas_cookies_oled',
       label: 'Karácsonyi Süti (OLED)',
       subtitle: 'Tejes toll & süti, OLED',
@@ -167,35 +144,35 @@ class AppIconPresetInfo {
       case 'minimal_oled':
       case '.MainActivityOled':
         return presets[2];
-      case 'icon_christmas':
-      case 'christmas':
-      case '.MainActivityIconChristmas':
-      case 'MainActivityIconChristmas':
-      case '.MainActivityChristmas':
-      case 'MainActivityChristmas':
-        return presets[3];
+      case 'icon_christmas_cookies_oled':
+      case 'christmas_cookies_oled':
+      case '.MainActivityIconChristmasCookiesOled':
+      case 'MainActivityIconChristmasCookiesOled':
+      // Legacy removed OLED Christmas icon migrates to Cookies OLED
       case 'icon_christmas_oled':
       case 'christmas_oled':
       case '.MainActivityIconChristmasOled':
       case 'MainActivityIconChristmasOled':
       case '.MainActivityChristmasOled':
       case 'MainActivityChristmasOled':
-        return presets[4];
-      case 'icon_christmas_cookies_oled':
-      case 'christmas_cookies_oled':
-      case '.MainActivityIconChristmasCookiesOled':
-      case 'MainActivityIconChristmasCookiesOled':
-        return presets[5];
+        return presets[3];
       case 'icon_christmas_cookies_red':
       case 'christmas_cookies_red':
       case '.MainActivityIconChristmasCookiesRed':
       case 'MainActivityIconChristmasCookiesRed':
-        return presets[6];
+        return presets[4];
       case 'icon_christmas_lights':
       case 'christmas_lights':
       case '.MainActivityIconChristmasLights':
       case 'MainActivityIconChristmasLights':
-        return presets[7];
+      // Legacy removed green Christmas icon migrates to Christmas Lights
+      case 'icon_christmas':
+      case 'christmas':
+      case '.MainActivityIconChristmas':
+      case 'MainActivityIconChristmas':
+      case '.MainActivityChristmas':
+      case 'MainActivityChristmas':
+        return presets[5];
       case 'icon_normal':
       case 'normal':
       case 'default':
@@ -221,8 +198,6 @@ class AppIconPresetInfo {
     }
     if (raw == 'icon_normal' ||
         raw == 'icon_oled' ||
-        raw == 'icon_christmas' ||
-        raw == 'icon_christmas_oled' ||
         raw == 'icon_christmas_cookies_oled' ||
         raw == 'icon_christmas_cookies_red' ||
         raw == 'icon_christmas_lights') {
@@ -360,8 +335,7 @@ class AppBrandIconBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final preset = AppIconPresetInfo.resolve(prefs);
     final isChristmas = prefs.christmasModeEnabled ||
-        preset.id == 'icon_christmas' ||
-        preset.id == 'icon_christmas_oled';
+        UserProfilePrefs.isChristmasIconId(preset.id);
     final isFityma = prefs.fitymaModeEnabled;
 
     return Stack(

@@ -93,6 +93,7 @@ class WearSyncService {
   final MethodChannel _channel;
   VoidCallback? _onWatchAuthRequested;
   ValueChanged<StoredSession>? _onSessionUpdatedFromWatch;
+  ValueChanged<bool>? _onWatchChristmasModeChanged;
   bool _handlerRegistered = false;
 
   WearSyncService({MethodChannel? channel})
@@ -126,9 +127,11 @@ class WearSyncService {
   void initialize({
     VoidCallback? onWatchAuthRequested,
     ValueChanged<StoredSession>? onSessionUpdatedFromWatch,
+    ValueChanged<bool>? onWatchChristmasModeChanged,
   }) {
     _onWatchAuthRequested = onWatchAuthRequested;
     _onSessionUpdatedFromWatch = onSessionUpdatedFromWatch;
+    _onWatchChristmasModeChanged = onWatchChristmasModeChanged;
     if (!isAndroidPlatform || _handlerRegistered) return;
     try {
       _channel.setMethodCallHandler((call) async {
@@ -140,6 +143,9 @@ class WearSyncService {
             if (parsed != null) {
               _onSessionUpdatedFromWatch?.call(parsed);
             }
+          } else if (call.method == 'onWatchChristmasModeChanged') {
+            final enabled = call.arguments == true;
+            _onWatchChristmasModeChanged?.call(enabled);
           }
         } catch (_) {}
         return null;
@@ -151,11 +157,25 @@ class WearSyncService {
   void disposeListener() {
     _onWatchAuthRequested = null;
     _onSessionUpdatedFromWatch = null;
+    _onWatchChristmasModeChanged = null;
     if (_handlerRegistered) {
       try {
         _channel.setMethodCallHandler(null);
       } catch (_) {}
       _handlerRegistered = false;
+    }
+  }
+
+  Future<bool> syncChristmasModeToWatch(bool enabled) async {
+    if (!isAndroidPlatform) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'syncChristmasModeToWatch',
+        <String, Object>{'enabled': enabled},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
     }
   }
 

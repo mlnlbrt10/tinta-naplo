@@ -23,6 +23,7 @@ dependencies:
   webview_flutter: ^4.10.0
   shared_preferences: ^2.5.6
   sensors_plus: ^7.1.1
+  liquid_glass_renderer: ^1.0.0-dev.3
 
 dev_dependencies:
   flutter_test:
@@ -31,14 +32,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  shaders:
-    - shaders/apple_liquid_glass.frag
   assets:
     - assets/data/useless_fun_facts.json
     - assets/images/tinta_icon.png
     - assets/images/tinta_icon_classic.png
-    - assets/images/icon_christmas.png
-    - assets/images/icon_christmas_oled.png
     - assets/icons/icon_christmas_cookies_oled.png
     - assets/icons/icon_christmas_cookies_red.png
     - assets/icons/icon_christmas_lights.png

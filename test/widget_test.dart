@@ -373,14 +373,18 @@ void main() {
       christmasModeEnabled: true,
       appIconPreset: 'icon_christmas',
     );
-    expect(AppIconPresetInfo.resolve(christmasLegacyPrefs).id, 'icon_christmas');
+    // Legacy icon_christmas gracefully migrates to icon_christmas_lights
+    expect(
+      AppIconPresetInfo.resolve(christmasLegacyPrefs).id,
+      'icon_christmas_lights',
+    );
     expect(
       AppIconPresetInfo.resolve(christmasLegacyPrefs).assetPath,
-      'assets/images/icon_christmas.png',
+      'assets/icons/icon_christmas_lights.png',
     );
     expect(
       AppIconPresetInfo.resolve(christmasLegacyPrefs).activityAlias,
-      '.MainActivityIconChristmas',
+      '.MainActivityIconChristmasLights',
     );
 
     const manualForcedPrefs = UserProfilePrefs(
@@ -402,7 +406,7 @@ void main() {
           prefs: const UserProfilePrefs(
             themeStyle: AppThemeStyle.oledPureBlack,
             christmasModeEnabled: true,
-            appIconPreset: 'icon_christmas_oled',
+            appIconPreset: 'icon_christmas_cookies_oled',
           ),
           onPrefsChanged: (_) {},
         ),
@@ -416,11 +420,11 @@ void main() {
             w is Image &&
             w.image is AssetImage &&
             (w.image as AssetImage).assetName ==
-                'assets/images/icon_christmas_oled.png',
+                'assets/icons/icon_christmas_cookies_oled.png',
       ),
       findsOneWidget,
     );
-    expect(find.textContaining('Karácsonyi OLED'), findsOneWidget);
+    expect(find.textContaining('Karácsonyi Süti'), findsOneWidget);
     expect(find.text('v3.1'), findsOneWidget);
   });
 

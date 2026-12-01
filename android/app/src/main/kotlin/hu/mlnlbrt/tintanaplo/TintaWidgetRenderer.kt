@@ -24,10 +24,13 @@ object TintaWidgetRenderer {
         val compact = mgr.getAppWidgetIds(
             ComponentName(context, TintaCompactWidgetProvider::class.java),
         )
+        val pill = mgr.getAppWidgetIds(
+            ComponentName(context, TintaPillWidgetProvider::class.java),
+        )
         val expanded = mgr.getAppWidgetIds(
             ComponentName(context, TintaExpandedWidgetProvider::class.java),
         )
-        return compact.isNotEmpty() || expanded.isNotEmpty()
+        return compact.isNotEmpty() || pill.isNotEmpty() || expanded.isNotEmpty()
     }
 
     fun updateAllWidgets(context: Context, state: LiveLessonState) {
@@ -37,6 +40,12 @@ object TintaWidgetRenderer {
         )
         if (compactIds.isNotEmpty()) {
             updateCompactWidgets(context, mgr, compactIds, state)
+        }
+        val pillIds = mgr.getAppWidgetIds(
+            ComponentName(context, TintaPillWidgetProvider::class.java),
+        )
+        if (pillIds.isNotEmpty()) {
+            updatePillWidgets(context, mgr, pillIds, state)
         }
         val expandedIds = mgr.getAppWidgetIds(
             ComponentName(context, TintaExpandedWidgetProvider::class.java),
@@ -58,6 +67,18 @@ object TintaWidgetRenderer {
         }
     }
 
+    fun updatePillWidgets(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        state: LiveLessonState,
+    ) {
+        val views = buildPillRemoteViews(context, state)
+        for (id in appWidgetIds) {
+            runCatching { appWidgetManager.updateAppWidget(id, views) }
+        }
+    }
+
     fun updateExpandedWidgets(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -72,7 +93,14 @@ object TintaWidgetRenderer {
 
     private fun buildCompactRemoteViews(context: Context, state: LiveLessonState): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.tinta_widget_2x1)
-        bindHeroSection(context, views, state, ringSizeDp = 48f, compact = true)
+        bindHeroSection(
+            context,
+            views,
+            state,
+            ringSizeDp = 38f,
+            compact = true,
+            hasProgressBar = true,
+        )
         views.setOnClickPendingIntent(
             R.id.widget_root,
             TintaLiveLessonResolver.createOpenTimetablePendingIntent(context, 7301),
@@ -80,9 +108,33 @@ object TintaWidgetRenderer {
         return views
     }
 
+    private fun buildPillRemoteViews(context: Context, state: LiveLessonState): RemoteViews {
+        val views = RemoteViews(context.packageName, R.layout.tinta_widget_2x1_pill)
+        bindHeroSection(
+            context,
+            views,
+            state,
+            ringSizeDp = 36f,
+            compact = true,
+            hasProgressBar = true,
+        )
+        views.setOnClickPendingIntent(
+            R.id.widget_root,
+            TintaLiveLessonResolver.createOpenTimetablePendingIntent(context, 7303),
+        )
+        return views
+    }
+
     private fun buildExpandedRemoteViews(context: Context, state: LiveLessonState): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.tinta_widget_2x2)
-        bindHeroSection(context, views, state, ringSizeDp = 50f, compact = false)
+        bindHeroSection(
+            context,
+            views,
+            state,
+            ringSizeDp = 48f,
+            compact = false,
+            hasProgressBar = false,
+        )
         bindUpcomingSection(views, state)
         views.setOnClickPendingIntent(
             R.id.widget_root,
@@ -97,6 +149,7 @@ object TintaWidgetRenderer {
         state: LiveLessonState,
         ringSizeDp: Float,
         compact: Boolean,
+        hasProgressBar: Boolean,
     ) {
         val current = state.currentLesson
         val badgeText: String
@@ -116,19 +169,26 @@ object TintaWidgetRenderer {
                 badgeColor = state.accentColorArgb
                 val rem = state.remainingMinutes
                 badgeText = when {
-                    compact && item.substituted -> "FOLYAMATBAN • HELYETTESÍTÉS"
-                    compact -> "FOLYAMATBAN • MÉG $rem PERC"
+                    compact && item.substituted -> "HELYETTESÍTÉS • ${rem}P"
+                    compact -> "MÉG $rem PERC"
                     item.substituted -> "HELYETTESÍTÉS • MÉG $rem PERC"
                     else -> "${item.periodBadgeText} ÓRA • MÉG $rem PERC"
                 }
                 subjectText = item.subject
-                val timeRange =
-                    "${TintaLiveLessonResolver.formatHHmm(item.startMs)}–${TintaLiveLessonResolver.formatHHmm(item.endMs)}"
-                metaText = listOfNotNull(
-                    item.room.takeIf { it.isNotEmpty() },
-                    if (compact) "Még $rem perc ($timeRange)" else timeRange,
-                    if (!compact) item.teacher.takeIf { it.isNotEmpty() } else null,
-                ).joinToString(" • ")
+                val startTime = TintaLiveLessonResolver.formatHHmm(item.startMs)
+                val endTime = TintaLiveLessonResolver.formatHHmm(item.endMs)
+                metaText = if (compact) {
+                    listOfNotNull(
+                        "$startTime–$endTime",
+                        item.room.takeIf { it.isNotEmpty() },
+                    ).joinToString(" • ")
+                } else {
+                    listOfNotNull(
+                        item.room.takeIf { it.isNotEmpty() },
+                        "$startTime–$endTime",
+                        item.teacher.takeIf { it.isNotEmpty() },
+                    ).joinToString(" • ")
+                }
             }
             LivePhase.BREAK -> {
                 val nxt = state.nextLesson ?: current!!
@@ -136,14 +196,25 @@ object TintaWidgetRenderer {
                 ringColor = BREAK_ACCENT_ARGB
                 showArc = true
                 badgeColor = BREAK_ACCENT_ARGB
-                badgeText = "SZÜNET • MÉG ${state.remainingMinutes} PERC"
-                subjectText = "Köv: ${nxt.subject}"
+                badgeText = if (compact) {
+                    "SZÜNET • ${state.remainingMinutes} PERC"
+                } else {
+                    "SZÜNET • MÉG ${state.remainingMinutes} PERC"
+                }
+                subjectText = if (compact) nxt.subject else "Köv: ${nxt.subject}"
                 val startTime = TintaLiveLessonResolver.formatHHmm(nxt.startMs)
-                metaText = listOfNotNull(
-                    nxt.room.takeIf { it.isNotEmpty() },
-                    "Kezdés: $startTime",
-                    if (!compact) nxt.teacher.takeIf { it.isNotEmpty() } else null,
-                ).joinToString(" • ")
+                metaText = if (compact) {
+                    listOfNotNull(
+                        startTime,
+                        nxt.room.takeIf { it.isNotEmpty() },
+                    ).joinToString(" • ")
+                } else {
+                    listOfNotNull(
+                        nxt.room.takeIf { it.isNotEmpty() },
+                        "Kezdés: $startTime",
+                        nxt.teacher.takeIf { it.isNotEmpty() },
+                    ).joinToString(" • ")
+                }
             }
             LivePhase.BEFORE_SCHOOL -> {
                 val first = current!!
@@ -153,34 +224,45 @@ object TintaWidgetRenderer {
                 badgeColor = state.accentColorArgb
                 val rem = state.remainingMinutes
                 badgeText = if (state.shouldTickPerMinute) {
-                    "KEZDÉS $rem PERC MÚLVA"
+                    if (compact) "$rem PERC MÚLVA" else "KEZDÉS $rem PERC MÚLVA"
                 } else {
-                    "MA • ELSŐ ÓRA"
+                    if (compact) "ELSŐ ÓRA" else "MA • ELSŐ ÓRA"
                 }
                 subjectText = first.subject
-                val timeRange =
-                    "${TintaLiveLessonResolver.formatHHmm(first.startMs)}–${TintaLiveLessonResolver.formatHHmm(first.endMs)}"
-                metaText = listOfNotNull(
-                    first.room.takeIf { it.isNotEmpty() },
-                    timeRange,
-                    if (!compact) first.teacher.takeIf { it.isNotEmpty() } else null,
-                ).joinToString(" • ")
+                val startTime = TintaLiveLessonResolver.formatHHmm(first.startMs)
+                val endTime = TintaLiveLessonResolver.formatHHmm(first.endMs)
+                metaText = if (compact) {
+                    listOfNotNull(
+                        startTime,
+                        first.room.takeIf { it.isNotEmpty() },
+                    ).joinToString(" • ")
+                } else {
+                    listOfNotNull(
+                        first.room.takeIf { it.isNotEmpty() },
+                        "$startTime–$endTime",
+                        first.teacher.takeIf { it.isNotEmpty() },
+                    ).joinToString(" • ")
+                }
             }
             LivePhase.AFTER_SCHOOL -> {
                 ringLabel = "✓"
                 ringColor = state.accentColorArgb
                 showArc = false
                 badgeColor = SECONDARY_TEXT_ARGB
-                badgeText = "TANÍTÁS VÉGE"
+                badgeText = "VÉGE"
                 subjectText = "Nincs több óra ma"
                 val nxt = state.nextSchoolDayLessons.firstOrNull()
                 metaText = if (nxt != null) {
                     val dayName = TintaLiveLessonResolver.formatDayHeaderLabel(nxt.startMs, state.nowMs)
                     val hhmm = TintaLiveLessonResolver.formatHHmm(nxt.startMs)
-                    val roomStr = if (nxt.room.isNotEmpty()) " (${nxt.room})" else ""
-                    "Köv: $dayName $hhmm • ${nxt.subject}$roomStr"
+                    if (compact) {
+                        "$dayName $hhmm • ${nxt.subject}"
+                    } else {
+                        val roomStr = if (nxt.room.isNotEmpty()) " (${nxt.room})" else ""
+                        "Köv: $dayName $hhmm • ${nxt.subject}$roomStr"
+                    }
                 } else {
-                    "Nyisd meg az órarendet"
+                    "Szép délutánt!"
                 }
             }
             LivePhase.NO_DATA -> {
@@ -189,8 +271,8 @@ object TintaWidgetRenderer {
                 showArc = false
                 badgeColor = state.accentColorArgb
                 badgeText = "TINTA NAPLÓ"
-                subjectText = "Nincs szinkronizált órarend"
-                metaText = "Nyisd meg az appot a frissítéshez"
+                subjectText = "Nincs órarend"
+                metaText = "Koppints a frissítéshez"
             }
         }
 
@@ -208,6 +290,16 @@ object TintaWidgetRenderer {
         views.setTextViewText(R.id.widget_subject, subjectText)
         views.setTextColor(R.id.widget_subject, PRIMARY_TEXT_ARGB)
         views.setTextViewText(R.id.widget_meta, metaText)
+
+        if (hasProgressBar) {
+            if (showArc) {
+                val elapsedPercent = ((1f - state.remainingFraction).coerceIn(0.04f, 1f) * 100f).toInt()
+                views.setViewVisibility(R.id.widget_progress_bar, View.VISIBLE)
+                views.setProgressBar(R.id.widget_progress_bar, 100, elapsedPercent, false)
+            } else {
+                views.setViewVisibility(R.id.widget_progress_bar, View.GONE)
+            }
+        }
     }
 
     private fun bindUpcomingSection(views: RemoteViews, state: LiveLessonState) {

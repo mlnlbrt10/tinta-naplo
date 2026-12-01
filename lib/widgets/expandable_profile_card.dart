@@ -22,7 +22,7 @@ import 'animation_helpers.dart';
 import 'bug_report_sheet.dart';
 import 'frosted_inspection_modal.dart';
 import 'glass_card.dart';
-import 'liquid_glass_lens.dart';
+import 'tinta_liquid_glass.dart';
 import 'tinta_toast.dart';
 
 /// Sleek top-right CircleAvatar icon for the HomeScreen AppBar.
@@ -58,7 +58,7 @@ class ProfileTopBarAvatar extends StatelessWidget {
     final avatarRadius = isMinimalist ? 14.0 : 19.0;
 
     final avatarDiameter = (avatarRadius + (isMinimalist ? 1.5 : 2.0)) * 2;
-    final isRealGlass = LiquidGlassShaderManager.isRealGlassActive(prefs);
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(prefs);
 
     final Widget avatarCore = Hero(
       tag: 'profile_avatar_hero',
@@ -113,19 +113,15 @@ class ProfileTopBarAvatar extends StatelessWidget {
             if (isRealGlass)
               SizedBox.square(
                 dimension: avatarDiameter,
-                child: LiquidGlassLens(
+                child: TintaLiquidGlassBox(
                   borderRadius: BorderRadius.circular(999),
-                  refractionHeight: 9.0,
-                  refractionStrength: 9.0,
-                  dispersion: 1.0,
-                  zoom: 1.0,
-                  vibrancy: 1.12,
+                  refractionHeight: 10.0,
                   blurSigma: 4.5,
-                  fallbackBlurSigma: 8.0,
-                  highlightIntensity: 0.58,
+                  enableStretch: true,
+                  stretchScale: 1.06,
                   tintColor: Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFF141822).withValues(alpha: 0.14)
-                      : Colors.white.withValues(alpha: 0.26),
+                      ? const Color(0xFF141822).withValues(alpha: 0.16)
+                      : Colors.white.withValues(alpha: 0.28),
                   child: Center(child: avatarCore),
                 ),
               )
@@ -925,6 +921,17 @@ class _StreamlinedProfileModalSheetState
                   ),
                 ],
                 const SizedBox(height: 16),
+                if (!isDemo) ...[
+                  _buildMultiAccountSection(
+                    context: context,
+                    theme: theme,
+                    scheme: scheme,
+                    activePrefs: activePrefs,
+                    menuTileBg: menuTileBg,
+                    menuTileBorder: menuTileBorder,
+                  ),
+                  const SizedBox(height: 10),
+                ],
               if (isAndroidPlatform && _wearStatus.isConnected) ...[
                 Container(
                   key: const ValueKey<String>('profile-wear-sync-card'),
@@ -1118,6 +1125,249 @@ class _StreamlinedProfileModalSheetState
         ),
       ),
     ),
+    );
+  }
+
+  Widget _buildMultiAccountSection({
+    required BuildContext context,
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required UserProfilePrefs activePrefs,
+    required Color menuTileBg,
+    required Color menuTileBorder,
+  }) {
+    final scope = AppProvidersScope.maybeOf(context);
+    final settings = scope?.settings;
+    final accounts = settings?.savedAccounts ?? const <SavedKretaAccount>[];
+    final currentKey = TokenStorageService.accountKeyForSession(widget.session);
+    final canSwitch = settings?.onSwitchAccount != null;
+    final canAdd = settings?.onAddAccount != null;
+    final canRemove = settings?.onRemoveAccount != null;
+
+    if (!canAdd && accounts.length <= 1) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      key: const ValueKey<String>('profile-accounts-section'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: menuTileBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: menuTileBorder, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.switch_account_rounded,
+                size: 16,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  uwuLabel(
+                    accounts.length > 1
+                        ? 'Fiókok (${accounts.length})'
+                        : 'KRÉTA fiókok',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: scheme.onSurface.withValues(alpha: 0.78),
+                  ),
+                ),
+              ),
+              if (canAdd)
+                TactileBounce(
+                  key: const ValueKey<String>('profile-add-account-btn'),
+                  pressedScale: 0.96,
+                  onTap: () async {
+                    HapticFeedback.selectionClick();
+                    final nav = Navigator.of(context);
+                    nav.pop();
+                    await settings?.onAddAccount?.call();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.add_rounded,
+                          size: 14,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          uwuLabel(
+                            'Fiók hozzáadása',
+                            enabled: activePrefs.uwuModeEnabled,
+                          ),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (accounts.length > 1) ...[
+            const SizedBox(height: 8),
+            for (final acc in accounts) ...[
+              Builder(
+                builder: (ctx) {
+                  final isActive = acc.accountKey == currentKey;
+                  final displayName = (acc.studentName?.trim().isNotEmpty == true)
+                      ? acc.studentName!.trim()
+                      : (acc.session.userName?.trim().isNotEmpty == true
+                          ? acc.session.userName!.trim()
+                          : acc.session.instituteCode);
+                  final subtitle =
+                      (acc.instituteName?.trim().isNotEmpty == true)
+                          ? acc.instituteName!.trim()
+                          : acc.session.instituteCode;
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: InkWell(
+                      key: ValueKey<String>(
+                        'profile-account-tile-${acc.accountKey}',
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: isActive || !canSwitch
+                          ? null
+                          : () async {
+                              HapticFeedback.selectionClick();
+                              final nav = Navigator.of(context);
+                              nav.pop();
+                              await settings?.onSwitchAccount
+                                  ?.call(acc.accountKey);
+                            },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isActive
+                              ? scheme.primary.withValues(alpha: 0.14)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isActive
+                                ? scheme.primary.withValues(alpha: 0.36)
+                                : menuTileBorder,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 15,
+                              backgroundColor: isActive
+                                  ? scheme.primary
+                                  : scheme.onSurface.withValues(alpha: 0.12),
+                              child: Text(
+                                displayName.isNotEmpty
+                                    ? displayName.characters.first.toUpperCase()
+                                    : '?',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  fontWeight: FontWeight.w900,
+                                  color: isActive
+                                      ? Colors.white
+                                      : scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    uwuLabel(
+                                      displayName,
+                                      enabled: activePrefs.uwuModeEnabled,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                      fontWeight: isActive
+                                          ? FontWeight.w900
+                                          : FontWeight.w700,
+                                      color: scheme.onSurface,
+                                    ),
+                                  ),
+                                  Text(
+                                    uwuLabel(
+                                      subtitle,
+                                      enabled: activePrefs.uwuModeEnabled,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.onSurface
+                                          .withValues(alpha: 0.62),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (isActive)
+                              Icon(
+                                Icons.check_circle_rounded,
+                                size: 18,
+                                color: scheme.primary,
+                              )
+                            else if (canRemove)
+                              IconButton(
+                                key: ValueKey<String>(
+                                  'profile-remove-account-${acc.accountKey}',
+                                ),
+                                tooltip: uwuLabel(
+                                  'Fiók eltávolítása',
+                                  enabled: activePrefs.uwuModeEnabled,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 30,
+                                  minHeight: 30,
+                                ),
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  size: 16,
+                                  color: scheme.error.withValues(alpha: 0.8),
+                                ),
+                                onPressed: () async {
+                                  HapticFeedback.lightImpact();
+                                  await settings?.onRemoveAccount
+                                      ?.call(acc.accountKey);
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ],
+      ),
     );
   }
 

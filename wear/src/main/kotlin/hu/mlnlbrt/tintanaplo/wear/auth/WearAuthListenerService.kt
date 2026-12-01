@@ -6,6 +6,7 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import hu.mlnlbrt.tintanaplo.shared.KretaSharedConfig
+import hu.mlnlbrt.tintanaplo.wear.data.WearPrefsStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -24,6 +25,13 @@ class WearAuthListenerService : WearableListenerService() {
                         manager.handlePhoneLogout()
                     }
                 }
+            }
+            return
+        }
+        if (messageEvent.path == WearPrefsStore.WEAR_DATA_WATCH_PREFS) {
+            runCatching {
+                val enabled = messageEvent.data.toString(Charsets.UTF_8).trim() == "1"
+                WearPrefsStore.setChristmasMode(applicationContext, enabled, syncToPhone = false)
             }
             return
         }
@@ -62,6 +70,10 @@ class WearAuthListenerService : WearableListenerService() {
                             manager.handleIncomingDashboardDataMapBlocking(dataMap)
                         }
                     }
+                } else if (path == WearPrefsStore.WEAR_DATA_WATCH_PREFS) {
+                    val dataMap = runCatching { DataMapItem.fromDataItem(event.dataItem).dataMap }.getOrNull()
+                        ?: continue
+                    WearPrefsStore.applyIncomingPrefsDataMap(applicationContext, dataMap)
                 }
             }
         } catch (_: Throwable) {

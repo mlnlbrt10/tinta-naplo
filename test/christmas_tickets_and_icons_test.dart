@@ -197,9 +197,9 @@ void main() {
     });
   });
 
-  group('3. Christmas alternate app icons (icon_christmas & icon_christmas_oled)', () {
+  group('3. Christmas alternate app icons (final 3 variants only)', () {
     testWidgets(
-      'Appearance settings displays Karácsonyi and Karácsonyi OLED options and invokes DynamicIconService',
+      'Appearance settings displays only the 3 final Christmas icons and invokes DynamicIconService',
       variant: TargetPlatformVariant.only(TargetPlatform.android),
       (tester) async {
         final calls = <MethodCall>[];
@@ -247,7 +247,6 @@ void main() {
         await tester.tap(find.text('Megjelenés és témák'));
         await tester.pumpAndSettle();
 
-        // Scroll to Christmas mode toggle and verify it updates prefs
         final christmasSwitch = find.byKey(
           const ValueKey<String>('appearance-christmas-mode-switch'),
         );
@@ -266,12 +265,12 @@ void main() {
           findsOneWidget,
         );
 
-        // Scroll to Christmas app icon options
-        final xmasOledCard = find.byKey(
-          const ValueKey<String>('app-icon-option-icon_christmas_oled'),
+        // Scroll to the 3 final Christmas app icon options; obsolete ones are removed
+        final xmasCookiesOledCard = find.byKey(
+          const ValueKey<String>('app-icon-option-icon_christmas_cookies_oled'),
         );
         await tester.scrollUntilVisible(
-          xmasOledCard,
+          xmasCookiesOledCard,
           240,
           scrollable: find
               .byWidgetPredicate(
@@ -283,29 +282,47 @@ void main() {
 
         expect(
           find.byKey(const ValueKey<String>('app-icon-option-icon_christmas')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(
+            const ValueKey<String>('app-icon-option-icon_christmas_oled'),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.byKey(
+            const ValueKey<String>('app-icon-option-icon_christmas_lights'),
+          ),
           findsOneWidget,
         );
-        expect(find.text('Karácsonyi'), findsOneWidget);
-        expect(find.text('Karácsonyi OLED'), findsOneWidget);
+        expect(
+          find.byKey(
+            const ValueKey<String>(
+              'app-icon-option-icon_christmas_cookies_red',
+            ),
+          ),
+          findsOneWidget,
+        );
 
-        await tester.tap(xmasOledCard);
+        await tester.tap(xmasCookiesOledCard);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
 
-        expect(settings.prefs.appIconPreset, 'icon_christmas_oled');
+        expect(settings.prefs.appIconPreset, 'icon_christmas_cookies_oled');
         expect(
           settings.activeAppIconAsset,
-          'assets/images/icon_christmas_oled.png',
+          'assets/icons/icon_christmas_cookies_oled.png',
         );
         expect(calls, isNotEmpty);
         expect(calls.last.method, 'setAppIcon');
         expect(
           (calls.last.arguments as Map)['iconName'],
-          'icon_christmas_oled',
+          'icon_christmas_cookies_oled',
         );
         expect(
           (calls.last.arguments as Map)['alias'],
-          '.MainActivityIconChristmasOled',
+          '.MainActivityIconChristmasCookiesOled',
         );
       },
     );

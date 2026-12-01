@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/tinta_widget_2x1_pill_description"
+    android:initialLayout="@layout/tinta_widget_2x1_pill"
+    android:minWidth="130dp"
+    android:minHeight="52dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="44dp"
+    android:previewLayout="@layout/tinta_widget_2x1_pill"
+    android:resizeMode="horizontal"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

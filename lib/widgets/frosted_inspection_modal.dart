@@ -11,10 +11,11 @@ import '../providers/app_providers.dart';
 import '../services/kreta_client.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
+import '../utils/mommy_helper.dart';
 import '../utils/uwu_helper.dart';
 import 'animation_helpers.dart';
 import 'glass_card.dart';
-import 'liquid_glass_lens.dart';
+import 'tinta_liquid_glass.dart';
 import 'period_countdown_badge.dart';
 import 'subject_icon.dart';
 
@@ -253,7 +254,7 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
       end: 1.0,
     ).animate(curved);
 
-    // IMPORTANT: Never wrap a BackdropFilter / LiquidGlassLens modal sheet in
+    // IMPORTANT: Never wrap a BackdropFilter / LiquidGlass modal sheet in
     // FadeTransition / OpacityLayer — any alpha < 1.0 isolates the backdrop
     // buffer and causes background cards to bleed unblurred through text on
     // frame 0. Slide + spring scale renders crisp glass from frame 0.
@@ -895,30 +896,22 @@ class FrostedBottomSheetSurface extends StatelessWidget {
               child: solidMaterial,
             )
           : solidMaterial;
-    } else if (LiquidGlassShaderManager.isRealGlassActive(effectivePrefs)) {
+    } else if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       final shaderTint = isDark
           ? (scheme.surface == Colors.black
-              ? const Color(0xFF121620).withValues(alpha: 0.16)
-              : scheme.surface.withValues(alpha: 0.16))
-          : Colors.white.withValues(alpha: 0.30);
-      // Sibling Stack architecture guarantees zero nested shader BackdropFilters
-      // even when modal sheets contain interactive LiquidGlassToggle/Slider widgets.
+              ? const Color(0xFF121620).withValues(alpha: 0.22)
+              : scheme.surface.withValues(alpha: 0.22))
+          : Colors.white.withValues(alpha: 0.34);
       card = Stack(
         fit: StackFit.passthrough,
         children: [
           Positioned.fill(
             child: IgnorePointer(
-              child: LiquidGlassLens(
+              child: TintaLiquidGlassBox(
                 borderRadius: radius,
-                refractionHeight: 22.0,
-                refractionStrength: 12.0,
-                dispersion: 1.2,
-                zoom: 1.0,
-                vibrancy: 1.12,
+                refractionHeight: 20.0,
                 blurSigma: (blurSigma * 0.72).clamp(6.0, 12.0),
-                fallbackBlurSigma: blurSigma,
                 tintColor: shaderTint,
-                highlightIntensity: 0.58,
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.10),
@@ -1034,7 +1027,7 @@ class FrostedBottomSheetSurface extends StatelessWidget {
           ),
         );
         if (liquidGlass) {
-          // Never wrap BackdropFilter / LiquidGlassLens in OpacityLayer on
+          // Never wrap BackdropFilter / LiquidGlass in OpacityLayer on
           // frame 0 — keeps backdrop glass crystal clear throughout transition.
           return transformed;
         }
@@ -1541,10 +1534,17 @@ Future<void> showGradeInspectionModal(
     gradeAndWeight,
   ].join(' • ');
 
+  final bool isMommy = effectivePrefs?.devMommyModeEnabled ??
+      UserProfilePrefs.activeDevMommyModeEnabled;
+  final String? mommyGradeNote =
+      isMommy ? MommyHelper.gradeReaction(grade.numericValue) : null;
+
   return showFrostedModal(
     context: context,
     categoryIcon: Icons.star_rounded,
     accentColor: color,
+    badgeColor: color,
+    badgeTextColor: Colors.white,
     title: title,
     subtitle: subtitle,
     badgeText: badge,
@@ -1552,6 +1552,8 @@ Future<void> showGradeInspectionModal(
     heroTag: heroTag,
     closeMode: effectivePrefs?.modalCloseMode,
     prefs: effectivePrefs,
+    topicTitle: mommyGradeNote != null ? 'Mommy reakciója' : null,
+    topicBody: mommyGradeNote,
     rows: [
       if (resolvedMode.isNotEmpty && resolvedMode != title)
         FrostedDetailRow(
@@ -1631,7 +1633,10 @@ Future<void> showHomeworkInspectionModal(
       ),
       FrostedDetailRow(
         label: 'Státusz',
-        value: isCompleted ? 'Megoldva (Kész)' : 'Aktív',
+        value: (effectivePrefs?.devMommyModeEnabled ??
+                UserProfilePrefs.activeDevMommyModeEnabled)
+            ? MommyHelper.homeworkReaction(isCompleted: isCompleted)
+            : (isCompleted ? 'Megoldva (Kész)' : 'Aktív'),
         valueColor: isCompleted ? hwAccent : null,
       ),
       if (teacherDisplay.isNotEmpty)
@@ -1705,6 +1710,14 @@ Future<void> showTestInspectionModal(
     heroTag: heroTag,
     closeMode: effectivePrefs?.modalCloseMode,
     prefs: effectivePrefs,
+    topicTitle: (effectivePrefs?.devMommyModeEnabled ??
+            UserProfilePrefs.activeDevMommyModeEnabled)
+        ? 'Mommy üzenete'
+        : null,
+    topicBody: (effectivePrefs?.devMommyModeEnabled ??
+            UserProfilePrefs.activeDevMommyModeEnabled)
+        ? MommyHelper.examReaction()
+        : null,
     rows: [
       FrostedDetailRow(
         label: 'Időpont',

@@ -176,16 +176,6 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
     } catch (_) {}
   }
 
-  Future<void> _openKyantLiquidGlassRepo() async {
-    HapticFeedback.lightImpact();
-    try {
-      await launchUrl(
-        Uri.parse('https://github.com/Kyant0/AndroidLiquidGlass'),
-        mode: LaunchMode.externalApplication,
-      );
-    } catch (_) {}
-  }
-
   Future<void> _openPacukaTintaWebsite() async {
     HapticFeedback.lightImpact();
     try {
@@ -276,6 +266,30 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
           _buildUpdateAndLinksCard(theme, scheme).staggeredEntrance(1),
           const SizedBox(height: 16),
           _buildLegalAndLicensesCard(theme, scheme).staggeredEntrance(2),
+          const SizedBox(height: 18),
+          Center(
+            child: GestureDetector(
+              key: const ValueKey<String>('about-tinta-disclaimer-footer'),
+              onTap: _openPacukaTintaWebsite,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text(
+                  uwuLabel(
+                    'Független, alternatív kliens • Nem azonos a Tinta (tinta.pacuka.hu) alkalmazással.',
+                    enabled: _currentPrefs.uwuModeEnabled,
+                  ),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onSurface.withValues(alpha: 0.42),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -520,94 +534,6 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
                         ),
                         Text(
                           'https://firka.app/',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    Icons.open_in_new_rounded,
-                    size: 18,
-                    color: scheme.onSurface.withValues(alpha: 0.6),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TactileBounce(
-            key: const ValueKey<String>('about-kyant-liquid-glass-credit'),
-            onTap: _openKyantLiquidGlassRepo,
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: theme.dividerColor),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.auto_awesome_rounded, size: 19, color: scheme.primary),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          uwu('Liquid Glass shader inspiráció: Kyant0/AndroidLiquidGlass (Apache-2.0)'),
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        Text(
-                          'https://github.com/Kyant0/AndroidLiquidGlass',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    Icons.open_in_new_rounded,
-                    size: 18,
-                    color: scheme.onSurface.withValues(alpha: 0.6),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TactileBounce(
-            onTap: _openPacukaTintaWebsite,
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: theme.dividerColor),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.info_outline_rounded, size: 19, color: scheme.primary),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          uwu('A Tinta Napló nem azonos a Tinta alkalmazással (tinta.pacuka.hu).'),
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'https://tinta.pacuka.hu/',
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: scheme.primary,
                           ),

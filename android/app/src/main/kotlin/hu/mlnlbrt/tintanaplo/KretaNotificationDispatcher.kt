@@ -27,6 +27,113 @@ object KretaNotificationDispatcher {
     const val IMMEDIATE_WORK_NAME = "tinta_kreta_immediate_sync"
     const val FLUTTER_PREFS_NAME = "FlutterSharedPreferences"
     const val KEY_NOTIFICATION_CONFIG = "flutter.kreta_notification_config_v1"
+    const val KEY_PROFILE_PREFS = "flutter.tinta_profile_prefs_v1"
+    const val KEY_LAST_SYNC_INTERVAL = "tinta_bg_sync_last_interval_min"
+    const val EXTRA_NOTIFICATION_PAYLOAD = "extra_notification_payload"
+
+    fun isChristmasModeEnabled(context: Context): Boolean {
+        return runCatching {
+            val prefs = context.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_PROFILE_PREFS, null) ?: return false
+            JSONObject(raw).optBoolean("christmasModeEnabled", false)
+        }.getOrDefault(false)
+    }
+
+    fun isMommyModeEnabled(context: Context): Boolean {
+        return runCatching {
+            val prefs = context.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_PROFILE_PREFS, null) ?: return false
+            val obj = JSONObject(raw)
+            obj.optJSONObject("extras")?.optBoolean("devMommyModeEnabled", false) == true
+        }.getOrDefault(false)
+    }
+
+    fun resolveSmallIconRes(context: Context): Int {
+        return if (isChristmasModeEnabled(context)) {
+            R.drawable.ic_notification_christmas
+        } else {
+            R.drawable.ic_notification
+        }
+    }
+
+    private fun sanitizeKeyPart(raw: String): String {
+        return raw.trim().replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "default" }
+    }
+
+    /**
+     * Shared deduplication key matching Dart's `notified_<account>_<type>_<uid>`
+     * inside `FlutterSharedPreferences` so background [KretaSyncWorker] and
+     * foreground Flutter sync NEVER fire duplicate alerts for the same item.
+     */
+    fun dedupPrefsKey(accountKey: String, type: String, itemUid: String): String {
+        return "flutter.notified_${sanitizeKeyPart(accountKey)}_${sanitizeKeyPart(type)}_${sanitizeKeyPart(itemUid)}"
+    }
+
+    fun isAlreadyNotified(
+        prefs: android.content.SharedPreferences,
+        accountKey: String,
+        type: String,
+        itemUid: String,
+    ): Boolean {
+        if (itemUid.isBlank()) return false
+        return prefs.getBoolean(dedupPrefsKey(accountKey, type, itemUid), false)
+    }
+
+    fun markNotified(
+        prefs: android.content.SharedPreferences,
+        accountKey: String,
+        type: String,
+        itemUid: String,
+    ) {
+        if (itemUid.isBlank()) return
+        prefs.edit().putBoolean(dedupPrefsKey(accountKey, type, itemUid), true).apply()
+    }
+
+    fun stableNotificationId(type: String, itemUid: String): Int {
+        val hash = ("$type::$itemUid").hashCode() and 0x7fffffff
+        return 8200 + (hash % 100_000)
+    }
+
+    fun buildDeepLinkPayloadJson(
+        type: String,
+        id: String = "",
+        date: String = "",
+    ): String {
+        return JSONObject().apply {
+            put("type", type)
+            if (id.isNotBlank()) put("id", id)
+            if (date.isNotBlank()) put("date", date)
+        }.toString()
+    }
+
+    fun applyMommyNotificationCopy(
+        category: String,
+        title: String,
+        body: String,
+        gradeValue: Int? = null,
+    ): Pair<String, String> {
+        return when (category) {
+            "newGrade" -> when (gradeValue) {
+                5 -> "Ügyes kisfiú, új ötös! ♡" to
+                    (if (body.isNotBlank()) "$body — Mommy nagyon büszke rád!" else "Mommy nagyon büszke rád!")
+                4 -> "Szép négyes, drágám ♡" to
+                    (if (body.isNotBlank()) "$body — Legközelebb ötöst várok!" else "Legközelebb ötöst várok!")
+                3 -> "Hármas? Gyere ide, beszéljük meg." to
+                    (if (body.isNotBlank()) "$body — Ennél sokkal többet várok tőled." else "Ennél sokkal többet várok tőled.")
+                2 -> "Kettes... Mommy nem örül." to
+                    (if (body.isNotBlank()) "$body — Ma este komoly tanulás lesz!" else "Ma este komoly tanulás lesz!")
+                1 -> "EGYES?! Azonnal a sarokba!" to
+                    (if (body.isNotBlank()) "$body — Ma nincs játék, amíg ki nem javítod!" else "Ma nincs játék, amíg ki nem javítod!")
+                else -> "Új jegyed jött, gyere mutasd ♡" to body
+            }
+            "newExam" -> "Új számonkérés — felkészülünk ♡" to
+                (if (body.isNotBlank()) "$body — Mommy átnézi veled!" else "Mommy átnézi veled!")
+            "absence", "lateArrival" -> "Késés vagy hiányzás?! Jelentkezz!" to
+                (if (body.isNotBlank()) "$body — Magyarázatot kérek." else "Magyarázatot kérek.")
+            "newMessage" -> "Üzeneted jött, drágám ♡" to body
+            else -> title to body
+        }
+    }
 
     private val PLACEHOLDER_KEYS = listOf(
         "{subject}",
@@ -76,6 +183,7 @@ object KretaNotificationDispatcher {
         category: String,
         title: String,
         body: String,
+        payloadJson: String? = null,
     ) {
         ensureChannel(context)
         if (!hasNotificationPermission(context)) return
@@ -83,9 +191,12 @@ object KretaNotificationDispatcher {
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("from_kreta_notification", true)
             putExtra("kreta_notification_category", category)
+            if (!payloadJson.isNullOrBlank()) {
+                putExtra(EXTRA_NOTIFICATION_PAYLOAD, payloadJson)
+            }
         }
         val pending = PendingIntent.getActivity(
             context,
@@ -95,7 +206,7 @@ object KretaNotificationDispatcher {
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_tinta)
+            .setSmallIcon(resolveSmallIconRes(context))
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -115,23 +226,34 @@ object KretaNotificationDispatcher {
         intervalMinutes: Int = 15,
     ) {
         val wm = WorkManager.getInstance(context.applicationContext)
+        val prefs = context.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
         if (!enabled) {
             wm.cancelUniqueWork(WORK_NAME)
+            prefs.edit().remove(KEY_LAST_SYNC_INTERVAL).apply()
             return
         }
-        val safeMinutes = intervalMinutes.coerceAtLeast(15).toLong()
+        val safeMinutes = intervalMinutes.coerceAtLeast(15)
+        val lastInterval = prefs.getInt(KEY_LAST_SYNC_INTERVAL, -1)
+        val policy = if (lastInterval == safeMinutes) {
+            // Preserve the active periodic timer so opening the app never
+            // resets or delays scheduled background sync runs!
+            ExistingPeriodicWorkPolicy.KEEP
+        } else {
+            prefs.edit().putInt(KEY_LAST_SYNC_INTERVAL, safeMinutes).apply()
+            ExistingPeriodicWorkPolicy.UPDATE
+        }
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
         val request = PeriodicWorkRequestBuilder<KretaSyncWorker>(
-            safeMinutes,
+            safeMinutes.toLong(),
             TimeUnit.MINUTES,
         )
             .setConstraints(constraints)
             .build()
         wm.enqueueUniquePeriodicWork(
             WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
+            policy,
             request,
         )
     }
