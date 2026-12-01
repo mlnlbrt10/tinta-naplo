@@ -20,13 +20,12 @@ import 'theme/oled_theme.dart';
 import 'utils/platform_support.dart';
 import 'utils/uwu_helper.dart';
 import 'widgets/tinta_liquid_glass.dart';
-import 'widgets/tinta_splash_overlay.dart';
 import 'widgets/tinta_toast.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await TintaLiquidGlassManager.precache();
   runApp(const TintaNaploApp());
+  unawaited(TintaLiquidGlassManager.precache());
 }
 
 class TintaNaploApp extends StatefulWidget {
@@ -62,9 +61,6 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   int _lastObservedPrefsVersion = -1;
   UserProfilePrefs get _prefs => _settingsProvider.prefs;
   bool _isRestoringSession = true;
-  bool _isSplashLoading = true;
-  bool _showSplashOverlay = true;
-  bool _splashIconPrecached = false;
 
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
@@ -174,18 +170,6 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     if (nextVer == _lastObservedPrefsVersion) return;
     _lastObservedPrefsVersion = nextVer;
     _set(() {});
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_splashIconPrecached) {
-      _splashIconPrecached = true;
-      unawaited(
-        precacheImage(AssetImage(_prefs.activeAppIconAsset), context)
-            .catchError((_) {}),
-      );
-    }
   }
 
   @override
@@ -310,18 +294,10 @@ class _TintaNaploAppState extends State<TintaNaploApp>
       _isRestoringSession = false;
     });
 
-    // Dismiss the splash overlay only after the real HomeScreen/LoginScreen frame
-    // has built and painted its first frame underneath so zero white/blank flicker occurs.
     if (!mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (_isSplashLoading) {
-          _set(() => _isSplashLoading = false);
-        }
-        unawaited(_checkPendingWatchAuthOnStartup());
-      });
+      unawaited(_checkPendingWatchAuthOnStartup());
     });
   }
 
@@ -408,12 +384,6 @@ class _TintaNaploAppState extends State<TintaNaploApp>
           _showWatchSyncFeedback('Munkamenet szinkronizálva az órával');
         }
       } else {
-        if (_isSplashLoading && mounted) {
-          _set(() {
-            _isSplashLoading = false;
-            _showSplashOverlay = false;
-          });
-        }
         await _openWatchRequestedLogin();
       }
     } catch (_) {
@@ -567,6 +537,7 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   Future<void> _handleSwitchAccount(String accountKey) async {
     final switched = await _tokenStorage.switchActiveAccount(accountKey);
     if (switched == null || !mounted) return;
+    TokenStorageService.clearReauthRequired();
     _kretaClient.clearLocalState();
     await _settingsProvider.setActiveAccountKey(accountKey);
     final saved = await _tokenStorage.loadSavedAccounts(activeFallback: switched);
@@ -744,26 +715,7 @@ class _TintaNaploAppState extends State<TintaNaploApp>
                 builder: (context, child) {
                   return AnnotatedRegion<SystemUiOverlayStyle>(
                     value: overlayStyle,
-                    child: Stack(
-                      children: [
-                        child ?? const SizedBox.shrink(),
-                        if (_showSplashOverlay)
-                          Positioned.fill(
-                            child: TintaSplashOverlay(
-                              key: const ValueKey<String>(
-                                'tinta-splash-overlay',
-                              ),
-                              isLoading: _isSplashLoading,
-                              accentColor: activeTheme.colorScheme.primary,
-                              onDismissed: () {
-                                if (mounted && _showSplashOverlay) {
-                                  _set(() => _showSplashOverlay = false);
-                                }
-                              },
-                            ),
-                          ),
-                      ],
-                    ),
+                    child: child ?? const SizedBox.shrink(),
                   );
                 },
                 home: _rootRoute(),

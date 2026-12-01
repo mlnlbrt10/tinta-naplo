@@ -15,6 +15,7 @@ import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/widgets/expandable_profile_card.dart';
 import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
 import 'package:tinta_naplo/widgets/period_countdown_badge.dart';
+import 'package:tinta_naplo/widgets/tinta_liquid_glass.dart';
 import 'package:tinta_naplo/widgets/tinta_toast.dart';
 
 void main() {
@@ -66,31 +67,18 @@ void main() {
         await tester.tap(find.text('OpenProfile'));
         await tester.pumpAndSettle();
 
-        final bugTileFinder = find.byKey(
-          const ValueKey<String>('profile-bug-report-tile'),
+        final bugBtnFinder = find.byKey(
+          const ValueKey<String>('profile-header-bug-report-btn'),
         );
-        expect(bugTileFinder, findsOneWidget);
+        expect(bugBtnFinder, findsOneWidget);
 
         final iconFinder = find.descendant(
-          of: bugTileFinder,
-          matching: find.byIcon(Icons.bug_report_rounded),
+          of: bugBtnFinder,
+          matching: find.byIcon(Icons.bug_report_outlined),
         );
         expect(iconFinder, findsOneWidget);
         final iconWidget = tester.widget<Icon>(iconFinder);
         expect(iconWidget.size, 20);
-
-        final bubbleFinder = find.ancestor(
-          of: iconFinder,
-          matching: find.byWidgetPredicate((w) {
-            if (w is! Container) return false;
-            final deco = w.decoration;
-            if (deco is! BoxDecoration) return false;
-            return deco.borderRadius == BorderRadius.circular(13);
-          }),
-        );
-        expect(bubbleFinder, findsOneWidget);
-        final bubbleSize = tester.getSize(bubbleFinder);
-        expect(bubbleSize, const Size(40, 40));
       },
     );
   });
@@ -146,7 +134,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(DeveloperDemoModeSubPage), findsOneWidget);
 
-        await tester.tap(find.byType(SwitchListTile));
+        await tester.tap(find.byType(TintaSwitchListTile));
         await tester.pump();
         TintaToast.dismissCurrent(immediate: true);
         expect(settings.prefs.demoModeEnabled, isTrue);

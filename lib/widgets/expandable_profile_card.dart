@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../providers/app_providers.dart';
 import '../screens/school_year_schedule_screen.dart';
@@ -297,10 +298,12 @@ class _StreamlinedProfileModalSheetState
 
               void commitNickname([String? explicitValue]) {
                 final trimmed = (explicitValue ?? ctrl.text).trim();
+                final currentKey =
+                    TokenStorageService.accountKeyForSession(widget.session);
                 _applyPrefs(
-                  activePrefs.copyWith(
-                    nickname: trimmed.isEmpty ? null : trimmed,
-                    clearNickname: trimmed.isEmpty,
+                  activePrefs.withAccountNickname(
+                    currentKey,
+                    trimmed.isEmpty ? null : trimmed,
                   ),
                 );
                 FocusManager.instance.primaryFocus?.unfocus();
@@ -390,6 +393,8 @@ class _StreamlinedProfileModalSheetState
                             ),
                             controller: ctrl,
                             autofocus: true,
+                            autocorrect: true,
+                            enableSuggestions: true,
                             textInputAction: TextInputAction.done,
                             onChanged: (_) => setSheetState(() {}),
                             onSubmitted: (_) => commitNickname(),
@@ -659,13 +664,15 @@ class _StreamlinedProfileModalSheetState
 
     if (!mounted || action == null) return;
     if (action == 'pick') {
-      await _pickCustomPhoto();
+      await _pickCustomPhoto(activePrefs);
     } else if (action == 'delete') {
-      _applyPrefs(activePrefs.copyWith(clearCustomPhoto: true));
+      final currentKey =
+          TokenStorageService.accountKeyForSession(widget.session);
+      _applyPrefs(activePrefs.withAccountPhotoPath(currentKey, null));
     }
   }
 
-  Future<void> _pickCustomPhoto() async {
+  Future<void> _pickCustomPhoto(UserProfilePrefs activePrefs) async {
     try {
       final picked = await _imagePicker.pickImage(
         source: ImageSource.gallery,
@@ -675,7 +682,23 @@ class _StreamlinedProfileModalSheetState
       );
       if (!mounted) return;
       if (picked != null && picked.path.isNotEmpty) {
-        _applyPrefs(_prefs.copyWith(customPhotoPath: picked.path));
+        final currentKey =
+            TokenStorageService.accountKeyForSession(widget.session);
+        String resolvedPath = picked.path;
+        try {
+          final docs = await getApplicationDocumentsDirectory();
+          final safeKey = currentKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+          final ext = picked.path.contains('.')
+              ? picked.path.split('.').last.toLowerCase()
+              : 'jpg';
+          final dest = File(
+            '${docs.path}/profile_avatar_${safeKey}_${DateTime.now().millisecondsSinceEpoch}.$ext',
+          );
+          await File(picked.path).copy(dest.path);
+          resolvedPath = dest.path;
+        } catch (_) {}
+        if (!mounted) return;
+        _applyPrefs(activePrefs.withAccountPhotoPath(currentKey, resolvedPath));
       }
     } catch (e) {
       if (!mounted) return;
@@ -683,9 +706,11 @@ class _StreamlinedProfileModalSheetState
     }
   }
 
-  File? _resolveValidPhotoFile(UserProfilePrefs prefs) {
+  File? _resolveValidPhotoFile(UserProfilePrefs prefs, {String? accountKey}) {
     if (prefs.demoModeEnabled) return null;
-    final path = prefs.customPhotoPath;
+    final path = accountKey != null
+        ? prefs.photoPathForAccount(accountKey)
+        : prefs.customPhotoPath;
     if (path == null || path.trim().isEmpty) return null;
     final file = File(path);
     return file.existsSync() ? file : null;
@@ -729,12 +754,34 @@ class _StreamlinedProfileModalSheetState
         ? OledTheme.christmasRedDark
         : scheme.primary;
     final isDemo = activePrefs.demoModeEnabled;
-    final photoFile = _resolveValidPhotoFile(activePrefs);
+    final currentKey = TokenStorageService.accountKeyForSession(widget.session);
+    final photoFile = _resolveValidPhotoFile(activePrefs, accountKey: currentKey);
+    final scope = AppProvidersScope.maybeOf(context);
+    final settings = scope?.settings;
+    final savedAccounts = settings?.savedAccounts ?? const <SavedKretaAccount>[];
+    final otherAccounts = savedAccounts
+        .where((a) => a.accountKey != currentKey)
+        .toList(growable: false);
+    final secondaryAccount =
+        (!isDemo && otherAccounts.isNotEmpty && settings?.onSwitchAccount != null)
+            ? otherAccounts.first
+            : null;
+    final secondaryPhoto = secondaryAccount != null
+        ? _resolveValidPhotoFile(
+            activePrefs,
+            accountKey: secondaryAccount.accountKey,
+          )
+        : null;
+    final secondaryLabel = secondaryAccount == null
+        ? ''
+        : (activePrefs.nicknameForAccount(secondaryAccount.accountKey) ??
+            secondaryAccount.displayLabel);
 
+    final activeNick = activePrefs.nicknameForAccount(currentKey);
     final displayNick = isDemo
         ? (widget.student?.name ?? DemoDataService.demoStudentName)
         : GreetingUtils.resolveDisplayName(
-            customNickname: activePrefs.nickname,
+            customNickname: activeNick,
             fullStudentName: widget.student?.name,
           );
 
@@ -843,7 +890,137 @@ class _StreamlinedProfileModalSheetState
                         ),
                       ),
                     ),
-                    if (activePrefs.modalCloseMode.showTopX)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      child: Tooltip(
+                        message: uwuLabel(
+                          'Hibabejelentés',
+                          enabled: activePrefs.uwuModeEnabled,
+                        ),
+                        child: TactileBounce(
+                          key: const ValueKey<String>(
+                            'profile-header-bug-report-btn',
+                          ),
+                          pressedScale: 0.92,
+                          onTap: () => showBugReportSheet(
+                            context,
+                            student: widget.student,
+                            prefs: activePrefs,
+                          ),
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : Colors.black.withValues(alpha: 0.06),
+                              border: Border.all(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.14)
+                                    : Colors.black.withValues(alpha: 0.08),
+                                width: 0.9,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.bug_report_outlined,
+                              size: 20,
+                              color: OledTheme.semanticForeground(
+                                const Color(0xFFF59E0B),
+                                theme.brightness,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (secondaryAccount != null)
+                      Positioned(
+                        top: 0,
+                        right: 0,
+                        child: Tooltip(
+                          message: uwuLabel(
+                            'Váltás: $secondaryLabel',
+                            enabled: activePrefs.uwuModeEnabled,
+                          ),
+                          child: TactileBounce(
+                            key: const ValueKey<String>(
+                              'profile-quick-switch-btn',
+                            ),
+                            pressedScale: 0.92,
+                            onTap: () async {
+                              HapticFeedback.selectionClick();
+                              final nav = Navigator.of(context);
+                              nav.pop();
+                              await settings?.onSwitchAccount
+                                  ?.call(secondaryAccount.accountKey);
+                            },
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Container(
+                                  width: 40,
+                                  height: 40,
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: scheme.primary.withValues(alpha: 0.16),
+                                    border: Border.all(
+                                      color: scheme.primary.withValues(alpha: 0.55),
+                                      width: 1.4,
+                                    ),
+                                  ),
+                                  child: CircleAvatar(
+                                    radius: 17,
+                                    backgroundColor:
+                                        scheme.primary.withValues(alpha: 0.20),
+                                    backgroundImage: secondaryPhoto != null
+                                        ? FileImage(secondaryPhoto)
+                                        : null,
+                                    child: secondaryPhoto == null
+                                        ? Text(
+                                            secondaryLabel.isNotEmpty
+                                                ? secondaryLabel.characters.first
+                                                    .toUpperCase()
+                                                : '?',
+                                            style: theme.textTheme.labelMedium
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.w900,
+                                              color: scheme.primary,
+                                            ),
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                                Positioned(
+                                  right: -2,
+                                  bottom: -2,
+                                  child: Container(
+                                    width: 16,
+                                    height: 16,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: scheme.primary,
+                                      border: Border.all(
+                                        color: theme.scaffoldBackgroundColor,
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.swap_horiz_rounded,
+                                      size: 10,
+                                      color: scheme.onPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (activePrefs.modalCloseMode.showTopX)
                       Positioned(
                         top: 0,
                         right: 0,
@@ -999,66 +1176,6 @@ class _StreamlinedProfileModalSheetState
               ),
               const SizedBox(height: 10),
               TactileBounce(
-                key: const ValueKey<String>('profile-bug-report-tile'),
-                pressedScale: 0.98,
-                onTap: () => showBugReportSheet(
-                  context,
-                  student: widget.student,
-                  prefs: activePrefs,
-                ),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: menuTileBg,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: menuTileBorder, width: 1),
-                  ),
-                  child: Row(
-                    children: [
-                      _buildMenuIconBubble(
-                        context: context,
-                        icon: Icons.bug_report_rounded,
-                        tint: OledTheme.semanticForeground(
-                          const Color(0xFFF59E0B),
-                          theme.brightness,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              uwu('Hibajelentés'),
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: scheme.onSurface,
-                              ),
-                            ),
-                            Text(
-                              uwu('Hiba vagy visszajelzés küldése'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurface.withValues(alpha: 0.65),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        color: scheme.onSurface.withValues(alpha: 0.55),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TactileBounce(
                 key: const ValueKey<String>('profile-settings-tile'),
                 pressedScale: 0.98,
                 onTap: widget.onOpenFullSettings,
@@ -1141,10 +1258,9 @@ class _StreamlinedProfileModalSheetState
     final accounts = settings?.savedAccounts ?? const <SavedKretaAccount>[];
     final currentKey = TokenStorageService.accountKeyForSession(widget.session);
     final canSwitch = settings?.onSwitchAccount != null;
-    final canAdd = settings?.onAddAccount != null;
     final canRemove = settings?.onRemoveAccount != null;
 
-    if (!canAdd && accounts.length <= 1) {
+    if (accounts.length <= 1) {
       return const SizedBox.shrink();
     }
 
@@ -1170,9 +1286,7 @@ class _StreamlinedProfileModalSheetState
               Expanded(
                 child: Text(
                   uwuLabel(
-                    accounts.length > 1
-                        ? 'Fiókok (${accounts.length})'
-                        : 'KRÉTA fiókok',
+                    'Fiókok (${accounts.length})',
                     enabled: activePrefs.uwuModeEnabled,
                   ),
                   style: theme.textTheme.labelMedium?.copyWith(
@@ -1181,190 +1295,156 @@ class _StreamlinedProfileModalSheetState
                   ),
                 ),
               ),
-              if (canAdd)
-                TactileBounce(
-                  key: const ValueKey<String>('profile-add-account-btn'),
-                  pressedScale: 0.96,
-                  onTap: () async {
-                    HapticFeedback.selectionClick();
-                    final nav = Navigator.of(context);
-                    nav.pop();
-                    await settings?.onAddAccount?.call();
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.add_rounded,
-                          size: 14,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          uwuLabel(
-                            'Fiók hozzáadása',
-                            enabled: activePrefs.uwuModeEnabled,
-                          ),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
             ],
           ),
-          if (accounts.length > 1) ...[
-            const SizedBox(height: 8),
-            for (final acc in accounts) ...[
-              Builder(
-                builder: (ctx) {
-                  final isActive = acc.accountKey == currentKey;
-                  final displayName = (acc.studentName?.trim().isNotEmpty == true)
-                      ? acc.studentName!.trim()
-                      : (acc.session.userName?.trim().isNotEmpty == true
-                          ? acc.session.userName!.trim()
-                          : acc.session.instituteCode);
-                  final subtitle =
-                      (acc.instituteName?.trim().isNotEmpty == true)
-                          ? acc.instituteName!.trim()
-                          : acc.session.instituteCode;
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: InkWell(
-                      key: ValueKey<String>(
-                        'profile-account-tile-${acc.accountKey}',
+          const SizedBox(height: 8),
+          for (final acc in accounts) ...[
+            Builder(
+              builder: (ctx) {
+                final isActive = acc.accountKey == currentKey;
+                final acctNick = activePrefs.nicknameForAccount(acc.accountKey);
+                final acctPhoto =
+                    _resolveValidPhotoFile(activePrefs, accountKey: acc.accountKey);
+                final displayName = (acctNick?.trim().isNotEmpty == true)
+                    ? acctNick!.trim()
+                    : ((acc.studentName?.trim().isNotEmpty == true)
+                        ? acc.studentName!.trim()
+                        : (acc.session.userName?.trim().isNotEmpty == true
+                            ? acc.session.userName!.trim()
+                            : acc.session.instituteCode));
+                final subtitle =
+                    (acc.instituteName?.trim().isNotEmpty == true)
+                        ? acc.instituteName!.trim()
+                        : acc.session.instituteCode;
+                return Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: InkWell(
+                    key: ValueKey<String>(
+                      'profile-account-tile-${acc.accountKey}',
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: isActive || !canSwitch
+                        ? null
+                        : () async {
+                            HapticFeedback.selectionClick();
+                            final nav = Navigator.of(context);
+                            nav.pop();
+                            await settings?.onSwitchAccount
+                                ?.call(acc.accountKey);
+                          },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
                       ),
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: isActive || !canSwitch
-                          ? null
-                          : () async {
-                              HapticFeedback.selectionClick();
-                              final nav = Navigator.of(context);
-                              nav.pop();
-                              await settings?.onSwitchAccount
-                                  ?.call(acc.accountKey);
-                            },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
+                      decoration: BoxDecoration(
+                        color: isActive
+                            ? scheme.primary.withValues(alpha: 0.14)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
                           color: isActive
-                              ? scheme.primary.withValues(alpha: 0.14)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: isActive
-                                ? scheme.primary.withValues(alpha: 0.36)
-                                : menuTileBorder,
+                              ? scheme.primary.withValues(alpha: 0.36)
+                              : menuTileBorder,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 15,
+                            backgroundColor: isActive
+                                ? scheme.primary
+                                : scheme.onSurface.withValues(alpha: 0.12),
+                            backgroundImage:
+                                acctPhoto != null ? FileImage(acctPhoto) : null,
+                            child: acctPhoto == null
+                                ? Text(
+                                    displayName.isNotEmpty
+                                        ? displayName.characters.first
+                                            .toUpperCase()
+                                        : '?',
+                                    style: theme.textTheme.labelMedium?.copyWith(
+                                      fontWeight: FontWeight.w900,
+                                      color: isActive
+                                          ? Colors.white
+                                          : scheme.onSurface,
+                                    ),
+                                  )
+                                : null,
                           ),
-                        ),
-                        child: Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 15,
-                              backgroundColor: isActive
-                                  ? scheme.primary
-                                  : scheme.onSurface.withValues(alpha: 0.12),
-                              child: Text(
-                                displayName.isNotEmpty
-                                    ? displayName.characters.first.toUpperCase()
-                                    : '?',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  fontWeight: FontWeight.w900,
-                                  color: isActive
-                                      ? Colors.white
-                                      : scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    uwuLabel(
-                                      displayName,
-                                      enabled: activePrefs.uwuModeEnabled,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.labelLarge?.copyWith(
-                                      fontWeight: isActive
-                                          ? FontWeight.w900
-                                          : FontWeight.w700,
-                                      color: scheme.onSurface,
-                                    ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  uwuLabel(
+                                    displayName,
+                                    enabled: activePrefs.uwuModeEnabled,
                                   ),
-                                  Text(
-                                    uwuLabel(
-                                      subtitle,
-                                      enabled: activePrefs.uwuModeEnabled,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: scheme.onSurface
-                                          .withValues(alpha: 0.62),
-                                    ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    fontWeight: isActive
+                                        ? FontWeight.w900
+                                        : FontWeight.w700,
+                                    color: scheme.onSurface,
                                   ),
-                                ],
-                              ),
+                                ),
+                                Text(
+                                  uwuLabel(
+                                    subtitle,
+                                    enabled: activePrefs.uwuModeEnabled,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSurface
+                                        .withValues(alpha: 0.62),
+                                  ),
+                                ),
+                              ],
                             ),
-                            if (isActive)
-                              Icon(
-                                Icons.check_circle_rounded,
-                                size: 18,
-                                color: scheme.primary,
-                              )
-                            else if (canRemove)
-                              IconButton(
-                                key: ValueKey<String>(
-                                  'profile-remove-account-${acc.accountKey}',
-                                ),
-                                tooltip: uwuLabel(
-                                  'Fiók eltávolítása',
-                                  enabled: activePrefs.uwuModeEnabled,
-                                ),
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(
-                                  minWidth: 30,
-                                  minHeight: 30,
-                                ),
-                                icon: Icon(
-                                  Icons.close_rounded,
-                                  size: 16,
-                                  color: scheme.error.withValues(alpha: 0.8),
-                                ),
-                                onPressed: () async {
-                                  HapticFeedback.lightImpact();
-                                  await settings?.onRemoveAccount
-                                      ?.call(acc.accountKey);
-                                },
+                          ),
+                          if (isActive)
+                            Icon(
+                              Icons.check_circle_rounded,
+                              size: 18,
+                              color: scheme.primary,
+                            )
+                          else if (canRemove)
+                            IconButton(
+                              key: ValueKey<String>(
+                                'profile-remove-account-${acc.accountKey}',
                               ),
-                          ],
-                        ),
+                              tooltip: uwuLabel(
+                                'Fiók eltávolítása',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 30,
+                                minHeight: 30,
+                              ),
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 16,
+                                color: scheme.error.withValues(alpha: 0.8),
+                              ),
+                              onPressed: () async {
+                                HapticFeedback.lightImpact();
+                                await settings?.onRemoveAccount
+                                    ?.call(acc.accountKey);
+                              },
+                            ),
+                        ],
                       ),
                     ),
-                  );
-                },
-              ),
-            ],
+                  ),
+                );
+              },
+            ),
           ],
         ],
       ),

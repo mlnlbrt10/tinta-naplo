@@ -318,6 +318,10 @@ class WearRemoteAuthManager private constructor(context: Context) :
                     val dataMap = runCatching { DataMapItem.fromDataItem(event.dataItem).dataMap }.getOrNull()
                         ?: continue
                     handleIncomingDashboardDataMapAsync(dataMap)
+                } else if (path == hu.mlnlbrt.tintanaplo.wear.data.WearPrefsStore.WEAR_DATA_WATCH_PREFS) {
+                    val dataMap = runCatching { DataMapItem.fromDataItem(event.dataItem).dataMap }.getOrNull()
+                        ?: continue
+                    hu.mlnlbrt.tintanaplo.wear.data.WearPrefsStore.applyIncomingPrefsDataMap(appContext, dataMap)
                 }
             }
         } catch (_: Throwable) {
@@ -330,6 +334,9 @@ class WearRemoteAuthManager private constructor(context: Context) :
         }
         checkPendingItemsAtPath(KretaSharedConfig.WEAR_DATA_DASHBOARD_SYNC) { dataMap ->
             handleIncomingDashboardMap(dashboardDataMapToMap(dataMap))
+        }
+        checkPendingItemsAtPath(hu.mlnlbrt.tintanaplo.wear.data.WearPrefsStore.WEAR_DATA_WATCH_PREFS) { dataMap ->
+            hu.mlnlbrt.tintanaplo.wear.data.WearPrefsStore.applyIncomingPrefsDataMap(appContext, dataMap)
         }
     }
 

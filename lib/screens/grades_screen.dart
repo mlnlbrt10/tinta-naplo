@@ -13,6 +13,7 @@ import '../services/token_storage_service.dart';
 import '../theme/minimalist_tokens.dart';
 import '../theme/oled_theme.dart';
 import '../utils/mommy_helper.dart';
+import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
@@ -1454,7 +1455,9 @@ class _GradesScreenState extends State<GradesScreen>
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: Padding(
-        padding: EdgeInsets.only(bottom: min.enabled ? 68 : 84),
+        padding: EdgeInsets.only(
+          bottom: min.enabled ? 68 : (isIOSPlatform ? 78 : 84),
+        ),
         child: isRealGlass
             ? Tooltip(
                 message: uwuLabel(
@@ -3195,76 +3198,9 @@ class _ScholarshipAndBreakdownDialogState
                           ],
                         ),
                         const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            for (int i = 0; i < 5; i++) ...[
-                              Expanded(
-                                child: () {
-                                  final g = 5 - i;
-                                  final count = counts[g] ?? 0;
-                                  final color =
-                                      OledTheme.gradeColor(g, widget.prefs);
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 8,
-                                      horizontal: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: color.withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(
-                                        color: color.withValues(alpha: 0.34),
-                                      ),
-                                    ),
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Container(
-                                            width: 20,
-                                            height: 20,
-                                            alignment: Alignment.center,
-                                            decoration: BoxDecoration(
-                                              color: color,
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                            ),
-                                            child: Text(
-                                              '$g',
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 11.5,
-                                                fontFeatures: [
-                                                  FontFeature.tabularFigures(),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            '${count}x',
-                                            style: theme.textTheme.labelMedium
-                                                ?.copyWith(
-                                              fontWeight: FontWeight.w800,
-                                              color: scheme.onSurface,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                }(),
-                              ),
-                              if (i < 4) const SizedBox(width: 6),
-                            ],
-                          ],
+                        SubjectGradeBreakdownStrip(
+                          counts: counts,
+                          prefs: widget.prefs,
                         ),
                       ],
                     ),
@@ -3277,12 +3213,12 @@ class _ScholarshipAndBreakdownDialogState
                   child: _distributionExpanded
                       ? Padding(
                           padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-                          child: GradeDistributionChart(
-                            counts: counts,
-                            totalGrades: totalGrades,
-                            weightedAverage: currentAvg ?? weightedAllGradesAvg,
-                            arithmeticAverage: arithmeticAvg,
+                          child: SubjectGradeTrendChart(
+                            grades: widget.allGrades,
                             prefs: _prefs,
+                            average: currentAvg ?? weightedAllGradesAvg,
+                            title: 'Jegyek alakulása (összes)',
+                            showBreakdownStrip: false,
                           ),
                         )
                       : const SizedBox.shrink(),
@@ -3756,22 +3692,6 @@ class _ScholarshipAndBreakdownDialogState
     );
   }
 
-  static String _hungarianGradeSuffix(int grade) {
-    switch (grade) {
-      case 5:
-        return '5-ös';
-      case 4:
-        return '4-es';
-      case 3:
-        return '3-as';
-      case 2:
-        return '2-es';
-      case 1:
-      default:
-        return '1-es';
-    }
-  }
-
   Widget _buildGradeSummaryFallbackBody({
     required ThemeData theme,
     required ColorScheme scheme,
@@ -3786,7 +3706,6 @@ class _ScholarshipAndBreakdownDialogState
         ? Colors.white.withValues(alpha: 0.04)
         : Colors.black.withValues(alpha: 0.03);
     final muted = OledTheme.mutedMetadataColor(scheme, theme.brightness);
-    final titleColor = OledTheme.cardTitleColor(scheme, theme.brightness);
 
     Widget buildAvgTile(String label, double? value) {
       final valueColor = value != null
@@ -3910,75 +3829,11 @@ class _ScholarshipAndBreakdownDialogState
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  for (int grade = 5; grade >= 1; grade--) ...[
-                    () {
-                      final c = counts[grade] ?? 0;
-                      final frac = totalGrades > 0 ? (c / totalGrades) : 0.0;
-                      final gradeColor = OledTheme.gradeColor(grade, _prefs);
-                      final label = '$c db ${_hungarianGradeSuffix(grade)}';
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 28,
-                              height: 28,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: gradeColor,
-                                borderRadius: BorderRadius.circular(9),
-                              ),
-                              child: Text(
-                                '$grade',
-                                style: const TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                  fontFeatures: [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(999),
-                                child: LinearProgressIndicator(
-                                  value: c == 0 ? 0.0 : frac.clamp(0.04, 1.0),
-                                  minHeight: 7,
-                                  backgroundColor: scheme.onSurface
-                                      .withValues(alpha: isDark ? 0.08 : 0.07),
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                    gradeColor,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            SizedBox(
-                              width: 82,
-                              child: Text(
-                                uwuLabel(label, enabled: _prefs.uwuModeEnabled),
-                                textAlign: TextAlign.right,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: c > 0 ? titleColor : muted,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }(),
-                    if (grade > 1)
-                      Divider(height: 1, thickness: 1, color: hairline),
-                  ],
+                  const SizedBox(height: 10),
+                  SubjectGradeBreakdownStrip(
+                    counts: counts,
+                    prefs: _prefs,
+                  ),
                 ],
               ),
             ),
@@ -3990,12 +3845,12 @@ class _ScholarshipAndBreakdownDialogState
             child: _distributionExpanded
                 ? Padding(
                     padding: const EdgeInsets.only(top: 12),
-                    child: GradeDistributionChart(
-                      counts: counts,
-                      totalGrades: totalGrades,
-                      weightedAverage: weightedAverage,
-                      arithmeticAverage: arithmeticAverage,
+                    child: SubjectGradeTrendChart(
+                      grades: widget.allGrades,
                       prefs: _prefs,
+                      average: weightedAverage,
+                      title: 'Jegyek alakulása (összes)',
+                      showBreakdownStrip: false,
                     ),
                   )
                 : const SizedBox.shrink(),
@@ -6152,6 +6007,8 @@ class _SubjectCustomizationSheetState
                       TextField(
                         controller: _subjController,
                         focusNode: _subjFocusNode,
+                        autocorrect: true,
+                        enableSuggestions: true,
                         decoration: InputDecoration(
                           labelText: uwuLabel(
                             'Tantárgy saját elnevezése',
@@ -6169,6 +6026,8 @@ class _SubjectCustomizationSheetState
                         TextField(
                           controller: _teacherController,
                           focusNode: _teacherFocusNode,
+                          autocorrect: true,
+                          enableSuggestions: true,
                           decoration: InputDecoration(
                             labelText: uwuLabel(
                               'Tanár átnevezése (${widget.primaryTeacher})',

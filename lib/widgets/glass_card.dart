@@ -39,10 +39,13 @@ bool resolveSoftBlurEnabled([UserProfilePrefs? prefs]) =>
     resolveLiquidGlassEnabled(prefs);
 
 double resolveSoftBlurBackdropSigma([UserProfilePrefs? prefs]) {
-  if (isIOSPlatform) return 10.0;
   final skin = prefs?.customSkinConfig ?? UserProfilePrefs.activeCustomSkin;
   if (skin.enabled && skin.glassBlur != null) {
     return skin.glassBlur!;
+  }
+  final customSigma = prefs?.cardBlurSigma;
+  if (!isIOSPlatform && customSigma != null && customSigma >= 4.0) {
+    return customSigma.clamp(4.0, 24.0);
   }
   return 10.0;
 }
@@ -239,9 +242,46 @@ class LiquidGlassSurface extends StatelessWidget {
           : _scaleBoxBorderAlpha(specularBorder, t);
 
       final Widget glassContent;
-      final useRealShaderDock = isDockStyle &&
+      final useNativeIos = NativeIosLiquidGlassSurface.shouldUseNativeView;
+      final useRealShaderSurface = (isDockStyle ||
+              effectiveRadius.topLeft.x >= 18.0) &&
           TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
-      if (useRealShaderDock) {
+      if (useNativeIos) {
+        final accentTint = glassTintColor ?? scheme.primary;
+        glassContent = Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              child: ClipRRect(
+                borderRadius: effectiveRadius,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    NativeIosLiquidGlassSurface(
+                      borderRadius: effectiveRadius,
+                      tintColor: accentTint,
+                      tintOpacity: isDockStyle ? 0.14 : 0.18,
+                      isInteractive: isDockStyle,
+                      isCapsule: effectiveRadius.topLeft.x >= 900,
+                      isDark: isDark,
+                    ),
+                    OpticalGlassSpecularRim(
+                      borderRadius: effectiveRadius,
+                      isDark: isDark,
+                      intensity: t * (isDockStyle ? 0.85 : 0.72),
+                      accentTint: accentTint,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: padding,
+              child: innerChild,
+            ),
+          ],
+        );
+      } else if (useRealShaderSurface) {
         glassContent = Stack(
           clipBehavior: Clip.none,
           children: [
@@ -249,11 +289,12 @@ class LiquidGlassSurface extends StatelessWidget {
               child: IgnorePointer(
                 child: TintaLiquidGlassBox(
                   borderRadius: effectiveRadius,
-                  refractionHeight: 18.0,
+                  refractionHeight: isDockStyle ? 18.0 : 16.0,
                   blurSigma: 6.0,
-                  tintColor: isDark
-                      ? const Color(0xFF121620).withValues(alpha: 0.16)
-                      : Colors.white.withValues(alpha: 0.28),
+                  tintColor: glassTintColor ??
+                      (isDark
+                          ? const Color(0xFF121620).withValues(alpha: 0.16)
+                          : Colors.white.withValues(alpha: 0.28)),
                   child: const SizedBox.expand(),
                 ),
               ),
@@ -264,9 +305,9 @@ class LiquidGlassSurface extends StatelessWidget {
             ),
           ],
         );
-      } else if (isDockStyle) {
-        // Keep the BackdropFilter blur clipped inside the rounded dock capsule
-        // while allowing child liquid bubbles to overscroll past left/right ends.
+      } else {
+        // Keep the optical backdrop blur clipped inside the rounded capsule
+        // while allowing child liquid bubbles or popovers to render cleanly.
         glassContent = Stack(
           clipBehavior: Clip.none,
           children: [
@@ -275,21 +316,30 @@ class LiquidGlassSurface extends StatelessWidget {
                 child: RepaintBoundary(
                   child: ClipRRect(
                     borderRadius: effectiveRadius,
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(
-                        sigmaX: animatedSigma,
-                        sigmaY: animatedSigma,
-                      ),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [animTopTint, animBottomTint],
+                    child: OpticalBackdropGlass(
+                      blurSigma: animatedSigma,
+                      zoomFactor: isDockStyle ? 1.036 : 1.024,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [animTopTint, animBottomTint],
+                              ),
+                              borderRadius: effectiveRadius,
+                              border: animBorder,
+                            ),
                           ),
-                          borderRadius: effectiveRadius,
-                          border: animBorder,
-                        ),
+                          OpticalGlassSpecularRim(
+                            borderRadius: effectiveRadius,
+                            isDark: isDark,
+                            intensity: t * (isDockStyle ? 0.85 : 0.72),
+                            accentTint: scheme.primary,
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -301,31 +351,6 @@ class LiquidGlassSurface extends StatelessWidget {
               child: innerChild,
             ),
           ],
-        );
-      } else {
-        glassContent = RepaintBoundary(
-          child: ClipRRect(
-            borderRadius: effectiveRadius,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(
-                sigmaX: animatedSigma,
-                sigmaY: animatedSigma,
-              ),
-              child: Container(
-                padding: padding,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [animTopTint, animBottomTint],
-                  ),
-                  borderRadius: effectiveRadius,
-                  border: animBorder,
-                ),
-                child: innerChild,
-              ),
-            ),
-          ),
         );
       }
 
@@ -483,7 +508,7 @@ Future<T?> showSoftBlurDialog<T>({
                     prefs: prefs,
                     borderRadius: borderRadius,
                     padding: contentPadding,
-                    highContrastExpanded: true,
+                    highContrastExpanded: false,
                     contentOpacityAnimation: fadeCurved,
                     boxShadow: [
                       BoxShadow(
@@ -592,7 +617,7 @@ class SoftGlassCard extends StatelessWidget {
       );
     }
 
-    if (!activePrefs.liquidGlassEnabled) {
+    if (!resolveLiquidGlassEnabled(activePrefs)) {
       final isOledBorderless = OledTheme.isOledBorderlessCardMode(
             activePrefs,
             theme.brightness,
@@ -757,28 +782,32 @@ class SoftGlassCard extends StatelessWidget {
 
     final glassCard = ClipRRect(
       borderRadius: effectiveRadius,
-      child: Container(
-        padding: padding,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            stops: const [0.0, 0.35, 1.0],
-            colors: [topHighlightStop, midBodyStop, bottomDepthStop],
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                stops: const [0.0, 0.32, 1.0],
+                colors: [topHighlightStop, midBodyStop, bottomDepthStop],
+              ),
+              borderRadius: effectiveRadius,
+              border: glassBorder,
+            ),
+            child: readabilityProtectedContent,
           ),
-          borderRadius: effectiveRadius,
-          border: glassBorder,
-        ),
-        foregroundDecoration: BoxDecoration(
-          borderRadius: effectiveRadius,
-          border: Border(
-            top: BorderSide(
-              color: Colors.white.withValues(alpha: isDark ? 0.08 : 0.65),
-              width: 0.85,
+          Positioned.fill(
+            child: OpticalGlassSpecularRim(
+              borderRadius: effectiveRadius,
+              isDark: isDark,
+              intensity: 0.72,
+              accentTint: scheme.primary,
             ),
           ),
-        ),
-        child: readabilityProtectedContent,
+        ],
       ),
     );
 

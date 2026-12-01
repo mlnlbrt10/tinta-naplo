@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter, lerpDouble;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import '../providers/app_providers.dart';
 import '../theme/minimalist_tokens.dart';
 import '../utils/uwu_helper.dart';
+import 'glass_card.dart';
+import 'tinta_liquid_glass.dart';
 
 enum _TintaRefreshPhase {
   idle,
@@ -378,7 +380,7 @@ class _TintaPullCapsule extends StatelessWidget {
     final prefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
     final min = MinimalistTokens.of(prefs);
     final uwuOn = prefs?.uwuModeEnabled ?? false;
-    final useBlur = (prefs?.liquidGlassEnabled ?? true) && !min.enabled;
+    final useBlur = resolveLiquidGlassEnabled(prefs) && !min.enabled;
 
     final threshold = math.max(24.0, displacement);
     final progress = (state.pullExtent / threshold).clamp(0.0, 1.0);
@@ -484,26 +486,113 @@ class _TintaPullCapsule extends StatelessWidget {
       ),
     );
 
-    final clippedPill = useBlur
-        ? ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-              child: pillBody,
+    final vis = state.visibility.clamp(0.0, 1.0);
+    final pillContentRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        RepaintBoundary(
+          child: SizedBox(
+            width: 22,
+            height: 18,
+            child: isRefreshing
+                ? _TintaInkWaveDots(
+                    animation: pulseAnimation,
+                    color: scheme.primary,
+                  )
+                : CustomPaint(
+                    painter: TintaPullInkArcPainter(
+                      progress: progress,
+                      armed: isArmed,
+                      accentColor: scheme.primary,
+                      trackColor: scheme.onSurface.withValues(
+                        alpha: isDark ? 0.16 : 0.12,
+                      ),
+                    ),
+                  ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          style: theme.textTheme.labelMedium?.copyWith(
+            fontSize: 12.2,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.1,
+            color: (isArmed || isRefreshing)
+                ? scheme.primary
+                : scheme.onSurface.withValues(alpha: 0.84),
+          ),
+        ),
+      ],
+    );
+
+    final Widget surfacedPill;
+    if (useBlur) {
+      if (NativeIosLiquidGlassSurface.shouldUseNativeView) {
+        surfacedPill = ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: SizedBox(
+            key: const ValueKey<String>('tinta-pull-to-refresh-capsule'),
+            height: 36,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
+                  child: NativeIosLiquidGlassSurface(
+                    borderRadius: BorderRadius.circular(999),
+                    tintColor: scheme.primary,
+                    tintOpacity: (isArmed || isRefreshing) ? 0.22 * vis : 0.12 * vis,
+                    isCapsule: true,
+                    isDark: isDark,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 13),
+                  child: Opacity(opacity: vis, child: pillContentRow),
+                ),
+              ],
             ),
-          )
-        : pillBody;
+          ),
+        );
+      } else {
+        surfacedPill = ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: OpticalBackdropGlass(
+            blurSigma: 14.0 * vis,
+            zoomFactor: 1.0 + 0.032 * vis,
+            child: Container(
+              key: const ValueKey<String>('tinta-pull-to-refresh-capsule'),
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 13),
+              decoration: BoxDecoration(
+                color: bgColor.withValues(alpha: bgColor.a * vis),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: borderColor.withValues(alpha: borderColor.a * vis),
+                  width: (isArmed || isRefreshing) ? 1.15 : 0.9,
+                ),
+              ),
+              child: Opacity(opacity: vis, child: pillContentRow),
+            ),
+          ),
+        );
+      }
+    } else {
+      surfacedPill = Opacity(
+        opacity: vis,
+        child: pillBody,
+      );
+    }
 
     return Align(
       alignment: Alignment.topCenter,
-      child: Opacity(
-        opacity: state.visibility.clamp(0.0, 1.0),
-        child: Transform.translate(
-          offset: Offset(0, translateY),
-          child: Transform.scale(
-            scale: scale,
-            child: clippedPill,
-          ),
+      child: Transform.translate(
+        offset: Offset(0, translateY),
+        child: Transform.scale(
+          scale: scale,
+          child: surfacedPill,
         ),
       ),
     );

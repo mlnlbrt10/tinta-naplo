@@ -206,9 +206,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Mommy mód'), findsOneWidget);
-      await tester.tap(
-        find.descendant(of: mommySwitch, matching: find.byType(Switch)),
-      );
+      await tester.tap(mommySwitch);
       await tester.pumpAndSettle();
       expect(current.devMommyModeEnabled, isTrue);
       expect(current.uwuModeEnabled, isFalse);
@@ -250,14 +248,22 @@ void main() {
     });
   });
 
-  group('Part 5.3 & 5.4: Pure white grade badges, rich amber grade 3 & interactive charts', () {
-    test('Grade 3 defaults to rich amber 0xFFD97706 and migrates legacy 0xFFF9A825', () {
-      expect(OledTheme.gradeColor(3).toARGB32(), 0xFFD97706);
-      expect(UserProfilePrefs.defaultGradeColors[3], 0xFFD97706);
+  group('Part 5.3 & 5.4: Pure white grade badges, distinct yellow grade 3 & interactive charts', () {
+    test('Grade 3 defaults to warm yellow 0xFFEAB308 and migrates legacy 0xFFF9A825 / 0xFFD97706', () {
+      expect(OledTheme.gradeColor(3).toARGB32(), 0xFFEAB308);
+      expect(UserProfilePrefs.defaultGradeColors[3], 0xFFEAB308);
+      expect(
+        OledTheme.gradeColor(3).toARGB32(),
+        isNot(equals(OledTheme.gradeColor(2).toARGB32())),
+      );
       final migrated = UserProfilePrefs.fromJson(<String, dynamic>{
         'customGradeColors': <String, dynamic>{'3': 0xFFF9A825},
       });
-      expect(migrated.colorForGrade(3).toARGB32(), 0xFFD97706);
+      expect(migrated.colorForGrade(3).toARGB32(), 0xFFEAB308);
+      final migratedAmber = UserProfilePrefs.fromJson(<String, dynamic>{
+        'customGradeColors': <String, dynamic>{'3': 0xFFD97706},
+      });
+      expect(migratedAmber.colorForGrade(3).toARGB32(), 0xFFEAB308);
     });
 
     testWidgets('TranslucentGradeBadge uses pure white (#FFFFFF) text for all grades 1..5', (tester) async {

@@ -11,6 +11,7 @@ import 'package:tinta_naplo/theme/oled_theme.dart';
 import 'package:tinta_naplo/widgets/animation_helpers.dart';
 import 'package:tinta_naplo/widgets/christmas_snowfall_overlay.dart';
 import 'package:tinta_naplo/widgets/glass_card.dart';
+import 'package:tinta_naplo/widgets/tinta_liquid_glass.dart';
 
 StoredSession _testSession() => StoredSession(
       accessToken: 'acc',
@@ -677,7 +678,8 @@ void main() {
         );
 
         // Toggle Liquid Glass OFF -> all sub-options (sliders, backdrop presets, physics modes) collapse immediately
-        final lgSwitch = find.widgetWithText(SwitchListTile, 'Liquid Glass');
+        final lgSwitch =
+            find.widgetWithText(TintaSwitchListTile, 'Liquid Glass');
         await tester.scrollUntilVisible(
           lgSwitch,
           -160,
