@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kreta_api/kreta_api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tinta_naplo/providers/app_providers.dart';
+import 'package:tinta_naplo/screens/about_app_screen.dart';
 import 'package:tinta_naplo/screens/developer_options_screen.dart';
 import 'package:tinta_naplo/screens/more_screen.dart';
 import 'package:tinta_naplo/services/bug_report_service.dart';
@@ -21,7 +22,6 @@ import 'package:tinta_naplo/services/wear_sync_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
 import 'package:tinta_naplo/utils/platform_support.dart';
 import 'package:tinta_naplo/widgets/animation_helpers.dart';
-import 'package:tinta_naplo/widgets/glass_card.dart';
 
 StoredSession _iosTestSession() => StoredSession(
       accessToken: 'ios_access',
@@ -80,40 +80,43 @@ void main() {
     expect(isAndroidPlatform, isTrue);
   });
 
-  test('iOS enforces native Liquid Glass and strips Android theme overrides', () {
+  test('iOS enforces native Liquid Glass and unlocks theme, accent & backdrop customization', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
 
     final permissivePrefs = const UserProfilePrefs(
       themeStyle: AppThemeStyle.standardDark,
       liquidGlassEnabled: false,
-      liquidGlassMode: LiquidGlassMode.smokedObsidian,
+      liquidGlassMode: LiquidGlassMode.opticalPrism,
+      backgroundPreset: 'nordic_slate',
+      animatedBackdropPreset: AnimatedBackdropPreset.causticWater,
+      seedColorValue: 0xFFE91E63,
       useDynamicColor: true,
-      customBackdropPath: '/tmp/custom.jpg',
-      cardOpacity: 1.0,
-      cardBlurSigma: 0.0,
+      cardOpacity: 0.72,
+      cardBlurSigma: 5.0,
     )
         .withMinimalistMode(true)
+        .withChristmasMode(true)
         .withCustomSkin(enabled: true, css: ':root { --bg: #112233; }')
         .withFitymaMode(true)
         .withLiveActivityEnabled(true);
 
     final effective = permissivePrefs.effectiveForPlatform();
+    // Custom Glass mode, background presets, animated backdrop & accent color stay unlocked on iOS.
     expect(effective.liquidGlassEnabled, isTrue);
-    expect(effective.liquidGlassMode, LiquidGlassMode.classicFrost);
+    expect(effective.liquidGlassMode, LiquidGlassMode.opticalPrism);
+    expect(effective.backgroundPreset, 'nordic_slate');
+    expect(effective.animatedBackdropPreset, AnimatedBackdropPreset.causticWater);
+    expect(effective.seedColorValue, 0xFFE91E63);
+    expect(effective.christmasModeEnabled, isTrue);
     expect(effective.minimalistModeEnabled, isFalse);
     expect(effective.useDynamicColor, isFalse);
     expect(effective.customSkinEnabled, isFalse);
     expect(effective.fitymaModeEnabled, isFalse);
-    // Live Activity parity is enabled on iOS as well as Android.
     expect(effective.liveActivityEnabled, isTrue);
-    expect(effective.customBackdropPath, isNull);
-    expect(effective.cardOpacity, lessThan(1.0));
-    expect(effective.cardBlurSigma, greaterThan(0.0));
-    expect(resolveLiquidGlassEnabled(permissivePrefs), isTrue);
-    expect(resolveSoftBlurBackdropSigma(permissivePrefs), 10.0);
 
     final settingsProvider = SettingsProvider(initialPrefs: permissivePrefs);
-    expect(settingsProvider.prefs.liquidGlassEnabled, isTrue);
+    expect(settingsProvider.prefs.liquidGlassMode, LiquidGlassMode.opticalPrism);
+    expect(settingsProvider.prefs.backgroundPreset, 'nordic_slate');
     expect(settingsProvider.prefs.minimalistModeEnabled, isFalse);
   });
 
@@ -288,7 +291,7 @@ void main() {
 
     // Android-only sections hidden on iOS
     expect(find.text('Naptár szinkronizálás'), findsNothing);
-    expect(find.text('Rendszertéma és Liquid Glass'), findsOneWidget);
+    expect(find.text('Alaptéma, Színek, Háttér és Liquid Glass'), findsOneWidget);
 
     // Open Megjelenés és témák -> pushed subscreen
     await tester.tap(find.text('Megjelenés és témák'));
@@ -296,7 +299,7 @@ void main() {
 
     expect(
       find.byKey(const ValueKey<String>('ios-liquid-glass-locked-card')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.byKey(const ValueKey<String>('ios-theme-chip-system')),
@@ -310,12 +313,6 @@ void main() {
       find.byKey(const ValueKey<String>('ios-theme-chip-light')),
       findsOneWidget,
     );
-    // Android-only visual customization switches/options stripped
-    expect(find.text('OLED Fekete'), findsNothing);
-    expect(find.text('Minimalista mód'), findsNothing);
-    expect(find.text('Material You (Rendszerszín követése)'), findsNothing);
-    expect(find.text('Alkalmazás ikon'), findsNothing);
-
     await tester.tap(find.byKey(const ValueKey<String>('ios-theme-chip-light')));
     await tester.pumpAndSettle();
     expect(capturedPrefs.followSystemTheme, isFalse);
@@ -326,6 +323,49 @@ void main() {
     await tester.pumpAndSettle();
     expect(capturedPrefs.followSystemTheme, isTrue);
     expect(capturedPrefs.liquidGlassEnabled, isTrue);
+
+    // Unlocked iOS appearance customization controls & popup selectors
+    final scroll = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .last;
+    Future<void> expectVisibleAfterScroll(String keyName) async {
+      final f = find.byKey(ValueKey<String>(keyName));
+      await tester.scrollUntilVisible(f, 180, scrollable: scroll);
+      expect(f, findsOneWidget);
+    }
+
+    await expectVisibleAfterScroll('seed-color-custom-hex-btn');
+    await expectVisibleAfterScroll('appearance-liquid-glass-mode-row');
+    await expectVisibleAfterScroll('appearance-backdrop-effect-row');
+    await expectVisibleAfterScroll('appearance-animated-backdrop-row');
+    await expectVisibleAfterScroll('appearance-swipe-target-row');
+    await expectVisibleAfterScroll('appearance-modal-close-mode-row');
+    // Android-only switches remain hidden on iOS
+    expect(find.text('OLED Fekete'), findsNothing);
+    expect(find.text('Minimalista mód'), findsNothing);
+    expect(find.text('Material You (Rendszerszín követése)'), findsNothing);
+
+    // AboutAppScreen on iOS renames header to 'Forráskód és Névjegy' and hides OTA update button
+    await tester.pumpWidget(
+      MaterialApp(
+        key: const ValueKey<String>('ios-about-app-root'),
+        home: AboutAppScreen(
+          prefs: const UserProfilePrefs(),
+          onPrefsChanged: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Forráskód és Névjegy'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Forráskód és Névjegy'), findsOneWidget);
+    expect(find.text('Frissítések és Forráskód'), findsNothing);
+    expect(find.text('Frissítések keresése'), findsNothing);
   });
 
   testWidgets(

@@ -54,6 +54,9 @@ object WearPrefsStore {
         sp.edit().putBoolean(KEY_CHRISTMAS_MODE, enabled).apply()
         val current = ensureLoaded(appCtx)
         _prefs.value = current.copy(christmasModeEnabled = enabled)
+        runCatching {
+            hu.mlnlbrt.tintanaplo.wear.sync.KretaSyncWorker.requestTileUpdate(appCtx)
+        }
         if (syncToPhone) {
             pushChristmasModeToPhoneAsync(appCtx, enabled)
         }

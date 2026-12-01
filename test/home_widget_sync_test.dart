@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kreta_api/kreta_api.dart';
 import 'package:tinta_naplo/providers/app_providers.dart';
 import 'package:tinta_naplo/screens/developer_options_screen.dart';
+import 'package:tinta_naplo/screens/more_screen.dart';
 import 'package:tinta_naplo/services/home_widget_sync_service.dart';
+import 'package:tinta_naplo/services/kreta_client.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/services/wear_sync_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -202,14 +204,47 @@ void main() {
     });
   });
 
-  group('Developer Options Live Activity toggle & hub badge', () {
+  group('Appearance Live Activity toggle & Developer Options cleanup', () {
     testWidgets(
-      'shows Aktív badge on hub tile and toggles + refreshes Now Bar in Demo Mode',
+      'DeveloperIntegrationsSubPage omits duplicate Live Activity switch and Appearance toggles Live Activity cleanly',
       (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
         final bridge = _MockHomeWidgetBridge()..attach();
         addTearDown(bridge.detach);
-        final widgetSync = HomeWidgetSyncService.forTest(bridge.channel);
+        const realChannel = MethodChannel('hu.mlnlbrt.tintanaplo/home_widget');
+        final realCalls = <MethodCall>[];
+        var realCanPromote = false;
+        var openedPromotion = false;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(realChannel, (MethodCall call) async {
+          realCalls.add(call);
+          switch (call.method) {
+            case 'syncTimetableData':
+              return true;
+            case 'setLiveActivityEnabled':
+              return true;
+            case 'refreshLiveUpdateNow':
+              return true;
+            case 'canPostPromotedNotifications':
+              return realCanPromote;
+            case 'openPromotedNotificationSettings':
+              openedPromotion = true;
+              return true;
+          }
+          return null;
+        });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(realChannel, null);
+        });
 
+        final widgetSync = HomeWidgetSyncService.forTest(bridge.channel);
         final settingsProvider = SettingsProvider(
           storage: const TokenStorageService(),
         );
@@ -218,42 +253,7 @@ void main() {
           const UserProfilePrefs().withDemoMode(true),
         );
 
-        await tester.pumpWidget(
-          AppProvidersScope(
-            settings: settingsProvider,
-            theme: ThemeProvider(settingsProvider),
-            commute: CommuteProvider(settingsProvider),
-            child: MaterialApp(
-              home: Scaffold(
-                body: ListenableBuilder(
-                  listenable: settingsProvider,
-                  builder: (context, _) => SingleChildScrollView(
-                    child: DeveloperOptionsMenuList(
-                      prefs: settingsProvider.prefs,
-                      onPrefsChanged: (_) {},
-                      wearSyncService: _FakeWearSync(),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        // Wait bounded frames (AdaptiveBackgroundScaffold + TintaToast animate continuously)
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-
-        // Initially Live Activity is OFF -> no 'Aktív' pill on integrations tile
-        final integrationsTile = find.byKey(
-          const ValueKey<String>('dev-hub-tile-integrations'),
-        );
-        expect(integrationsTile, findsOneWidget);
-        expect(
-          find.descendant(of: integrationsTile, matching: find.text('Aktív')),
-          findsNothing,
-        );
-
-        // Render Integrations SubPage directly with test bridge
+        // DeveloperIntegrationsSubPage must NOT contain dev-live-activity-switch anymore
         await tester.pumpWidget(
           AppProvidersScope(
             settings: settingsProvider,
@@ -270,28 +270,64 @@ void main() {
         );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
-
-        expect(find.text('Élő tevékenység (Now Bar)'), findsOneWidget);
         expect(
-          find.text(
-            'Aktuális óra és visszaszámláló megjelenítése a zárolási képernyőn és az állapotsoron',
-          ),
-          findsOneWidget,
+          find.byKey(const ValueKey<String>('dev-live-activity-switch')),
+          findsNothing,
         );
-        expect(find.text('Élő értesítés frissítése most'), findsOneWidget);
 
-        // Toggle Live Activity ON (when promotion permission is pending, prompts Settings launch)
-        bridge.canPromoteNotifications = false;
-        final liveSwitch = find.byKey(
-          const ValueKey<String>('dev-live-activity-switch'),
+        // Toggle Live Activity inside AppSettingsScreen -> Megjelenés és témák
+        final session = StoredSession(
+          accessToken: 'acc',
+          refreshToken: 'ref',
+          idToken: 'id',
+          instituteCode: 'klik-test',
+          userName: 'teszt',
+          expiresAt: DateTime.now().add(const Duration(hours: 2)),
         );
+        await tester.pumpWidget(
+          AppProvidersScope(
+            settings: settingsProvider,
+            theme: ThemeProvider(settingsProvider),
+            commute: CommuteProvider(settingsProvider),
+            child: ListenableBuilder(
+              listenable: settingsProvider,
+              builder: (_, __) => MaterialApp(
+                home: AppSettingsScreen(
+                  session: session,
+                  student: null,
+                  kretaClient: KretaClient(),
+                  prefs: settingsProvider.prefs,
+                  onPrefsChanged: (next) => settingsProvider.updatePrefs(next),
+                  onLogout: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Megjelenés és témák'));
+        await tester.pumpAndSettle();
+
+        final liveSwitch = find.byKey(
+          const ValueKey<String>('appearance-live-activity-switch'),
+        );
+        await tester.scrollUntilVisible(
+          liveSwitch,
+          180,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(liveSwitch);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Live Activity'), findsWidgets);
         await tester.tap(liveSwitch);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
         expect(settingsProvider.prefs.liveActivityEnabled, isTrue);
         expect(
-          bridge.calls.map((c) => c.method),
+          realCalls.map((c) => c.method),
           containsAll(<String>[
             'setLiveActivityEnabled',
             'syncTimetableData',
@@ -299,56 +335,24 @@ void main() {
             'canPostPromotedNotifications',
           ]),
         );
-        expect(find.text('Beállítások megnyitása'), findsOneWidget);
-        await tester.tap(find.text('Beállítások megnyitása'));
-        await tester.pump();
-        expect(bridge.openedPromotionSettings, isTrue);
-        expect(
-          find.byKey(const ValueKey<String>('dev-live-activity-promotion-banner')),
-          findsOneWidget,
-        );
 
-        // Tap diagnostic refresh button
-        bridge.calls.clear();
-        await tester.tap(
-          find.byKey(const ValueKey<String>('dev-live-activity-refresh-btn')),
+        expect(find.text('Now Bar engedélyezése'), findsOneWidget);
+        await tester.ensureVisible(find.text('Now Bar engedélyezése'));
+        await tester.tap(find.text('Now Bar engedélyezése'));
+        await tester.pump();
+        expect(openedPromotion, isTrue);
+
+        realCalls.clear();
+        final refreshBtn = find.byKey(
+          const ValueKey<String>('appearance-live-activity-refresh-btn'),
         );
+        await tester.ensureVisible(refreshBtn);
+        await tester.tap(refreshBtn);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
-
         expect(
-          bridge.calls.map((c) => c.method),
+          realCalls.map((c) => c.method),
           containsAll(<String>['syncTimetableData', 'refreshLiveUpdateNow']),
-        );
-
-        // Hub tile reflects 'Aktív' badge when enabled
-        await tester.pumpWidget(
-          AppProvidersScope(
-            settings: settingsProvider,
-            theme: ThemeProvider(settingsProvider),
-            commute: CommuteProvider(settingsProvider),
-            child: MaterialApp(
-              home: Scaffold(
-                body: SingleChildScrollView(
-                  child: DeveloperOptionsMenuList(
-                    prefs: settingsProvider.prefs,
-                    onPrefsChanged: (_) {},
-                    wearSyncService: _FakeWearSync(),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-
-        expect(
-          find.descendant(
-            of: find.byKey(const ValueKey<String>('dev-hub-tile-integrations')),
-            matching: find.text('Aktív'),
-          ),
-          findsOneWidget,
         );
       },
     );

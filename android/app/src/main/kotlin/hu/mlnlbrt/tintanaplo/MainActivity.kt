@@ -161,6 +161,11 @@ open class MainActivity : FlutterActivity() {
 
             val builder = NotificationCompat.Builder(context, TRANSIT_NOTIFICATION_CHANNEL_ID)
                 .setSmallIcon(KretaNotificationDispatcher.resolveSmallIconRes(context))
+                .apply {
+                    KretaNotificationDispatcher.renderLargeIconBitmap(context)?.let { largeIcon ->
+                        setLargeIcon(largeIcon)
+                    }
+                }
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -474,6 +479,7 @@ open class MainActivity : FlutterActivity() {
                 val title = args?.get("title")?.toString() ?: "Tinta Napló"
                 val body = args?.get("body")?.toString().orEmpty()
                 val payloadJson = args?.get("payloadJson")?.toString()
+                val appIconPreset = args?.get("appIconPreset")?.toString()
                 KretaNotificationDispatcher.showNotification(
                     applicationContext,
                     notificationId,
@@ -481,6 +487,7 @@ open class MainActivity : FlutterActivity() {
                     title,
                     body,
                     payloadJson = payloadJson,
+                    iconPresetOverride = appIconPreset,
                 )
                 result.success(true)
             }

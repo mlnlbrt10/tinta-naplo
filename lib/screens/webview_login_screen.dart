@@ -53,10 +53,6 @@ class _WebViewLoginScreenState extends State<WebViewLoginScreen> {
       loginHint: widget.initialUsername,
     );
 
-    if (widget.initialInstituteCode == null && widget.initialUsername == null) {
-      unawaited(WebViewCookieManager().clearCookies().catchError((_) => false));
-    }
-
     _webViewController = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setUserAgent(KretaAuthConfig.userAgent)
@@ -92,8 +88,22 @@ class _WebViewLoginScreenState extends State<WebViewLoginScreen> {
             }
           },
         ),
-      )
-      ..loadRequest(_authorizationUri);
+      );
+
+    if (widget.initialInstituteCode == null && widget.initialUsername == null) {
+      unawaited(
+        WebViewCookieManager()
+            .clearCookies()
+            .catchError((_) => false)
+            .whenComplete(() {
+          if (mounted) {
+            _webViewController.loadRequest(_authorizationUri);
+          }
+        }),
+      );
+    } else {
+      _webViewController.loadRequest(_authorizationUri);
+    }
   }
 
   Future<void> _handleOAuthRedirect(String redirectUrl) async {

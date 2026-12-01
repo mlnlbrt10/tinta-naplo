@@ -238,15 +238,15 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 200));
 
-        await tester.scrollUntilVisible(
-          find.text('Bekapcsolási útmutató (Samsung / Android 16+):'),
-          250,
-          scrollable: find.byType(Scrollable).first,
+        expect(
+          find.byKey(const ValueKey<String>('dev-live-activity-switch')),
+          findsNothing,
         );
         expect(
           find.text('Bekapcsolási útmutató (Samsung / Android 16+):'),
-          findsOneWidget,
+          findsNothing,
         );
+        expect(find.text('Wear OS Okosóra Kapcsolat'), findsOneWidget);
       },
     );
   });

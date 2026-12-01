@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,6 +95,7 @@ import hu.mlnlbrt.tintanaplo.wear.data.TokenExpiredException
 import hu.mlnlbrt.tintanaplo.wear.data.WearPrefsStore
 import hu.mlnlbrt.tintanaplo.wear.sync.KretaSyncScheduler
 import hu.mlnlbrt.tintanaplo.wear.sync.KretaSyncWorker
+import hu.mlnlbrt.tintanaplo.wear.ui.theme.LocalWearChristmasMode
 import hu.mlnlbrt.tintanaplo.wear.ui.theme.TintaColors
 import hu.mlnlbrt.tintanaplo.wear.ui.theme.TintaWearTheme
 import kotlinx.coroutines.CancellationException
@@ -200,6 +202,14 @@ fun TintaWearApp(resumeEpoch: Int = 0) {
         }
     }
 
+    val wearPrefs by WearPrefsStore.prefs.collectAsState()
+    LaunchedEffect(Unit) {
+        WearPrefsStore.ensureLoaded(context)
+        withContext(Dispatchers.IO) {
+            WearPrefsStore.pullInitialPrefsFromDataLayer(context)
+        }
+    }
+
     LaunchedEffect(resumeEpoch) {
         val loaded = withContext(Dispatchers.IO) {
             runCatching { tokenStore.loadSession() }.getOrNull()
@@ -207,26 +217,60 @@ fun TintaWearApp(resumeEpoch: Int = 0) {
         session = loaded
     }
 
-    TintaWearTheme {
-        val activeSession = session
-        if (activeSession == null) {
-            WearLoginScreen(
-                authStatus = authStatus,
-                noticeMessage = loginNotice,
-                onStartPhoneLogin = {
-                    loginNotice = null
-                    scope.launch {
-                        remoteAuth.startPhoneLogin()
-                    }
-                },
-            )
-        } else {
-            WearThreePageWatchUi(
-                session = activeSession,
-                tokenStore = tokenStore,
-                apiClient = apiClient,
-                resumeEpoch = resumeEpoch,
-                dashboardSyncEpoch = dashboardSyncEpoch,
+    TintaWearTheme(christmasModeEnabled = wearPrefs.christmasModeEnabled) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            val activeSession = session
+            if (activeSession == null) {
+                WearLoginScreen(
+                    authStatus = authStatus,
+                    noticeMessage = loginNotice,
+                    onStartPhoneLogin = {
+                        loginNotice = null
+                        scope.launch {
+                            remoteAuth.startPhoneLogin()
+                        }
+                    },
+                )
+            } else {
+                WearThreePageWatchUi(
+                    session = activeSession,
+                    tokenStore = tokenStore,
+                    apiClient = apiClient,
+                    resumeEpoch = resumeEpoch,
+                    dashboardSyncEpoch = dashboardSyncEpoch,
+                )
+            }
+            if (wearPrefs.christmasModeEnabled) {
+                WearChristmasSnowfallOverlay(modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+@Composable
+private fun WearChristmasSnowfallOverlay(modifier: Modifier = Modifier) {
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            phase = (phase + 0.012f) % 1f
+            delay(50L)
+        }
+    }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val count = 18
+        for (i in 0 until count) {
+            val seed = (i * 0.6180339f) % 1f
+            val speed = 0.7f + (i % 3) * 0.25f
+            val xNorm = (seed + 0.03f * sin((phase * 6.283f + i).toDouble()).toFloat()).coerceIn(0f, 1f)
+            val yNorm = ((seed * 1.37f + phase * speed) % 1f)
+            val radius = (1.1f + (i % 3) * 0.65f).dp.toPx()
+            val alpha = 0.22f + (i % 4) * 0.10f
+            drawCircle(
+                color = Color.White.copy(alpha = alpha),
+                radius = radius,
+                center = Offset(xNorm * w, yNorm * h),
             )
         }
     }
@@ -323,20 +367,26 @@ private fun WearThreePageWatchUi(
         daySelection.isShowingToday,
         rolloverState.todayStatus.currentLesson,
         boundaryNowMs,
+        wearPrefs.christmasModeEnabled,
     ) {
         buildTimetableRowModels(
             lessons = daySelection.lessons,
             isShowingToday = daySelection.isShowingToday,
             currentLesson = rolloverState.todayStatus.currentLesson,
             boundaryNowMs = boundaryNowMs,
+            christmasModeEnabled = wearPrefs.christmasModeEnabled,
         )
     }
 
     val recentGradeRows = remember(grades) {
         buildGradeRowModels(grades)
     }
-    val upcomingExamRows = remember(exams, boundaryNowMs) {
-        buildExamRowModels(exams, boundaryNowMs)
+    val upcomingExamRows = remember(exams, boundaryNowMs, wearPrefs.christmasModeEnabled) {
+        buildExamRowModels(
+            exams = exams,
+            nowEpochMs = boundaryNowMs,
+            christmasModeEnabled = wearPrefs.christmasModeEnabled,
+        )
     }
 
     val isLiveCountdownPhase = !rolloverState.isRolledOverToNextDay && (
@@ -444,7 +494,7 @@ private fun WearThreePageWatchUi(
     }
 
     val indicatorSelectedColor = if (wearPrefs.christmasModeEnabled) {
-        Color(0xFFE53935)
+        TintaColors.ChristmasCranberry
     } else {
         TintaColors.AccentBlue
     }
@@ -474,7 +524,7 @@ private fun WearThreePageWatchUi(
             HorizontalPageIndicator(
                 pageIndicatorState = pageIndicatorState,
                 selectedColor = indicatorSelectedColor,
-                unselectedColor = TintaColors.PillBorder,
+                unselectedColor = TintaColors.pillBorder(wearPrefs.christmasModeEnabled),
                 indicatorSize = 4.5.dp,
                 spacing = 4.dp,
                 modifier = Modifier.padding(bottom = 3.dp),
@@ -560,6 +610,7 @@ private fun buildTimetableRowModels(
     isShowingToday: Boolean,
     currentLesson: Lesson?,
     boundaryNowMs: Long,
+    christmasModeEnabled: Boolean = false,
 ): List<TimetableLessonRowUi> {
     if (lessons.isEmpty()) return emptyList()
     val seenKeys = HashMap<String, Int>(lessons.size)
@@ -577,11 +628,13 @@ private fun buildTimetableRowModels(
             boundaryNowMs >= lesson.endEpochMs
         val isCancelled = lesson.isCancelled
         val isSubstituted = lesson.isSubstituted
+        val activeAccent = TintaColors.primaryAccent(christmasModeEnabled)
 
         val badgeBg = when {
             isCancelled -> TintaColors.Crimson
             isSubstituted -> TintaColors.Amber
-            isActive -> TintaColors.AccentBlue
+            isActive -> activeAccent
+            christmasModeEnabled -> TintaColors.ChristmasPineSurfaceAlt
             else -> TintaColors.SmokedSurfaceAlt
         }
         val badgeTextColor = if (isCancelled || isSubstituted || isActive) {
@@ -590,10 +643,10 @@ private fun buildTimetableRowModels(
             TintaColors.TextSecondary
         }
         val borderColor = when {
-            isActive -> TintaColors.AccentBlue
+            isActive -> activeAccent
             isCancelled -> TintaColors.CrimsonBorder
             isSubstituted -> TintaColors.AmberBorder
-            else -> TintaColors.SubtleBorder
+            else -> TintaColors.subtleBorder(christmasModeEnabled)
         }
         val statusLabel = when {
             isCancelled -> "Elmaradt"
@@ -616,7 +669,11 @@ private fun buildTimetableRowModels(
             isCancelled = isCancelled,
             badgeBg = badgeBg,
             badgeTextColor = badgeTextColor,
-            cardBg = if (isActive) TintaColors.ActiveHeroSurface else TintaColors.SmokedSurface,
+            cardBg = if (isActive) {
+                if (christmasModeEnabled) TintaColors.ChristmasPineHeroSurface else TintaColors.ActiveHeroSurface
+            } else {
+                TintaColors.cardSurface(christmasModeEnabled)
+            },
             borderColor = borderColor,
             borderWidth = if (isActive) 1.5.dp else 1.dp,
             statusFg = if (isCancelled) TintaColors.Crimson else TintaColors.Amber,
@@ -666,6 +723,7 @@ private fun buildExamRowModels(
     exams: List<Exam>,
     nowEpochMs: Long,
     zoneId: ZoneId = ZoneId.systemDefault(),
+    christmasModeEnabled: Boolean = false,
 ): List<ExamRowUi> {
     if (exams.isEmpty()) return emptyList()
     val todayDate = KretaDateParser.localDateFor(nowEpochMs, zoneId)
@@ -696,9 +754,17 @@ private fun buildExamRowModels(
         }
 
         val (badgeBg, badgeFg, borderColor) = if (isToday || isTomorrow) {
-            Triple(TintaColors.AmberSoft, TintaColors.Amber, TintaColors.AmberBorder)
+            if (christmasModeEnabled) {
+                Triple(TintaColors.ChristmasCranberrySoft, TintaColors.ChristmasCranberry, TintaColors.ChristmasCranberryBorder)
+            } else {
+                Triple(TintaColors.AmberSoft, TintaColors.Amber, TintaColors.AmberBorder)
+            }
         } else {
-            Triple(TintaColors.AccentIndigoSoft, TintaColors.AccentIndigo, TintaColors.AccentIndigoBorder)
+            if (christmasModeEnabled) {
+                Triple(TintaColors.ChristmasPineHeroSurface, TintaColors.ChristmasPineGreen, TintaColors.ChristmasPineBorder)
+            } else {
+                Triple(TintaColors.AccentIndigoSoft, TintaColors.AccentIndigo, TintaColors.AccentIndigoBorder)
+            }
         }
 
         ExamRowUi(
@@ -720,6 +786,7 @@ private fun CurrentLessonBezelPage(
     nowMsProvider: () -> Long,
     modifier: Modifier = Modifier,
 ) {
+    val christmas = LocalWearChristmasMode.current
     val status = rolloverState.todayStatus
     val previewFirst = if (rolloverState.isRolledOverToNextDay) {
         rolloverState.previewFirstLesson
@@ -728,12 +795,14 @@ private fun CurrentLessonBezelPage(
     }
     val activeLesson = status.currentLesson
     val accentColor = when {
-        previewFirst != null -> if (previewFirst.isSubstituted) TintaColors.Amber else TintaColors.AccentIndigo
+        previewFirst != null -> if (previewFirst.isSubstituted) TintaColors.Amber else TintaColors.primaryAccent(christmas)
         activeLesson?.isSubstituted == true -> TintaColors.Amber
-        status.phase == TimetablePhase.ACTIVE_LESSON -> TintaColors.AccentBlue
-        status.phase == TimetablePhase.BREAK -> TintaColors.AccentTeal
-        status.phase == TimetablePhase.BEFORE_FIRST_LESSON -> TintaColors.AccentIndigo
-        else -> TintaColors.PillBorder
+        status.phase == TimetablePhase.ACTIVE_LESSON -> TintaColors.primaryAccent(christmas)
+        status.phase == TimetablePhase.BREAK ->
+            if (christmas) TintaColors.ChristmasCranberry else TintaColors.AccentTeal
+        status.phase == TimetablePhase.BEFORE_FIRST_LESSON ->
+            if (christmas) TintaColors.ChristmasPineGreen else TintaColors.AccentIndigo
+        else -> TintaColors.pillBorder(christmas)
     }
 
     Box(
@@ -755,7 +824,7 @@ private fun CurrentLessonBezelPage(
 
         if (isLoadingInitial) {
             CircularProgressIndicator(
-                indicatorColor = TintaColors.AccentBlue,
+                indicatorColor = TintaColors.primaryAccent(christmas),
                 trackColor = TintaColors.LoaderTrack,
                 strokeWidth = 2.5.dp,
                 modifier = Modifier.size(24.dp),
@@ -906,6 +975,7 @@ private fun LessonBadgeRow(
     roomName: String?,
     accentColor: Color,
 ) {
+    val christmas = LocalWearChristmasMode.current
     if (dayBadgeLabel == null && periodNumber == null && roomName == null) return
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -915,7 +985,9 @@ private fun LessonBadgeRow(
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(TintaColors.ActiveHeroSurface)
+                    .background(
+                        if (christmas) TintaColors.ChristmasPineHeroSurface else TintaColors.ActiveHeroSurface,
+                    )
                     .border(1.dp, accentColor.copy(alpha = 0.5f), CircleShape)
                     .padding(horizontal = 8.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center,
@@ -950,8 +1022,8 @@ private fun LessonBadgeRow(
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(TintaColors.SmokedSurface)
-                    .border(1.dp, TintaColors.PillBorder, CircleShape)
+                    .background(TintaColors.cardSurface(christmas))
+                    .border(1.dp, TintaColors.pillBorder(christmas), CircleShape)
                     .padding(horizontal = 8.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1120,6 +1192,7 @@ private fun BezelProgressRing(
 
 @Composable
 private fun NextLessonCompactPill(lesson: Lesson?) {
+    val christmas = LocalWearChristmasMode.current
     val label = if (lesson != null) {
         "Köv: ${lesson.periodSubjectRoomBadge()}"
     } else {
@@ -1128,8 +1201,8 @@ private fun NextLessonCompactPill(lesson: Lesson?) {
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(TintaColors.SmokedSurface)
-            .border(1.dp, TintaColors.SubtleBorder, CircleShape)
+            .background(TintaColors.cardSurface(christmas))
+            .border(1.dp, TintaColors.subtleBorder(christmas), CircleShape)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1154,6 +1227,7 @@ private fun TimetablePage(
     onSelectDay: (TimetableDayFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val christmas = LocalWearChristmasMode.current
     val scalingParams = remember {
         ScalingLazyColumnDefaults.scalingParams(
             edgeScale = 0.78f,
@@ -1202,16 +1276,16 @@ private fun TimetablePage(
                     color = if (daySelection.isShowingToday) {
                         TintaColors.TextSecondary
                     } else {
-                        TintaColors.AccentIndigo
+                        TintaColors.secondaryAccent(christmas)
                     },
                     maxLines = 1,
                 )
 
                 Text(
-                    text = "Órarend",
+                    text = if (christmas) "❄ Órarend" else "Órarend",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = TintaColors.TextPrimary,
+                    color = if (christmas) TintaColors.ChristmasPineGreen else TintaColors.TextPrimary,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -1226,7 +1300,7 @@ private fun TimetablePage(
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(
-                        indicatorColor = TintaColors.AccentBlue,
+                        indicatorColor = TintaColors.primaryAccent(christmas),
                         strokeWidth = 2.5.dp,
                         modifier = Modifier.size(22.dp),
                     )
@@ -1258,18 +1332,19 @@ private fun DaySwitcherPill(
     onSelectNextDay: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val christmas = LocalWearChristmasMode.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(CircleShape)
-            .background(TintaColors.SmokedSurface)
-            .border(1.dp, TintaColors.PillBorder, CircleShape)
+            .background(TintaColors.cardSurface(christmas))
+            .border(1.dp, TintaColors.pillBorder(christmas), CircleShape)
             .padding(3.dp),
     ) {
         DaySwitcherSegment(
             label = "Ma",
             selected = isShowingToday,
-            selectedColor = TintaColors.AccentBlue,
+            selectedColor = TintaColors.primaryAccent(christmas),
             onClick = {
                 if (!isShowingToday) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1281,7 +1356,7 @@ private fun DaySwitcherPill(
         DaySwitcherSegment(
             label = nextDayLabel,
             selected = !isShowingToday,
-            selectedColor = TintaColors.AccentIndigo,
+            selectedColor = TintaColors.secondaryAccent(christmas),
             onClick = {
                 if (isShowingToday) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1391,6 +1466,7 @@ private fun GradesAndExamsPage(
     isLoadingInitial: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val christmas = LocalWearChristmasMode.current
     val scalingParams = remember {
         ScalingLazyColumnDefaults.scalingParams(
             edgeScale = 0.78f,
@@ -1421,10 +1497,10 @@ private fun GradesAndExamsPage(
     ) {
         item(key = "page3_header") {
             Text(
-                text = "Jegyek & Dolgozatok",
+                text = if (christmas) "❄ Jegyek & Dolgozatok" else "Jegyek & Dolgozatok",
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = TintaColors.TextPrimary,
+                color = if (christmas) TintaColors.ChristmasPineGreen else TintaColors.TextPrimary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(bottom = 2.dp),
             )
@@ -1439,7 +1515,7 @@ private fun GradesAndExamsPage(
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(
-                        indicatorColor = TintaColors.AccentBlue,
+                        indicatorColor = TintaColors.primaryAccent(christmas),
                         strokeWidth = 2.5.dp,
                         modifier = Modifier.size(22.dp),
                     )
@@ -1449,7 +1525,7 @@ private fun GradesAndExamsPage(
             item(key = "exams_section_header") {
                 SectionBadgeHeader(
                     title = "Számonkérések",
-                    dotColor = TintaColors.Amber,
+                    dotColor = if (christmas) TintaColors.ChristmasCranberry else TintaColors.Amber,
                 )
             }
 
@@ -1467,7 +1543,7 @@ private fun GradesAndExamsPage(
                 Spacer(Modifier.height(2.dp))
                 SectionBadgeHeader(
                     title = "Legutóbbi jegyek",
-                    dotColor = TintaColors.AccentTeal,
+                    dotColor = if (christmas) TintaColors.ChristmasPineGreen else TintaColors.AccentTeal,
                 )
             }
 
@@ -1515,12 +1591,13 @@ private fun SectionBadgeHeader(
 
 @Composable
 private fun ExamWatchCard(row: ExamRowUi) {
+    val christmas = LocalWearChristmasMode.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .clip(LessonCardShape)
-            .background(TintaColors.SmokedSurface)
+            .background(TintaColors.cardSurface(christmas))
             .border(1.dp, row.borderColor, LessonCardShape)
             .padding(horizontal = 10.dp, vertical = 9.dp),
     ) {
@@ -1564,12 +1641,13 @@ private fun ExamWatchCard(row: ExamRowUi) {
 
 @Composable
 private fun GradeWatchCard(row: GradeRowUi) {
+    val christmas = LocalWearChristmasMode.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .clip(LessonCardShape)
-            .background(TintaColors.SmokedSurface)
+            .background(TintaColors.cardSurface(christmas))
             .border(1.dp, row.borderColor, LessonCardShape)
             .padding(horizontal = 10.dp, vertical = 9.dp),
     ) {
@@ -1612,12 +1690,13 @@ private fun GradeWatchCard(row: GradeRowUi) {
 
 @Composable
 private fun EmptyWatchCard(text: String) {
+    val christmas = LocalWearChristmasMode.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(LessonCardShape)
-            .background(TintaColors.SmokedSurface)
-            .border(1.dp, TintaColors.SubtleBorder, LessonCardShape)
+            .background(TintaColors.cardSurface(christmas))
+            .border(1.dp, TintaColors.subtleBorder(christmas), LessonCardShape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1672,8 +1751,8 @@ private fun WearSettingsAndProfilePage(
         lastSyncedAtMs > 0L -> "Szinkronizálva"
         else -> "Offline cache aktív"
     }
-    val festiveRed = Color(0xFFE53935)
-    val festiveGreen = Color(0xFF2E7D32)
+    val festiveRed = TintaColors.ChristmasCranberry
+    val festiveGreen = TintaColors.ChristmasPineGreen
     val accentColor = if (wearPrefs.christmasModeEnabled) festiveRed else TintaColors.AccentBlue
 
     val iconOptions = remember {
@@ -1711,7 +1790,7 @@ private fun WearSettingsAndProfilePage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(LessonCardShape)
-                    .background(TintaColors.SmokedSurface)
+                    .background(TintaColors.cardSurface(wearPrefs.christmasModeEnabled))
                     .border(
                         1.dp,
                         if (wearPrefs.christmasModeEnabled) festiveGreen.copy(alpha = 0.65f) else TintaColors.SubtleBorder,
@@ -1821,7 +1900,7 @@ private fun WearSettingsAndProfilePage(
                     .fillMaxWidth()
                     .clip(CircleShape)
                     .background(
-                        if (selected) accentColor.copy(alpha = 0.24f) else TintaColors.SmokedSurface,
+                        if (selected) accentColor.copy(alpha = 0.24f) else TintaColors.cardSurface(wearPrefs.christmasModeEnabled),
                     )
                     .border(
                         1.dp,

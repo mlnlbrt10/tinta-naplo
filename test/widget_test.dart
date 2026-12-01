@@ -20,7 +20,6 @@ import 'package:tinta_naplo/widgets/edge_fade_horizontal_scroll.dart';
 import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
 import 'package:tinta_naplo/widgets/glass_card.dart';
 import 'package:tinta_naplo/widgets/skeleton_shimmer.dart';
-import 'package:tinta_naplo/widgets/tinta_splash_overlay.dart';
 
 Lesson _makeLesson({
   required String uid,
@@ -665,7 +664,11 @@ void main() {
       );
       expect(
         modalBackdrop.filter,
-        ImageFilter.blur(sigmaX: 14.0, sigmaY: 14.0),
+        ImageFilter.blur(
+          sigmaX: 14.0,
+          sigmaY: 14.0,
+          tileMode: TileMode.mirror,
+        ),
       );
 
       Navigator.of(capturedCtx).pop();
@@ -756,78 +759,6 @@ void main() {
   );
 
   testWidgets(
-    'TintaSplashOverlay renders OLED black + breathing icon + 2px progress bar and crossfades out 450ms easeOutCubic',
-    (tester) async {
-      var dismissed = false;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: TintaSplashOverlay(
-            isLoading: true,
-            accentColor: const Color(0xFF42A5F5),
-            onDismissed: () => dismissed = true,
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-
-      expect(find.byType(CircularProgressIndicator), findsNothing);
-      final bg = tester.widget<ColoredBox>(
-        find.descendant(
-          of: find.byType(TintaSplashOverlay),
-          matching: find.byType(ColoredBox),
-        ).first,
-      );
-      expect(bg.color, const Color(0xFF000000));
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is Image &&
-              w.image is AssetImage &&
-              (w.image as AssetImage).assetName == 'assets/images/tinta_icon.png',
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.byWidgetPredicate(
-          (w) => w is SizedBox && w.width == 112.0 && w.height == 2.0,
-        ),
-        findsOneWidget,
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: TintaSplashOverlay(
-            isLoading: false,
-            accentColor: const Color(0xFF42A5F5),
-            onDismissed: () => dismissed = true,
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 225));
-      expect(dismissed, isFalse);
-      final midFade = tester.widget<FadeTransition>(
-        find.descendant(
-          of: find.byType(TintaSplashOverlay),
-          matching: find.byType(FadeTransition),
-        ).first,
-      );
-      final midScale = tester.widget<ScaleTransition>(
-        find.descendant(
-          of: find.byType(TintaSplashOverlay),
-          matching: find.byType(ScaleTransition),
-        ).first,
-      );
-      expect(midFade.opacity.value, inInclusiveRange(0.05, 0.95));
-      expect(midScale.scale.value, greaterThan(1.0));
-      expect(midScale.scale.value, lessThanOrEqualTo(1.04));
-
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(dismissed, isTrue);
-    },
-  );
-
-  testWidgets(
     'HomeSkeletonFeed renders Főoldal geometry placeholders without CircularProgressIndicator',
     (tester) async {
       await tester.pumpWidget(
@@ -850,23 +781,19 @@ void main() {
   );
 
   testWidgets(
-    'TintaNaploApp startup uses TintaSplashOverlay with zero CircularProgressIndicator and dissolves cleanly',
+    'TintaNaploApp starts directly into the LoginScreen without any legacy TintaSplashOverlay',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       FlutterSecureStorage.setMockInitialValues({});
       await tester.pumpWidget(
         const TintaNaploApp(tokenStorage: TokenStorageService()),
       );
-      // Frame 1: splash active on top, no blocking CircularProgressIndicator anywhere
-      expect(find.byType(TintaSplashOverlay), findsOneWidget);
+      await tester.pump();
       expect(find.byType(CircularProgressIndicator), findsNothing);
 
-      // Advance bounded frames so async session restore + 450ms splash dissolve
-      // finish cleanly without blocking on LoginScreen's continuous carousel timer.
-      for (int i = 0; i < 32; i++) {
+      for (int i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
-      expect(find.byType(TintaSplashOverlay), findsNothing);
       expect(find.text('Tinta Napló'), findsWidgets);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 5));
@@ -1226,16 +1153,17 @@ void main() {
         ImageFilter.blur(
           sigmaX: resolveSoftBlurBackdropSigma(blurOnPrefs),
           sigmaY: resolveSoftBlurBackdropSigma(blurOnPrefs),
+          tileMode: TileMode.mirror,
         ),
       );
 
-      final glassContainer = tester.widget<Container>(
+      final glassContainer = tester.widget<DecoratedBox>(
         find.descendant(
           of: find.byType(BackdropFilter),
-          matching: find.byType(Container),
-        ),
+          matching: find.byType(DecoratedBox),
+        ).first,
       );
-      final glassDeco = glassContainer.decoration! as BoxDecoration;
+      final glassDeco = glassContainer.decoration as BoxDecoration;
       expect(glassDeco.gradient, isA<LinearGradient>());
       final grad = glassDeco.gradient! as LinearGradient;
       expect(grad.colors.first.a, lessThanOrEqualTo(0.08));
@@ -1623,7 +1551,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Azonnali elmosódás'), findsNothing);
 
-      // Liquid Glass ON: showSoftBlurDialog renders cleanly with highContrastExpanded: true.
+      // Liquid Glass ON: showSoftBlurDialog renders genuine Liquid Glass blur.
       showSoftBlurDialog<void>(
         context: capturedCtx,
         prefs: const UserProfilePrefs(liquidGlassEnabled: true),
@@ -1632,7 +1560,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 24));
       expect(find.text('Dialog tartalom'), findsOneWidget);
-      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(BackdropFilter), findsOneWidget);
       await tester.pumpAndSettle();
 
       Navigator.of(capturedCtx).pop();

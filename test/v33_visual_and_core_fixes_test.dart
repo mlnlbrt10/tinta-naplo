@@ -25,6 +25,7 @@ import 'package:tinta_naplo/theme/oled_theme.dart';
 import 'package:tinta_naplo/widgets/bug_report_sheet.dart';
 import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
 import 'package:tinta_naplo/widgets/glass_card.dart';
+import 'package:tinta_naplo/widgets/grade_charts.dart';
 import 'package:tinta_naplo/widgets/simple_markdown_body.dart';
 
 StoredSession _testSession() => StoredSession(
@@ -738,11 +739,10 @@ void main() {
         expect(find.textContaining('Ft/hó'), findsNothing);
         expect(find.text('Súlyozott átlag'), findsOneWidget);
         expect(find.text('Számtani átlag'), findsOneWidget);
-        expect(find.text('2 db 5-ös'), findsOneWidget);
-        expect(find.text('1 db 4-es'), findsOneWidget);
-        expect(find.text('1 db 3-as'), findsOneWidget);
-        expect(find.text('0 db 2-es'), findsOneWidget);
-        expect(find.text('0 db 1-es'), findsOneWidget);
+        expect(find.byType(SubjectGradeBreakdownStrip), findsOneWidget);
+        expect(find.text('2x'), findsOneWidget);
+        expect(find.text('1x'), findsNWidgets(2));
+        expect(find.text('0x'), findsNWidgets(2));
       },
     );
   });

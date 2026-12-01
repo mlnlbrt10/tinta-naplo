@@ -896,6 +896,44 @@ class FrostedBottomSheetSurface extends StatelessWidget {
               child: solidMaterial,
             )
           : solidMaterial;
+    } else if (NativeIosLiquidGlassSurface.shouldUseNativeView) {
+      card = Stack(
+        fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ClipRRect(
+                borderRadius: radius,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    NativeIosLiquidGlassSurface(
+                      borderRadius: radius,
+                      tintColor: scheme.primary,
+                      tintOpacity: 0.14,
+                      isDark: isDark,
+                    ),
+                    OpticalGlassSpecularRim(
+                      borderRadius: radius,
+                      isDark: isDark,
+                      intensity: 0.80,
+                      accentTint: scheme.primary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Material(
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: padding ?? EdgeInsets.zero,
+              child: inner,
+            ),
+          ),
+        ],
+      );
     } else if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       final shaderTint = isDark
           ? (scheme.surface == Colors.black
@@ -904,6 +942,7 @@ class FrostedBottomSheetSurface extends StatelessWidget {
           : Colors.white.withValues(alpha: 0.34);
       card = Stack(
         fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
         children: [
           Positioned.fill(
             child: IgnorePointer(
@@ -923,15 +962,11 @@ class FrostedBottomSheetSurface extends StatelessWidget {
               ),
             ),
           ),
-          ClipRRect(
-            borderRadius: radius,
-            clipBehavior: Clip.antiAlias,
-            child: Material(
-              type: MaterialType.transparency,
-              child: Padding(
-                padding: padding ?? EdgeInsets.zero,
-                child: inner,
-              ),
+          Material(
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: padding ?? EdgeInsets.zero,
+              child: inner,
             ),
           ),
         ],
@@ -939,34 +974,58 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     } else {
       final translucentFill = isDark
           ? (scheme.surface == Colors.black
-              ? const Color(0xFF141820).withValues(alpha: 0.76)
-              : scheme.surface.withValues(alpha: 0.76))
-          : Colors.white.withValues(alpha: 0.84);
+              ? const Color(0xFF141820).withValues(alpha: 0.74)
+              : scheme.surface.withValues(alpha: 0.74))
+          : Colors.white.withValues(alpha: 0.82);
 
-      final glassCard = ClipRRect(
-        borderRadius: radius,
-        child: RepaintBoundary(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-            child: Material(
-              type: MaterialType.transparency,
-              child: Container(
-                padding: padding,
-                decoration: BoxDecoration(
-                  color: translucentFill,
-                  borderRadius: radius,
-                  border: Border.all(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.14)
-                        : Colors.black.withValues(alpha: 0.08),
-                    width: 1.0,
+      final glassCard = Stack(
+        fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ClipRRect(
+                borderRadius: radius,
+                child: RepaintBoundary(
+                  child: OpticalBackdropGlass(
+                    blurSigma: blurSigma,
+                    zoomFactor: 1.028,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: translucentFill,
+                            borderRadius: radius,
+                            border: Border.all(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.16)
+                                  : Colors.black.withValues(alpha: 0.08),
+                              width: 1.0,
+                            ),
+                          ),
+                        ),
+                        OpticalGlassSpecularRim(
+                          borderRadius: radius,
+                          isDark: isDark,
+                          intensity: 0.78,
+                          accentTint: scheme.primary,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                child: inner,
               ),
             ),
           ),
-        ),
+          Material(
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: padding ?? EdgeInsets.zero,
+              child: inner,
+            ),
+          ),
+        ],
       );
       card = !isDark
           ? DecoratedBox(

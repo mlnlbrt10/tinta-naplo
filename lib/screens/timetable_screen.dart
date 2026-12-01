@@ -1335,7 +1335,9 @@ class _TimetableScreenState extends State<TimetableScreen>
                                               min.horizontalPagePadding,
                                               0,
                                               min.horizontalPagePadding,
-                                              116,
+                                              116 +
+                                                  MediaQuery.paddingOf(context)
+                                                      .bottom,
                                             ),
                                             itemCount: dailyItems.length,
                                             itemBuilder: (_, idx) =>
@@ -1406,6 +1408,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     required String tooltip,
     required IconData icon,
     required VoidCallback onTap,
+    bool compactWidth = false,
   }) {
     final isDark = theme.brightness == Brightness.dark;
     final liquid = prefs.liquidGlassEnabled;
@@ -1423,12 +1426,14 @@ class _TimetableScreenState extends State<TimetableScreen>
           color: null,
           padding: min.enabled
               ? const EdgeInsets.symmetric(horizontal: 7, vertical: 6)
-              : const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              : (compactWidth
+                  ? const EdgeInsets.symmetric(horizontal: 7, vertical: 8)
+                  : const EdgeInsets.symmetric(horizontal: 10, vertical: 9)),
           borderRadius: BorderRadius.circular(min.enabled ? 11 : 20),
           border: Border.all(color: bubbleBorder, width: min.borderWidth),
           child: Icon(
             icon,
-            size: min.enabled ? 16 : 18,
+            size: min.enabled ? 16 : (compactWidth ? 17 : 18),
             color: scheme.onSurface,
           ),
         ),
@@ -1447,6 +1452,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     final isDark = theme.brightness == Brightness.dark;
     final liquid = effectivePrefs.liquidGlassEnabled;
     final min = MinimalistTokens.of(effectivePrefs);
+    final compactWidth = MediaQuery.sizeOf(context).width < 410 && !min.enabled;
     final selectedDay = DateTime(
       monday.year,
       monday.month,
@@ -1458,7 +1464,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         ? Colors.white.withValues(alpha: isDark ? 0.20 : 0.46)
         : theme.dividerColor;
     final radius = BorderRadius.circular(min.enabled ? 11 : 20);
-    final gap = min.enabled ? 4.0 : 6.0;
+    final gap = min.enabled ? 4.0 : (compactWidth ? 4.0 : 6.0);
 
     final Widget controlsRow = Row(
       children: [
@@ -1468,6 +1474,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           prefs: effectivePrefs,
           tooltip: 'Előző hét',
           icon: Icons.chevron_left_rounded,
+          compactWidth: compactWidth,
           onTap: () => _shiftWeek(-1),
         ),
         SizedBox(width: gap),
@@ -1481,7 +1488,12 @@ class _TimetableScreenState extends State<TimetableScreen>
                 color: null,
                 padding: min.enabled
                     ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
-                    : const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    : (compactWidth
+                        ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
+                        : const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          )),
                 borderRadius: radius,
                 border: Border.all(color: pillBorder, width: min.borderWidth),
                 child: FittedBox(
@@ -1492,17 +1504,19 @@ class _TimetableScreenState extends State<TimetableScreen>
                     children: [
                       Icon(
                         Icons.date_range_rounded,
-                        size: min.enabled ? 12 : 14,
+                        size: min.enabled ? 12 : (compactWidth ? 13 : 14),
                         color: scheme.primary,
                       ),
-                      const SizedBox(width: 5),
+                      const SizedBox(width: 4),
                       Text(
                         _formatCompactWeekRange(monday, endDay),
                         maxLines: 1,
                         softWrap: false,
                         style: theme.textTheme.labelMedium?.copyWith(
                           fontWeight: FontWeight.w800,
-                          fontSize: min.enabled ? 11 : 12,
+                          fontSize: min.enabled
+                              ? 11
+                              : (compactWidth ? 13.0 : 12.5),
                           color: scheme.onSurface,
                         ),
                       ),
@@ -1520,6 +1534,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           prefs: effectivePrefs,
           tooltip: 'Következő hét',
           icon: Icons.chevron_right_rounded,
+          compactWidth: compactWidth,
           onTap: () => _shiftWeek(1),
         ),
         SizedBox(width: gap),
@@ -1536,7 +1551,12 @@ class _TimetableScreenState extends State<TimetableScreen>
                       : scheme.primary),
               padding: min.enabled
                   ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
-                  : const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  : (compactWidth
+                      ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
+                      : const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 9,
+                        )),
               borderRadius: radius,
               border: Border.all(
                 color: isViewingToday
@@ -1570,7 +1590,9 @@ class _TimetableScreenState extends State<TimetableScreen>
           color: null,
           padding: min.enabled
               ? const EdgeInsets.symmetric(horizontal: 3, vertical: 3)
-              : const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+              : (compactWidth
+                  ? const EdgeInsets.symmetric(horizontal: 3, vertical: 4)
+                  : const EdgeInsets.symmetric(horizontal: 5, vertical: 5)),
           borderRadius: radius,
           border: Border.all(color: pillBorder, width: min.borderWidth),
           child: Row(
@@ -1614,7 +1636,12 @@ class _TimetableScreenState extends State<TimetableScreen>
                   : null,
               padding: min.enabled
                   ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
-                  : const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                  : (compactWidth
+                      ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
+                      : const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 9,
+                        )),
               borderRadius: radius,
               border: Border.all(
                 color: _showFilterPanel
@@ -1688,7 +1715,7 @@ class _TimetableScreenState extends State<TimetableScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
             title: Text(
@@ -1704,7 +1731,7 @@ class _TimetableScreenState extends State<TimetableScreen>
             value: effectivePrefs.hideCancelledLessons,
             onChanged: (_) => _toggleHideCancelledLessons(),
           ),
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
             title: Text(
@@ -1720,7 +1747,7 @@ class _TimetableScreenState extends State<TimetableScreen>
             value: effectivePrefs.hideFreeLessons,
             onChanged: (_) => _toggleHideFreeLessons(),
           ),
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
             title: Text(
@@ -1736,7 +1763,7 @@ class _TimetableScreenState extends State<TimetableScreen>
             value: effectivePrefs.showWeekends,
             onChanged: (_) => _toggleShowWeekends(),
           ),
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             key: const ValueKey<String>('timetable-toggle-show-exams'),
             dense: true,
             contentPadding: EdgeInsets.zero,
@@ -1753,7 +1780,7 @@ class _TimetableScreenState extends State<TimetableScreen>
             value: effectivePrefs.showTimetableExams,
             onChanged: (_) => _toggleShowTimetableExams(),
           ),
-          SwitchListTile.adaptive(
+          TintaSwitchListTile(
             key: const ValueKey<String>('timetable-toggle-show-homework'),
             dense: true,
             contentPadding: EdgeInsets.zero,

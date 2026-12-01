@@ -810,15 +810,18 @@ class KretaSyncWorker(
             val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
+            val isoExpiresAt = isoFmt.format(Date(updated.expiresAtMs))
             val backupJson = JSONObject().apply {
                 put("accessToken", updated.accessToken)
                 put("refreshToken", updated.refreshToken)
                 put("idToken", updated.idToken)
                 put("instituteCode", updated.instituteCode)
                 put("userName", updated.userName)
-                put("expiresAt", isoFmt.format(Date(updated.expiresAtMs)))
+                put("expiresAt", isoExpiresAt)
             }.toString()
-            prefs.edit().putString(KEY_SESSION_BACKUP, backupJson).apply()
+            val editor = prefs.edit().putString(KEY_SESSION_BACKUP, backupJson)
+            syncRotatedTokenIntoSavedAccounts(prefs, editor, updated, isoExpiresAt)
+            editor.apply()
             WearSessionBridge.loadCachedSession(applicationContext)?.let { cachedWear ->
                 WearSessionBridge.cacheSession(
                     applicationContext,
@@ -832,6 +835,37 @@ class KretaSyncWorker(
             }
             updated
         }.getOrNull()
+    }
+
+    private fun syncRotatedTokenIntoSavedAccounts(
+        prefs: android.content.SharedPreferences,
+        editor: android.content.SharedPreferences.Editor,
+        updated: SessionData,
+        isoExpiresAt: String,
+    ) {
+        runCatching {
+            val raw = prefs.getString("flutter.kreta_saved_accounts_v1") ?: return
+            if (raw.isBlank()) return
+            val arr = JSONArray(raw)
+            val targetKey = "${updated.instituteCode.trim()}|${updated.userName.ifBlank { "default" }.trim()}"
+            var changed = false
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val key = obj.optString("accountKey", "").trim()
+                val inst = obj.optString("instituteCode", "").trim()
+                val user = obj.optString("userName", "default").ifBlank { "default" }.trim()
+                if (key == targetKey || "$inst|$user" == targetKey) {
+                    obj.put("accessToken", updated.accessToken)
+                    obj.put("refreshToken", updated.refreshToken)
+                    obj.put("idToken", updated.idToken)
+                    obj.put("expiresAt", isoExpiresAt)
+                    changed = true
+                }
+            }
+            if (changed) {
+                editor.putString("flutter.kreta_saved_accounts_v1", arr.toString())
+            }
+        }
     }
 
     private fun fetchJsonArray(urlStr: String, accessToken: String): JSONArray? {

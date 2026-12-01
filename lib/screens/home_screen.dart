@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -777,7 +776,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _onGlobalSessionChanged() {
     if (!mounted || _activePrefs.demoModeEnabled) return;
     final next = TokenStorageService.sessionNotifier.value;
-    if (next != null && next.accessToken != _session.accessToken) {
+    if (next == null) return;
+    if (TokenStorageService.accountKeyForSession(next) !=
+        TokenStorageService.accountKeyForSession(_session)) {
+      return;
+    }
+    if (next.accessToken != _session.accessToken ||
+        next.refreshToken != _session.refreshToken) {
       setState(() => _session = next);
     }
   }
@@ -2123,13 +2128,36 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
-          body: VerticalScrollEdgeFades(
-            prefs: activePrefs,
-            topHeaderHeight: 0.0,
-            topFeatherHeight: _selectedIndex == _timetableTabIndex ? 0.0 : 26.0,
-            bottomFadeHeight: hideChromeForLandscapeTimetable ? 0.0 : 88.0,
-            scrollDrivenTopFeather: true,
-            child: _buildKeepAliveTabStack(theme, scheme, student, activePrefs),
+          body: Builder(
+            builder: (bodyCtx) {
+              final mediaBottom = MediaQuery.paddingOf(bodyCtx).bottom;
+              final dockHeight = activePrefs.minimalistModeEnabled ? 48.0 : 62.0;
+              final dockBottomOffset = isIOSPlatform
+                  ? (mediaBottom > 0
+                      ? (mediaBottom - 14.0).clamp(8.0, 40.0)
+                      : 10.0)
+                  : (mediaBottom +
+                      (activePrefs.minimalistModeEnabled ? 8.0 : 12.0));
+              final bottomFade = hideChromeForLandscapeTimetable
+                  ? 0.0
+                  : (isIOSPlatform
+                      ? (dockHeight + dockBottomOffset + 18.0)
+                      : (88.0 + mediaBottom * 0.35));
+              return VerticalScrollEdgeFades(
+                prefs: activePrefs,
+                topHeaderHeight: 0.0,
+                topFeatherHeight:
+                    _selectedIndex == _timetableTabIndex ? 0.0 : 26.0,
+                bottomFadeHeight: bottomFade,
+                scrollDrivenTopFeather: true,
+                child: _buildKeepAliveTabStack(
+                  theme,
+                  scheme,
+                  student,
+                  activePrefs,
+                ),
+              );
+            },
           ),
           bottomNavigationBar: hideChromeForLandscapeTimetable
               ? null
@@ -2290,6 +2318,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final isMin = _activePrefs.minimalistModeEnabled;
     final dockHeight = isMin ? 48.0 : 62.0;
     final dockIconSize = isMin ? 20.0 : 25.0;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final dockBottomPadding = isIOSPlatform
+        ? (bottomInset > 0 ? (bottomInset - 14.0).clamp(8.0, 40.0) : 10.0)
+        : (bottomInset + (isMin ? 8.0 : 12.0));
     final actionableUnexcused =
         OmissionsSummary.actionableUnexcused(_data?.omissions ?? const <Omission>[]);
     final hasUnexcusedOmissions = actionableUnexcused.isNotEmpty;
@@ -2300,14 +2332,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         : OledTheme.omissionUnexcusedRedColor(theme.brightness);
 
     return RepaintBoundary(
-      child: SafeArea(
-        top: false,
-        child: Padding(
+      child: Padding(
         padding: EdgeInsets.fromLTRB(
           isMin ? 32 : 24,
           0,
           isMin ? 32 : 24,
-          isMin ? 8 : 12,
+          dockBottomPadding,
         ),
         child: LiquidGlassSurface(
           prefs: _activePrefs,
@@ -2429,7 +2459,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         ),
       ),
-    ),
     );
   }
 
@@ -3054,7 +3083,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               min.horizontalPagePadding,
               min.enabled ? 2 : 4,
               min.horizontalPagePadding,
-              min.enabled ? 76 : 108,
+              (min.enabled ? 76 : 108) + MediaQuery.paddingOf(context).bottom,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -5167,10 +5196,26 @@ class _FunFactMinimalistDialogState extends State<_FunFactMinimalistDialog> {
     final surfaced = useBlur
         ? ClipRRect(
             borderRadius: radius,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: cardContent,
-            ),
+            child: NativeIosLiquidGlassSurface.shouldUseNativeView
+                ? Stack(
+                    fit: StackFit.passthrough,
+                    children: [
+                      Positioned.fill(
+                        child: NativeIosLiquidGlassSurface(
+                          borderRadius: radius,
+                          tintColor: Theme.of(context).colorScheme.primary,
+                          tintOpacity: 0.15,
+                          isDark: Theme.of(context).brightness == Brightness.dark,
+                        ),
+                      ),
+                      cardContent,
+                    ],
+                  )
+                : OpticalBackdropGlass(
+                    blurSigma: 16,
+                    zoomFactor: 1.028,
+                    child: cardContent,
+                  ),
           )
         : cardContent;
 
