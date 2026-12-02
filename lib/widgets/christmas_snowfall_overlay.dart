@@ -29,8 +29,6 @@ class AppIconPresetInfo {
       'assets/icons/icon_christmas_cookies_oled.png';
   static const String christmasCookiesRedIconAsset =
       'assets/icons/icon_christmas_cookies_red.png';
-  static const String christmasLightsIconAsset =
-      'assets/icons/icon_christmas_lights.png';
   static const String fitymaIconAsset = 'assets/images/fityma-icon.png';
 
   static const AppIconPresetInfo fitymaPreset = AppIconPresetInfo(
@@ -115,16 +113,6 @@ class AppIconPresetInfo {
       primaryColor: Color(0xFFFFCDD2),
       backgroundColor: Color(0xFF901D0A),
     ),
-    AppIconPresetInfo(
-      id: 'icon_christmas_lights',
-      label: 'Karácsonyi Fényfüzér',
-      subtitle: 'Színes fényfüzér',
-      assetPath: christmasLightsIconAsset,
-      activityAlias: '.MainActivityIconChristmasLights',
-      icon: Icons.celebration_rounded,
-      primaryColor: Color(0xFFFFE082),
-      backgroundColor: Color(0xFF1E1F21),
-    ),
   ];
 
   static AppIconPresetInfo fromId(String rawId) {
@@ -143,12 +131,12 @@ class AppIconPresetInfo {
       case 'oled':
       case 'minimal_oled':
       case '.MainActivityOled':
+      case 'MainActivityOled':
         return presets[2];
       case 'icon_christmas_cookies_oled':
       case 'christmas_cookies_oled':
       case '.MainActivityIconChristmasCookiesOled':
       case 'MainActivityIconChristmasCookiesOled':
-      // Legacy removed OLED Christmas icon migrates to Cookies OLED
       case 'icon_christmas_oled':
       case 'christmas_oled':
       case '.MainActivityIconChristmasOled':
@@ -160,23 +148,18 @@ class AppIconPresetInfo {
       case 'christmas_cookies_red':
       case '.MainActivityIconChristmasCookiesRed':
       case 'MainActivityIconChristmasCookiesRed':
-        return presets[4];
-      case 'icon_christmas_lights':
-      case 'christmas_lights':
-      case '.MainActivityIconChristmasLights':
-      case 'MainActivityIconChristmasLights':
-      // Legacy removed green Christmas icon migrates to Christmas Lights
       case 'icon_christmas':
       case 'christmas':
       case '.MainActivityIconChristmas':
       case 'MainActivityIconChristmas':
       case '.MainActivityChristmas':
       case 'MainActivityChristmas':
-        return presets[5];
+        return presets[4];
       case 'icon_normal':
       case 'normal':
       case 'default':
       case '.MainActivityNormal':
+      case 'MainActivityNormal':
       default:
         return presets[0];
     }
@@ -185,7 +168,7 @@ class AppIconPresetInfo {
   /// Resolves the active icon variant based on [prefs].
   /// - When an explicit icon preset has been selected, it is respected.
   /// - When `appIconPreset` is `'default'`, Christmas Mode automatically selects
-  ///   `icon_christmas_lights`.
+  ///   `icon_christmas_cookies_oled` (on pure OLED) or `icon_christmas_cookies_red`.
   static AppIconPresetInfo resolve(UserProfilePrefs prefs) {
     if (prefs.fitymaModeEnabled) {
       return fitymaPreset;
@@ -200,11 +183,16 @@ class AppIconPresetInfo {
         raw == 'icon_oled' ||
         raw == 'icon_christmas_cookies_oled' ||
         raw == 'icon_christmas_cookies_red' ||
-        raw == 'icon_christmas_lights') {
+        raw == 'icon_christmas_oled' ||
+        raw == 'icon_christmas') {
       return fromId(raw);
     }
     if (prefs.christmasModeEnabled) {
-      return fromId('icon_christmas_lights');
+      return fromId(
+        prefs.themeStyle == AppThemeStyle.oledPureBlack
+            ? 'icon_christmas_cookies_oled'
+            : 'icon_christmas_cookies_red',
+      );
     }
     return fromId(raw);
   }

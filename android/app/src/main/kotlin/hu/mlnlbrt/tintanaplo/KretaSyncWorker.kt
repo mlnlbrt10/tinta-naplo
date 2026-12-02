@@ -48,11 +48,12 @@ class KretaSyncWorker(
         if (!masterEnabled) return Result.success()
 
         val catsJson = configJson.optJSONObject("categories") ?: JSONObject()
-        fun isCatEnabled(key: String): Boolean =
-            catsJson.optJSONObject(key)?.optBoolean("enabled", true) ?: true
+        fun isCatEnabled(key: String, defaultEnabled: Boolean = true): Boolean =
+            catsJson.optJSONObject(key)?.optBoolean("enabled", defaultEnabled) ?: defaultEnabled
 
         val gradeEnabled = isCatEnabled("newGrade")
         val examEnabled = isCatEnabled("newExam")
+        val homeworkEnabled = isCatEnabled("newHomework", defaultEnabled = false)
         val cancelEnabled = isCatEnabled("cancelledLesson")
         val subEnabled = isCatEnabled("substitution")
         val lateEnabled = isCatEnabled("lateArrival")
@@ -60,6 +61,7 @@ class KretaSyncWorker(
         val msgEnabled = isCatEnabled("newMessage")
         if (!gradeEnabled &&
             !examEnabled &&
+            !homeworkEnabled &&
             !cancelEnabled &&
             !subEnabled &&
             !lateEnabled &&
@@ -72,10 +74,14 @@ class KretaSyncWorker(
         // Skip background sync while showcase demo mode is active.
         val profilePrefsRaw = prefs.getString(KEY_PROFILE_PREFS, null)
         var mommyModeOn = false
+        var mommyExplicitOn = false
         if (!profilePrefsRaw.isNullOrBlank()) {
-            val extras = runCatching { JSONObject(profilePrefsRaw).optJSONObject("extras") }.getOrNull()
+            val profileJson = runCatching { JSONObject(profilePrefsRaw) }.getOrNull()
+            val extras = profileJson?.optJSONObject("extras")
             if (extras?.optBoolean("demoModeEnabled", false) == true) return Result.success()
-            mommyModeOn = extras?.optBoolean("devMommyModeEnabled", false) == true
+            val uwuOn = profileJson?.optBoolean("uwuModeEnabled", false) == true
+            mommyModeOn = !uwuOn && extras?.optBoolean("devMommyModeEnabled", false) == true
+            mommyExplicitOn = mommyModeOn && extras?.optString("devMommyModeTier", "basic") == "explicit"
         }
 
         var session = loadSession(prefs) ?: return Result.success()
@@ -102,9 +108,12 @@ class KretaSyncWorker(
             prevSnapshot.optBoolean("omissionsInitialized", false) || prevSnapshot.has("lateArrivalIds")
         val messagesInitialized =
             prevSnapshot.optBoolean("messagesInitialized", false) || prevSnapshot.has("messageIds")
+        val homeworksInitialized =
+            prevSnapshot.optBoolean("homeworksInitialized", false) || prevSnapshot.has("homeworkIds")
 
         val prevGrades = jsonArrayToSet(prevSnapshot.optJSONArray("gradeIds"))
         val prevTests = jsonArrayToSet(prevSnapshot.optJSONArray("testIds"))
+        val prevHomeworks = jsonArrayToSet(prevSnapshot.optJSONArray("homeworkIds"))
         val prevCancelled = jsonArrayToSet(prevSnapshot.optJSONArray("cancelledLessonIds"))
         val prevSubstituted = jsonArrayToSet(prevSnapshot.optJSONArray("substitutedLessonIds"))
         val prevLate = jsonArrayToSet(prevSnapshot.optJSONArray("lateArrivalIds"))
@@ -124,6 +133,16 @@ class KretaSyncWorker(
             "$baseApi${KretaSharedConfig.ENDPOINT_TIMETABLE}?datumTol=$fromStr&datumIg=$toStr",
             session.accessToken,
         )
+        val hwCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -30) }
+        val hwFromStr = dateQueryFmt.format(hwCal.time)
+        val homeworksArr = if (homeworkEnabled || !homeworksInitialized) {
+            fetchJsonArray(
+                "$baseApi${KretaSharedConfig.ENDPOINT_HOMEWORKS}?datumTol=$hwFromStr",
+                session.accessToken,
+            )
+        } else {
+            null
+        }
         val omissionsArr = fetchJsonArray(
             "$baseApi/ellenorzo/v3/sajat/Mulasztasok",
             session.accessToken,
@@ -136,12 +155,13 @@ class KretaSyncWorker(
             session.accessToken,
         )
 
-        if (gradesArr == null && testsArr == null && lessonsArr == null && omissionsArr == null && messagesArr == null) {
+        if (gradesArr == null && testsArr == null && lessonsArr == null && omissionsArr == null && messagesArr == null && homeworksArr == null) {
             return Result.retry()
         }
 
         val currentGrades = mutableSetOf<String>()
         val currentTests = mutableSetOf<String>()
+        val currentHomeworks = mutableSetOf<String>()
         val currentCancelled = mutableSetOf<String>()
         val currentSubstituted = mutableSetOf<String>()
         val currentLate = mutableSetOf<String>()
@@ -216,6 +236,8 @@ class KretaSyncWorker(
                             title = title,
                             body = body,
                             gradeValue = if (numericNum in 1..5) numericNum else null,
+                            subject = subjectName,
+                            isExplicit = mommyExplicitOn,
                         )
                         title = transformed.first
                         body = transformed.second
@@ -287,6 +309,7 @@ class KretaSyncWorker(
                             category = "newExam",
                             title = title,
                             body = body,
+                            isExplicit = mommyExplicitOn,
                         )
                         title = transformed.first
                         body = transformed.second
@@ -547,6 +570,7 @@ class KretaSyncWorker(
                                 category = "lateArrival",
                                 title = title,
                                 body = body,
+                                isExplicit = mommyExplicitOn,
                             )
                             title = transformed.first
                             body = transformed.second
@@ -597,6 +621,7 @@ class KretaSyncWorker(
                                 category = "absence",
                                 title = title,
                                 body = body,
+                                isExplicit = mommyExplicitOn,
                             )
                             title = transformed.first
                             body = transformed.second
@@ -686,6 +711,7 @@ class KretaSyncWorker(
                             category = "newMessage",
                             title = title,
                             body = body,
+                            isExplicit = mommyExplicitOn,
                         )
                         title = transformed.first
                         body = transformed.second
@@ -710,6 +736,82 @@ class KretaSyncWorker(
             currentMessages.addAll(prevMessages)
         }
 
+        if (homeworksArr != null) {
+            val hwCat = catsJson.optJSONObject("newHomework")
+            val hwTitleTpl = hwCat?.optString("titleTemplate")?.takeIf { it.isNotBlank() }
+                ?: "Új házi: {subject}"
+            val hwBodyTpl = hwCat?.optString("bodyTemplate")?.takeIf { it.isNotBlank() }
+                ?: "Határidő: {due_date} • {teacher}"
+
+            for (i in 0 until homeworksArr.length()) {
+                val item = homeworksArr.optJSONObject(i) ?: continue
+                val uid = item.optString("Uid").trim()
+                val subject = item.optJSONObject("Tantargy")?.optString("Nev")?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: item.optString("TantargyNeve").trim().ifEmpty { "Tantárgy" }
+                val dueRaw = item.optString("HataridoDatuma").trim()
+                val startRaw = item.optString("FeladasDatuma").trim()
+                val key = uid.ifEmpty { "${subject}_${dueRaw}_${startRaw}" }
+                currentHomeworks.add(key)
+
+                if (initialized && homeworksInitialized && homeworkEnabled && !prevHomeworks.contains(key)) {
+                    if (KretaNotificationDispatcher.isAlreadyNotified(prefs, acctKey, "homework", key)) {
+                        continue
+                    }
+                    val teacher = item.optString("RogzitoTanarNeve").trim()
+                    val dueDateLabel = parseAndFormatDate(dueRaw, shortDateFmt)
+                    val values = mapOf(
+                        "{subject}" to subject,
+                        "{grade}" to "",
+                        "{weight}" to "",
+                        "{teacher}" to teacher,
+                        "{room}" to "",
+                        "{date}" to dueDateLabel,
+                        "{due_date}" to dueDateLabel,
+                        "{topic}" to "",
+                        "{substitute_teacher}" to "",
+                        "{lesson_number}" to "",
+                        "{minutes}" to "",
+                        "{excused_status}" to "",
+                        "{type}" to "Házi feladat",
+                        "{sender}" to "",
+                        "{title}" to "",
+                        "{preview}" to "",
+                    )
+                    var title = KretaNotificationDispatcher.renderTemplate(hwTitleTpl, values)
+                        .ifEmpty { "Új házi: $subject" }
+                    var body = KretaNotificationDispatcher.renderTemplate(hwBodyTpl, values)
+                    if (mommyModeOn) {
+                        val transformed = KretaNotificationDispatcher.applyMommyNotificationCopy(
+                            category = "newHomework",
+                            title = title,
+                            body = body,
+                            subject = subject,
+                            isExplicit = mommyExplicitOn,
+                        )
+                        title = transformed.first
+                        body = transformed.second
+                    }
+                    KretaNotificationDispatcher.markNotified(prefs, acctKey, "homework", key)
+                    val payload = KretaNotificationDispatcher.buildDeepLinkPayloadJson(
+                        type = "homework",
+                        id = key,
+                        date = dueRaw.take(10),
+                    )
+                    KretaNotificationDispatcher.showNotification(
+                        applicationContext,
+                        KretaNotificationDispatcher.stableNotificationId("homework", key),
+                        "newHomework",
+                        title,
+                        body,
+                        payloadJson = payload,
+                    )
+                }
+            }
+        } else {
+            currentHomeworks.addAll(prevHomeworks)
+        }
+
         if (lessonsArr != null &&
             lessonsArr.length() > 0 &&
             (TintaLiveLessonResolver.isLiveActivityEnabled(applicationContext) ||
@@ -723,8 +825,10 @@ class KretaSyncWorker(
             put("initialized", true)
             put("omissionsInitialized", omissionsInitialized || omissionsArr != null)
             put("messagesInitialized", messagesInitialized || messagesArr != null)
+            put("homeworksInitialized", homeworksInitialized || homeworksArr != null)
             put("gradeIds", setToJsonArray(prevGrades + currentGrades))
             put("testIds", setToJsonArray(prevTests + currentTests))
+            put("homeworkIds", setToJsonArray(prevHomeworks + currentHomeworks))
             put("cancelledLessonIds", setToJsonArray(prevCancelled + currentCancelled))
             put(
                 "substitutedLessonIds",

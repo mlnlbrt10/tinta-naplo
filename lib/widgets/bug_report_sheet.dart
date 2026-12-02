@@ -160,7 +160,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
       if (!mounted) return;
       setState(() {
         _ticketsLoading = false;
-        _ticketsSyncNote = 'Offline mód — a mentett hibajegyek láthatók.';
+        _ticketsSyncNote = 'Offline mód, a mentett hibajegyek láthatók.';
       });
     }
   }

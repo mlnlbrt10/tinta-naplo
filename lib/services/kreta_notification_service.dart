@@ -39,6 +39,15 @@ enum KretaNotificationCategory {
     defaultTitle: 'Új számonkérés: {subject}',
     defaultBody: '{topic} • {date} ({lesson_number}. óra) • {teacher}',
   ),
+  newHomework(
+    keyName: 'newHomework',
+    label: 'Új házi',
+    subtitle: 'Értesítés új kiadott házi feladatról (tantárgy és határidő)',
+    icon: Icons.menu_book_rounded,
+    accentColor: Color(0xFF06B6D4),
+    defaultTitle: 'Új házi: {subject}',
+    defaultBody: 'Határidő: {due_date} • {teacher}',
+  ),
   cancelledLesson(
     keyName: 'cancelledLesson',
     label: 'Elmaradt óra',
@@ -123,6 +132,13 @@ enum KretaNotificationCategory {
           '{lesson_number}',
           '{teacher}',
         ];
+      case KretaNotificationCategory.newHomework:
+        return const [
+          '{subject}',
+          '{due_date}',
+          '{date}',
+          '{teacher}',
+        ];
       case KretaNotificationCategory.cancelledLesson:
         return const [
           '{subject}',
@@ -193,6 +209,7 @@ const List<NotificationPlaceholderSpec> kNotificationPlaceholders = [
   NotificationPlaceholderSpec('{teacher}', 'Tanár'),
   NotificationPlaceholderSpec('{room}', 'Terem'),
   NotificationPlaceholderSpec('{date}', 'Dátum'),
+  NotificationPlaceholderSpec('{due_date}', 'Határidő'),
   NotificationPlaceholderSpec('{topic}', 'Téma / Típus'),
   NotificationPlaceholderSpec('{substitute_teacher}', 'Helyettesítő tanár'),
   NotificationPlaceholderSpec('{lesson_number}', 'Óraszám'),
@@ -879,7 +896,7 @@ class NotificationCategoryConfig {
     KretaNotificationCategory category,
   ) =>
       NotificationCategoryConfig(
-        enabled: true,
+        enabled: category != KretaNotificationCategory.newHomework,
         titleTemplate: category.defaultTitle,
         bodyTemplate: category.defaultBody,
       );
@@ -975,7 +992,9 @@ class NotificationCategoryConfig {
       });
     }
     return NotificationCategoryConfig(
-      enabled: json['enabled'] is bool ? json['enabled'] as bool : true,
+      enabled: json['enabled'] is bool
+          ? json['enabled'] as bool
+          : fallback.enabled,
       titleTemplate:
           (rawTitle == null || rawTitle.trim().isEmpty)
               ? fallback.titleTemplate
@@ -1133,8 +1152,10 @@ class _AccountNotificationSnapshot {
   final bool initialized;
   final bool omissionsInitialized;
   final bool messagesInitialized;
+  final bool homeworksInitialized;
   final Set<String> gradeIds;
   final Set<String> testIds;
+  final Set<String> homeworkIds;
   final Set<String> cancelledLessonIds;
   final Set<String> substitutedLessonIds;
   final Set<String> lateArrivalIds;
@@ -1145,8 +1166,10 @@ class _AccountNotificationSnapshot {
     required this.initialized,
     required this.omissionsInitialized,
     required this.messagesInitialized,
+    required this.homeworksInitialized,
     required this.gradeIds,
     required this.testIds,
+    required this.homeworkIds,
     required this.cancelledLessonIds,
     required this.substitutedLessonIds,
     required this.lateArrivalIds,
@@ -1158,8 +1181,10 @@ class _AccountNotificationSnapshot {
       : initialized = false,
         omissionsInitialized = false,
         messagesInitialized = false,
+        homeworksInitialized = false,
         gradeIds = const <String>{},
         testIds = const <String>{},
+        homeworkIds = const <String>{},
         cancelledLessonIds = const <String>{},
         substitutedLessonIds = const <String>{},
         lateArrivalIds = const <String>{},
@@ -1182,8 +1207,11 @@ class _AccountNotificationSnapshot {
           json.containsKey('lateArrivalIds'),
       messagesInitialized: json['messagesInitialized'] == true ||
           json.containsKey('messageIds'),
+      homeworksInitialized: json['homeworksInitialized'] == true ||
+          json.containsKey('homeworkIds'),
       gradeIds: readSet('gradeIds'),
       testIds: readSet('testIds'),
+      homeworkIds: readSet('homeworkIds'),
       cancelledLessonIds: readSet('cancelledLessonIds'),
       substitutedLessonIds: readSet('substitutedLessonIds'),
       lateArrivalIds: readSet('lateArrivalIds'),
@@ -1196,8 +1224,10 @@ class _AccountNotificationSnapshot {
         'initialized': initialized,
         'omissionsInitialized': omissionsInitialized,
         'messagesInitialized': messagesInitialized,
+        'homeworksInitialized': homeworksInitialized,
         'gradeIds': gradeIds.toList()..sort(),
         'testIds': testIds.toList()..sort(),
+        'homeworkIds': homeworkIds.toList()..sort(),
         'cancelledLessonIds': cancelledLessonIds.toList()..sort(),
         'substitutedLessonIds': substitutedLessonIds.toList()..sort(),
         'lateArrivalIds': lateArrivalIds.toList()..sort(),
@@ -1341,6 +1371,10 @@ class KretaNotificationService {
       ' • ',
     );
     result = result.replaceAll(
+      RegExp(r'(?:^|\s*•\s*)Határidő:\s*(?=(?:•|$))', caseSensitive: false),
+      ' • ',
+    );
+    result = result.replaceAll(
       RegExp(r'(?:^|\s*•\s*)\.\s*óra(?=\s*(?:•|$))', caseSensitive: false),
       ' • ',
     );
@@ -1476,6 +1510,25 @@ class KretaNotificationService {
           '{title}': '',
           '{preview}': '',
         };
+      case KretaNotificationCategory.newHomework:
+        return const {
+          '{subject}': 'Matematika',
+          '{grade}': '',
+          '{weight}': '',
+          '{teacher}': 'Dr. Nagy Péter',
+          '{room}': '',
+          '{date}': '11. 27.',
+          '{due_date}': '11. 27.',
+          '{topic}': '',
+          '{substitute_teacher}': '',
+          '{lesson_number}': '',
+          '{minutes}': '',
+          '{excused_status}': '',
+          '{type}': 'Házi feladat',
+          '{sender}': '',
+          '{title}': '',
+          '{preview}': '',
+        };
       case KretaNotificationCategory.newMessage:
         return const {
           '{subject}': '',
@@ -1591,7 +1644,7 @@ class KretaNotificationService {
           'presentSound': true,
           'appIconPreset': UserProfilePrefs.activeFitymaModeEnabled
               ? 'icon_fityma'
-              : UserProfilePrefs.activeAppIconPreset,
+              : UserProfilePrefs.activeResolvedAppIconId,
           if (payload != null) 'payloadJson': payload.toJsonString(),
         },
       );
@@ -1677,6 +1730,7 @@ class KretaNotificationService {
     final payloadType = switch (category) {
       KretaNotificationCategory.newGrade => 'grade',
       KretaNotificationCategory.newExam => 'exam',
+      KretaNotificationCategory.newHomework => 'homework',
       KretaNotificationCategory.newMessage => 'message',
       _ => 'timetable',
     };
@@ -1706,6 +1760,12 @@ class KretaNotificationService {
     final uid = g.uid.trim();
     if (uid.isNotEmpty) return uid;
     return '${g.subject.name}_${g.recordedAt.toUtc().toIso8601String()}_${g.numericValue ?? g.strValue}';
+  }
+
+  static String _homeworkKey(Homework h) {
+    final uid = h.uid.trim();
+    if (uid.isNotEmpty) return uid;
+    return '${h.subjectName}_${h.dueDate.toUtc().toIso8601String()}_${h.startDate.toUtc().toIso8601String()}';
   }
 
   static String _testKey(Test t) {
@@ -1852,6 +1912,7 @@ class KretaNotificationService {
         allSnapshots[accountKey] ?? const _AccountNotificationSnapshot.empty();
     final mommyEnabled =
         profilePrefs?.devMommyModeEnabled ?? MommyHelper.isEnabled;
+    final mommyTier = profilePrefs?.devMommyModeTier ?? MommyHelper.activeTier;
 
     final lessonsByKey = <String, Lesson>{};
     for (final l in [...dashboard.todaysLessons, ...?extraLessons]) {
@@ -1862,6 +1923,7 @@ class KretaNotificationService {
 
     final currentGradeIds = dashboard.allGrades.map(_gradeKey).toSet();
     final currentTestIds = dashboard.tests.map(_testKey).toSet();
+    final currentHomeworkIds = dashboard.homeworks.map(_homeworkKey).toSet();
     final currentCancelled = allLessons
         .where(isLessonCancelled)
         .map(_cancelledLessonKey)
@@ -1891,8 +1953,10 @@ class KretaNotificationService {
         initialized: true,
         omissionsInitialized: true,
         messagesInitialized: true,
+        homeworksInitialized: true,
         gradeIds: currentGradeIds,
         testIds: currentTestIds,
+        homeworkIds: currentHomeworkIds,
         cancelledLessonIds: currentCancelled,
         substitutedLessonIds: currentSubstituted,
         lateArrivalIds: currentLateIds,
@@ -1968,6 +2032,8 @@ class KretaNotificationService {
               body: body,
               categoryId: 'newGrade',
               gradeValue: g.numericValue,
+              subject: subject,
+              tierOverride: mommyTier,
             );
             title = m.title;
             body = m.body;
@@ -2034,6 +2100,7 @@ class KretaNotificationService {
               title: title,
               body: body,
               categoryId: 'newExam',
+              tierOverride: mommyTier,
             );
             title = m.title;
             body = m.body;
@@ -2235,6 +2302,7 @@ class KretaNotificationService {
                 title: title,
                 body: body,
                 categoryId: 'lateArrival',
+                tierOverride: mommyTier,
               );
               title = m.title;
               body = m.body;
@@ -2314,6 +2382,7 @@ class KretaNotificationService {
                 title: title,
                 body: body,
                 categoryId: 'absence',
+                tierOverride: mommyTier,
               );
               title = m.title;
               body = m.body;
@@ -2385,6 +2454,7 @@ class KretaNotificationService {
                 title: title,
                 body: body,
                 categoryId: 'newMessage',
+                tierOverride: mommyTier,
               );
               title = t.title;
               body = t.body;
@@ -2413,6 +2483,86 @@ class KretaNotificationService {
           }
         }
       }
+      final hwCfg = config.forCategory(KretaNotificationCategory.newHomework);
+      if (hwCfg.enabled && prev.homeworksInitialized) {
+        for (final h in dashboard.homeworks) {
+          final key = _homeworkKey(h);
+          if (prev.homeworkIds.contains(key) ||
+              isAlreadyNotified(sp, accountKey, 'homework', key)) {
+            continue;
+          }
+          final rawSubj = h.subject.name.trim().isNotEmpty
+              ? h.subject.name.trim()
+              : h.subjectName.trim();
+          final subject = profilePrefs != null
+              ? profilePrefs.resolveSubjectName(rawSubj, h.subject.uid)
+              : rawSubj;
+          final teacher = profilePrefs != null
+              ? profilePrefs.resolveTeacherName(h.teacherName)
+              : h.teacherName;
+          final dueDateStr = dateFmt.format(h.dueDate.toLocal());
+          final values = <String, String>{
+            '{subject}': subject,
+            '{grade}': '',
+            '{weight}': '',
+            '{teacher}': teacher,
+            '{room}': '',
+            '{date}': dueDateStr,
+            '{due_date}': dueDateStr,
+            '{topic}': '',
+            '{substitute_teacher}': '',
+            '{lesson_number}': '',
+            '{minutes}': '',
+            '{excused_status}': '',
+            '{type}': 'Házi feladat',
+            '{sender}': '',
+            '{title}': '',
+            '{preview}': '',
+          };
+          final rendered = renderSmartNotification(
+            category: KretaNotificationCategory.newHomework,
+            titleTemplate: hwCfg.titleTemplate,
+            bodyTemplate: hwCfg.bodyTemplate,
+            values: values,
+            subjectName: subject,
+          );
+          var title =
+              rendered.title.isEmpty ? 'Új házi: $subject' : rendered.title;
+          var body = rendered.body;
+          if (mommyEnabled) {
+            final t = MommyHelper.transformNotification(
+              title: title,
+              body: body,
+              categoryId: 'newHomework',
+              subject: subject,
+              tierOverride: mommyTier,
+            );
+            title = t.title;
+            body = t.body;
+          }
+          await markNotified(sp, accountKey, 'homework', key);
+          final payload = NotificationDeepLinkPayload(
+            type: 'homework',
+            id: key,
+            date: _lessonLocalDateYmd(h.dueDate),
+          );
+          final item = TriggeredKretaNotification(
+            notificationId: stableNotificationId('homework', key),
+            category: KretaNotificationCategory.newHomework,
+            title: title,
+            body: body,
+            payload: payload,
+          );
+          triggered.add(item);
+          await showNotification(
+            notificationId: item.notificationId,
+            category: item.category,
+            title: item.title,
+            body: item.body,
+            payload: payload,
+          );
+        }
+      }
     }
 
     // Always merge newly seen keys into the baseline so disabled periods don't
@@ -2421,8 +2571,10 @@ class KretaNotificationService {
       initialized: true,
       omissionsInitialized: true,
       messagesInitialized: true,
+      homeworksInitialized: true,
       gradeIds: <String>{...prev.gradeIds, ...currentGradeIds},
       testIds: <String>{...prev.testIds, ...currentTestIds},
+      homeworkIds: <String>{...prev.homeworkIds, ...currentHomeworkIds},
       cancelledLessonIds: <String>{
         ...prev.cancelledLessonIds,
         ...currentCancelled,
@@ -2472,6 +2624,7 @@ class KretaNotificationService {
         allSnapshots[accountKey] ?? const _AccountNotificationSnapshot.empty();
     final mommyEnabled =
         profilePrefs?.devMommyModeEnabled ?? MommyHelper.isEnabled;
+    final mommyTier = profilePrefs?.devMommyModeTier ?? MommyHelper.activeTier;
 
     final dateFmt = DateFormat('MM. dd.');
     final triggered = <TriggeredKretaNotification>[];
@@ -2546,6 +2699,7 @@ class KretaNotificationService {
                 title: title,
                 body: body,
                 categoryId: 'lateArrival',
+                tierOverride: mommyTier,
               );
               title = m.title;
               body = m.body;
@@ -2623,6 +2777,7 @@ class KretaNotificationService {
                 title: title,
                 body: body,
                 categoryId: 'absence',
+                tierOverride: mommyTier,
               );
               title = m.title;
               body = m.body;
@@ -2694,6 +2849,7 @@ class KretaNotificationService {
                 title: title,
                 body: body,
                 categoryId: 'newMessage',
+                tierOverride: mommyTier,
               );
               title = t.title;
               body = t.body;
@@ -2729,8 +2885,10 @@ class KretaNotificationService {
       omissionsInitialized:
           prev.omissionsInitialized || omissions != null,
       messagesInitialized: prev.messagesInitialized || messages != null,
+      homeworksInitialized: prev.homeworksInitialized,
       gradeIds: prev.gradeIds,
       testIds: prev.testIds,
+      homeworkIds: prev.homeworkIds,
       cancelledLessonIds: prev.cancelledLessonIds,
       substitutedLessonIds: prev.substitutedLessonIds,
       lateArrivalIds: omissions != null

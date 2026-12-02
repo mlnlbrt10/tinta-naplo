@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.TypedValue
@@ -78,10 +79,11 @@ object TintaWidgetRingRenderer {
             }
         }
 
-        // Bold tabular period number centered visually inside the ring
+        // Bold tabular period number centered with strictly equal visual padding
+        // on all four sides (top, bottom, left, right) inside the ring.
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFF8FAFC.toInt()
-            textAlign = Paint.Align.CENTER
+            textAlign = Paint.Align.LEFT
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             fontFeatureSettings = "tnum"
             textSize = when {
@@ -89,9 +91,11 @@ object TintaWidgetRingRenderer {
                 else -> sizePx * 0.36f
             }
         }
-        val fontMetrics = textPaint.fontMetrics
-        val baselineY = cy - (fontMetrics.ascent + fontMetrics.descent) * 0.5f
-        canvas.drawText(centerLabel, cx, baselineY, textPaint)
+        val textBounds = Rect()
+        textPaint.getTextBounds(centerLabel, 0, centerLabel.length, textBounds)
+        val drawX = cx - textBounds.exactCenterX()
+        val drawY = cy - textBounds.exactCenterY()
+        canvas.drawText(centerLabel, drawX, drawY, textPaint)
 
         return bitmap
     }

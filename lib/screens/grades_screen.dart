@@ -259,7 +259,7 @@ class GradeImpactDelta {
 }
 
 /// Shared clean grade badge with vivid color-coded fill and unified pure white
-/// (`#FFFFFF`) text across all grades (1–5) on Home and Grades screens.
+/// (`#FFFFFF`) text across all grades (1-5) on Home and Grades screens.
 class TranslucentGradeBadge extends StatelessWidget {
   const TranslucentGradeBadge({
     super.key,
@@ -3982,7 +3982,7 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                             Expanded(
                               child: Text(
                                 uwuLabel(
-                                  'Átlagszámoló – Jegy szerkesztése',
+                                  'Átlagszámoló - Jegy szerkesztése',
                                   enabled: _prefs.uwuModeEnabled,
                                 ),
                                 style: theme.textTheme.titleMedium?.copyWith(

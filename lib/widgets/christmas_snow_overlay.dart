@@ -35,6 +35,10 @@ class SnowAccumulationController {
   /// foreground vs background parallax during scrolling.
   double _scrollVelocityY = 0.0;
 
+  /// Remaining settle timer (seconds) after active scroll or horizontal tab/page
+  /// transitions so snow collision & bounds stay locked without jumping/flickering.
+  double _scrollSettleCooldown = 0.0;
+
   /// Subtle time-varying ambient wind wave.
   double _windPhase = 0.0;
 
@@ -52,6 +56,18 @@ class SnowAccumulationController {
   /// Exposes registered snow-collecting cards for testing & diagnostics.
   Iterable<SnowTargetSurface> get targets => _targets.values;
 
+  /// Notifies the controller of vertical or horizontal scroll/page transitions
+  /// so collision deposition pauses briefly while coordinates settle smoothly.
+  void notifyScrollActivity({
+    required bool isHorizontal,
+    double deltaPixels = 0.0,
+  }) {
+    _scrollSettleCooldown = isHorizontal ? 0.22 : 0.12;
+    if (!isHorizontal && deltaPixels != 0.0) {
+      applyScrollDelta(deltaPixels);
+    }
+  }
+
   /// Injects a vertical scroll delta (in logical pixels) to impart gentle
   /// depth-differentiated parallax to background and foreground snowflakes.
   void applyScrollDelta(double deltaPixels) {
@@ -60,6 +76,9 @@ class SnowAccumulationController {
     final safeDelta = deltaPixels.clamp(-48.0, 48.0);
     _scrollVelocityY =
         (_scrollVelocityY + safeDelta * 2.8).clamp(-720.0, 720.0);
+    if (_scrollSettleCooldown < 0.10) {
+      _scrollSettleCooldown = 0.10;
+    }
   }
 
   /// Registers a card surface so falling snowflakes can collide with its top edge.
@@ -126,22 +145,33 @@ class SnowAccumulationController {
     final parallaxShiftPx = _scrollVelocityY * clampedDt;
     _scrollVelocityY *= pow(0.03, clampedDt).toDouble();
     if (_scrollVelocityY.abs() < 1.0) _scrollVelocityY = 0.0;
+    if (_scrollSettleCooldown > 0.0) {
+      _scrollSettleCooldown = (_scrollSettleCooldown - clampedDt).clamp(0.0, 1.0);
+    }
+    final isMotionSettling =
+        _scrollSettleCooldown > 0.0 || _scrollVelocityY.abs() > 32.0;
 
+    // Refresh bounds every frame while settling or every 3 frames at rest so
+    // coordinates stay tightly synchronized across scrolling & tab switches.
     final refreshBounds =
-        _tickCounter == 1 || _tickCounter % 5 == 0 || parallaxShiftPx.abs() > 0.5;
+        _tickCounter == 1 || isMotionSettling || _tickCounter % 3 == 0;
 
     if (refreshBounds && overlayBox != null && overlayBox.attached) {
       for (final target in _targets.values) {
         final rect = target.boundsResolver(overlayBox);
-        if (rect == null || rect.width < 24 || rect.height < 16) {
+        if (rect == null ||
+            !rect.left.isFinite ||
+            !rect.top.isFinite ||
+            rect.width < 24 ||
+            rect.height < 16) {
           target.lastOverlayRect = null;
           target.isVisible = false;
           continue;
         }
-        final visible = rect.top >= -14.0 &&
-            rect.top <= viewportSize.height + 14.0 &&
-            rect.right > 0 &&
-            rect.left < viewportSize.width;
+        final visible = rect.top >= 2.0 &&
+            rect.top <= viewportSize.height - 16.0 &&
+            rect.right > 4.0 &&
+            rect.left < viewportSize.width - 4.0;
         target.lastOverlayRect = rect;
         target.isVisible = visible;
       }
@@ -163,9 +193,10 @@ class SnowAccumulationController {
       final curYpx = p.y * height;
 
       var landed = false;
-      // Only crisp foreground flakes physically land & accumulate on cards
-      // while background flakes drift behind the UI for depth parallax.
-      if (!p.isBackground && speedScale > 0.5) {
+      // Only crisp foreground flakes physically land & accumulate on settled,
+      // visible cards; pause deposition during rapid scroll / tab transitions
+      // so flakes never hit stale ghost coordinates.
+      if (!p.isBackground && speedScale > 0.5 && !isMotionSettling) {
         for (final target in _targets.values) {
           if (!target.isVisible) continue;
           final rect = target.lastOverlayRect;
@@ -306,13 +337,10 @@ class SnowTargetSurface {
   void stepRelaxation(double dtSeconds) {
     var changed = false;
     final lerpRate = (dtSeconds * 5.2).clamp(0.04, 0.35);
-    final meltFactor = pow(0.32, dtSeconds).toDouble();
 
+    // Keep accumulated snow steady during temporary off-screen scrolls and tab
+    // switches instead of aggressively melting/flickering cards on re-entry.
     for (int i = 0; i < binCount; i++) {
-      if (!isVisible && targetBins[i] > 0.0) {
-        targetBins[i] *= meltFactor;
-        if (targetBins[i] < 0.04) targetBins[i] = 0.0;
-      }
       final prev = bins[i];
       final diff = targetBins[i] - prev;
       if (diff.abs() > 0.015) {
@@ -537,12 +565,17 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
-    if (notification is ScrollUpdateNotification &&
-        notification.metrics.axis == Axis.vertical) {
-      final delta = notification.scrollDelta;
-      if (delta != null && delta != 0.0) {
-        _controller.applyScrollDelta(delta);
-      }
+    final isHorizontal = notification.metrics.axis == Axis.horizontal;
+    if (notification is ScrollStartNotification) {
+      _controller.notifyScrollActivity(isHorizontal: isHorizontal);
+    } else if (notification is ScrollUpdateNotification) {
+      final delta = notification.scrollDelta ?? 0.0;
+      _controller.notifyScrollActivity(
+        isHorizontal: isHorizontal,
+        deltaPixels: isHorizontal ? 0.0 : delta,
+      );
+    } else if (notification is OverscrollNotification && !isHorizontal) {
+      _controller.notifyScrollActivity(isHorizontal: false);
     }
     return false;
   }
@@ -769,19 +802,35 @@ class _SnowAccumulatingCardState extends State<SnowAccumulatingCard> {
   final Object _registrationToken = Object();
   SnowAccumulationController? _attachedController;
   SnowTargetSurface? _surface;
+  bool _isTickerActive = true;
 
   bool get _isEffectivelyEnabled =>
       widget.enabled && !UserProfilePrefs.activeMinimalistModeEnabled;
 
   Rect? _resolveBoundsInOverlay(RenderBox overlayBox) {
+    if (!mounted || !_isTickerActive) return null;
     final cardBox = _cardKey.currentContext?.findRenderObject() as RenderBox?;
-    if (cardBox == null || !cardBox.attached || !cardBox.hasSize) {
+    if (cardBox == null ||
+        !cardBox.attached ||
+        !cardBox.hasSize ||
+        !overlayBox.attached ||
+        !overlayBox.hasSize) {
       return null;
     }
+    final size = cardBox.size;
+    if (size.width < 24 || size.height < 16) return null;
     try {
+      final transform = cardBox.getTransformTo(overlayBox);
+      // Reject collapsed/scaled-away cards during transitions or offstage tabs.
+      final scaleX = transform.storage[0].abs();
+      final scaleY = transform.storage[5].abs();
+      if (!scaleX.isFinite || !scaleY.isFinite || scaleX < 0.75 || scaleY < 0.75) {
+        return null;
+      }
       final topLeft =
           cardBox.localToGlobal(Offset.zero, ancestor: overlayBox);
-      return topLeft & cardBox.size;
+      if (!topLeft.dx.isFinite || !topLeft.dy.isFinite) return null;
+      return topLeft & size;
     } catch (_) {
       return null;
     }
@@ -817,6 +866,7 @@ class _SnowAccumulatingCardState extends State<SnowAccumulatingCard> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _isTickerActive = TickerMode.valuesOf(context).enabled;
     _syncRegistration(ChristmasSnowOverlay.maybeControllerOf(context));
   }
 
@@ -837,40 +887,28 @@ class _SnowAccumulatingCardState extends State<SnowAccumulatingCard> {
     if (!_isEffectivelyEnabled) return widget.child;
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    // Keep the cap paint container at least as tall as the card's corner radius
-    // so ClipRRect never collapses corner arcs into jagged corner slivers!
-    final maxCornerRadius = max(
-      widget.borderRadius.topLeft.x,
-      widget.borderRadius.topRight.x,
-    );
-    final capBoxHeight = max(widget.maxCapHeight + 14.0, maxCornerRadius + 4.0);
 
+    // Lock the snow cap strictly inside the parent card's exact bounds using
+    // Positioned.fill + ClipRRect without an extra nested RepaintBoundary so
+    // caps never detach, jump, overflow short cards, or flicker during scroll
+    // and page transitions.
     return _SnowCardAncestorScope(
       child: Stack(
         key: _cardKey,
-        clipBehavior: Clip.none,
+        clipBehavior: Clip.hardEdge,
         children: [
           widget.child,
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: capBoxHeight,
-            child: ClipRRect(
-              borderRadius: BorderRadius.only(
-                topLeft: widget.borderRadius.topLeft,
-                topRight: widget.borderRadius.topRight,
-              ),
-              child: RepaintBoundary(
-                child: IgnorePointer(
-                  child: CustomPaint(
-                    key: const ValueKey<String>('snow-accumulating-cap-paint'),
-                    painter: _DynamicSnowCapPainter(
-                      surface: _surface,
-                      borderRadius: widget.borderRadius,
-                      maxCapHeight: widget.maxCapHeight,
-                      isDark: isDark,
-                    ),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ClipRRect(
+                borderRadius: widget.borderRadius,
+                child: CustomPaint(
+                  key: const ValueKey<String>('snow-accumulating-cap-paint'),
+                  painter: _DynamicSnowCapPainter(
+                    surface: _surface,
+                    borderRadius: widget.borderRadius,
+                    maxCapHeight: widget.maxCapHeight,
+                    isDark: isDark,
                   ),
                 ),
               ),
@@ -988,14 +1026,22 @@ class _DynamicSnowCapPainter extends CustomPainter {
     final mainPath = buildDriftPath(1.0, 0.8);
     final innerHighlightPath = buildDriftPath(0.56, 0.2);
 
-    // 1. Soft depth shadow beneath the snow drift
-    final shadowPaint = Paint()
-      ..color = Colors.black.withValues(alpha: isDark ? 0.28 : 0.10)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4)
+    // 1. Soft GPU-friendly layered drop shadow beneath the snow drift
+    //    (avoids MaskFilter.blur raster flicker on Impeller during scrolling).
+    final outerShadowPaint = Paint()
+      ..color = Colors.black.withValues(alpha: isDark ? 0.16 : 0.06)
       ..style = PaintingStyle.fill;
     canvas.save();
-    canvas.translate(0, 1.4);
-    canvas.drawPath(mainPath, shadowPaint);
+    canvas.translate(0, 2.0);
+    canvas.drawPath(mainPath, outerShadowPaint);
+    canvas.restore();
+
+    final innerShadowPaint = Paint()
+      ..color = Colors.black.withValues(alpha: isDark ? 0.22 : 0.09)
+      ..style = PaintingStyle.fill;
+    canvas.save();
+    canvas.translate(0, 1.0);
+    canvas.drawPath(mainPath, innerShadowPaint);
     canvas.restore();
 
     // 2. Primary multi-stop snow-white to soft ice-blue gradient fill

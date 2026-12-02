@@ -336,30 +336,31 @@ void main() {
     });
   });
 
-  group('Item 2 & 14: 3 new Christmas icons & automatic icon sync with Christmas Mode', () {
-    test('registers all 3 exact identifiers and Hungarian display names', () {
+  group('Item 2 & 14: Christmas icons & automatic icon sync with Christmas Mode', () {
+    test('registers primary Christmas icons and excludes removed lights icon', () {
       final cookiesOled = AppIconPresetInfo.fromId('icon_christmas_cookies_oled');
       final cookiesRed = AppIconPresetInfo.fromId('icon_christmas_cookies_red');
-      final lights = AppIconPresetInfo.fromId('icon_christmas_lights');
 
       expect(cookiesOled.label, 'Karácsonyi Süti (OLED)');
       expect(cookiesOled.activityAlias, '.MainActivityIconChristmasCookiesOled');
       expect(cookiesRed.label, 'Karácsonyi Süti (Piros)');
       expect(cookiesRed.activityAlias, '.MainActivityIconChristmasCookiesRed');
-      expect(lights.label, 'Karácsonyi Fényfüzér');
-      expect(lights.activityAlias, '.MainActivityIconChristmasLights');
+      expect(
+        AppIconPresetInfo.presets.any((p) => p.id == 'icon_christmas_lights'),
+        isFalse,
+      );
     });
 
-    test('toggling Christmas Mode ON switches to icon_christmas_lights, remembers previousNormalIcon, and restores on OFF', () {
+    test('toggling Christmas Mode ON switches to primary Christmas icon, remembers previousNormalIcon, and restores on OFF', () {
       const start = UserProfilePrefs(appIconPreset: 'classic');
 
-      // Turn Christmas Mode ON -> switches to icon_christmas_lights & remembers 'classic'
+      // Turn Christmas Mode ON -> switches to icon_christmas_cookies_oled (default oledPureBlack theme) & remembers 'classic'
       final xmasOn = start.withChristmasMode(true, userExplicit: true);
       expect(xmasOn.christmasModeEnabled, isTrue);
-      expect(xmasOn.appIconPreset, 'icon_christmas_lights');
+      expect(xmasOn.appIconPreset, 'icon_christmas_cookies_oled');
       expect(xmasOn.previousNormalIcon, 'classic');
 
-      // User picks one of the 3 new Christmas icons -> re-enabling preserves it
+      // User picks red Christmas icon -> re-enabling preserves it
       final pickedCookies =
           xmasOn.copyWith(appIconPreset: 'icon_christmas_cookies_red');
       final stillCookies =
@@ -393,7 +394,7 @@ void main() {
 
       await settings.setChristmasMode(true);
       await Future<void>.delayed(Duration.zero);
-      expect(settings.prefs.appIconPreset, 'icon_christmas_lights');
+      expect(settings.prefs.appIconPreset, 'icon_christmas_cookies_oled');
       expect(settings.prefs.previousNormalIcon, 'classic');
 
       await settings.setChristmasMode(false);
@@ -564,13 +565,13 @@ void main() {
         findsOneWidget,
       );
 
-      // 3 new Christmas icons visible
+      // 2 primary Christmas icons visible, removed lights icon absent
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey<String>('app-icon-option-icon_christmas_cookies_red')),
         200,
         scrollable: scrollable,
       );
-      expect(find.text('Karácsonyi Fényfüzér'), findsOneWidget);
+      expect(find.text('Karácsonyi Fényfüzér'), findsNothing);
       expect(find.text('Karácsonyi Süti (OLED)'), findsOneWidget);
       expect(find.text('Karácsonyi Süti (Piros)'), findsOneWidget);
 
@@ -616,35 +617,36 @@ void main() {
       expect(kt, isNot(contains('.setShowWhen(true)')));
     });
 
-    test('Android styles, Manifest, MainActivity, and iOS Info.plist / AppDelegate configure splash & 3 new Christmas icons', () {
+    test('Android styles, Manifest, MainActivity, and iOS Info.plist / AppDelegate configure adaptive splash & 2 primary Christmas icons', () {
       final stylesV31 = File(
         'android/app/src/main/res/values-v31/styles.xml',
       ).readAsStringSync();
-      expect(stylesV31, contains('@drawable/ic_splash_foreground'));
+      // Android 12+ omits windowSplashScreenAnimatedIcon so each activity-alias uses its adaptive mipmap icon
+      expect(stylesV31, isNot(contains('@drawable/ic_splash_foreground')));
 
       final manifest = File(
         'android/app/src/main/AndroidManifest.xml',
       ).readAsStringSync();
       expect(manifest, contains('.MainActivityIconChristmasCookiesOled'));
       expect(manifest, contains('.MainActivityIconChristmasCookiesRed'));
-      expect(manifest, contains('.MainActivityIconChristmasLights'));
+      expect(manifest, isNot(contains('.MainActivityIconChristmasLights')));
 
       final mainKt = File(
         'android/app/src/main/kotlin/hu/mlnlbrt/tintanaplo/MainActivity.kt',
       ).readAsStringSync();
       expect(mainKt, contains('isAliasEffectivelyEnabled'));
       expect(mainKt, contains('christmas_auto'));
-      expect(mainKt, contains('icon_christmas_lights'));
+      expect(mainKt, isNot(contains('icon_christmas_lights')));
 
       final infoPlist = File('ios/Runner/Info.plist').readAsStringSync();
       expect(infoPlist, contains('icon_christmas_cookies_oled'));
       expect(infoPlist, contains('icon_christmas_cookies_red'));
-      expect(infoPlist, contains('icon_christmas_lights'));
+      expect(infoPlist, isNot(contains('icon_christmas_lights')));
 
       final appDelegate = File('ios/Runner/AppDelegate.swift').readAsStringSync();
       expect(appDelegate, contains('icon_christmas_cookies_oled'));
       expect(appDelegate, contains('icon_christmas_cookies_red'));
-      expect(appDelegate, contains('icon_christmas_lights'));
+      expect(appDelegate, isNot(contains('icon_christmas_lights')));
     });
   });
 }

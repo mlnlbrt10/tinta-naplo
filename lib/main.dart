@@ -19,6 +19,7 @@ import 'services/wear_sync_service.dart';
 import 'theme/oled_theme.dart';
 import 'utils/platform_support.dart';
 import 'utils/uwu_helper.dart';
+import 'widgets/christmas_snowfall_overlay.dart';
 import 'widgets/tinta_liquid_glass.dart';
 import 'widgets/tinta_toast.dart';
 
@@ -43,7 +44,7 @@ class TintaNaploApp extends StatefulWidget {
 }
 
 class _TintaNaploAppState extends State<TintaNaploApp>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final TokenStorageService _tokenStorage =
       widget.tokenStorage ?? const TokenStorageService();
   late final KretaClient _kretaClient =
@@ -61,6 +62,25 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   int _lastObservedPrefsVersion = -1;
   UserProfilePrefs get _prefs => _settingsProvider.prefs;
   bool _isRestoringSession = true;
+  bool _splashVisible = true;
+  String? _nativeSplashIconKey;
+
+  late final AnimationController _splashExitController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+  );
+  late final CurvedAnimation _splashExitCurve = CurvedAnimation(
+    parent: _splashExitController,
+    curve: Curves.easeOutCubic,
+  );
+  late final Animation<double> _splashOpacity =
+      Tween<double>(begin: 1.0, end: 0.0).animate(_splashExitCurve);
+  late final Animation<double> _splashScale =
+      Tween<double>(begin: 1.0, end: 1.07).animate(_splashExitCurve);
+  late final Animation<double> _contentOpacity =
+      Tween<double>(begin: 0.0, end: 1.0).animate(_splashExitCurve);
+  late final Animation<double> _contentScale =
+      Tween<double>(begin: 0.97, end: 1.0).animate(_splashExitCurve);
 
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
@@ -89,6 +109,11 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _splashExitController.addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted && _splashVisible) {
+        _set(() => _splashVisible = false);
+      }
+    });
     _settingsProvider.addListener(_onProviderPrefsChanged);
     TokenStorageService.sessionNotifier.addListener(_onGlobalSessionChanged);
     _settingsProvider.onSwitchAccount = _handleSwitchAccount;
@@ -187,6 +212,8 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     _commuteProvider.dispose();
     _themeProvider.dispose();
     _settingsProvider.dispose();
+    _splashExitCurve.dispose();
+    _splashExitController.dispose();
     if (widget.kretaClient == null) {
       _kretaClient.close();
     }
@@ -199,31 +226,56 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     UserProfilePrefs restoredPrefs = _settingsProvider.prefs;
     DashboardData? restoredCache;
 
-    // 1. Isolate session loading so a corrupted prefs/cache entry can NEVER
-    // wipe out `_session` and kick the user back to LoginScreen!
-    try {
-      restoredSession = await _tokenStorage.loadSession();
-    } catch (e) {
-      await TokenStorageService.recordAuthEvent(
-        caller: 'TintaNaploApp._restoreSavedSessionAndPrefs',
-        action: 'startup_load_session_error',
-        errorSnippet: e.toString(),
-      );
-      restoredSession = TokenStorageService.latestSession;
-    }
+    // 1. Load session, preferences, and active native launcher icon IN PARALLEL
+    // so startup never stalls on sequential disk reads or slow network calls.
+    final sessionFuture = () async {
+      try {
+        return await _tokenStorage.loadSession();
+      } catch (e) {
+        unawaited(
+          TokenStorageService.recordAuthEvent(
+            caller: 'TintaNaploApp._restoreSavedSessionAndPrefs',
+            action: 'startup_load_session_error',
+            errorSnippet: e.toString(),
+          ),
+        );
+        return TokenStorageService.latestSession;
+      }
+    }();
 
-    // 2. Load preferences independently.
-    try {
-      restoredPrefs = await _settingsProvider.load();
-    } catch (_) {
-      restoredPrefs = _settingsProvider.prefs;
-    }
+    final prefsFuture = () async {
+      try {
+        return await _settingsProvider.load();
+      } catch (_) {
+        return _settingsProvider.prefs;
+      }
+    }();
+
+    // Fire native active-icon lookup without ever blocking startup.
+    unawaited(
+      DynamicIconService.getActiveAlias().then((alias) {
+        if (alias != null && alias.trim().isNotEmpty && mounted) {
+          _nativeSplashIconKey = alias.trim();
+          if (_isRestoringSession) {
+            _set(() {});
+          }
+        }
+      }).catchError((_) {}),
+    );
+
+    final results = await Future.wait<Object?>([
+      sessionFuture,
+      prefsFuture,
+    ]);
+    restoredSession = results[0] as StoredSession?;
+    restoredPrefs = results[1] as UserProfilePrefs;
     if (!mounted) return;
 
     UserProfilePrefs.syncActiveGlobals(restoredPrefs);
     _lastSyncedPrefs = restoredPrefs;
 
-    // 3. Load cached dashboard independently (corrupted cache must never drop session).
+    // 2. Load cached dashboard locally (never blocks on network; corrupted cache
+    // must never drop session).
     try {
       if (restoredSession != null && !restoredPrefs.demoModeEnabled) {
         try {
@@ -247,14 +299,18 @@ class _TintaNaploAppState extends State<TintaNaploApp>
         }
       } else if (restoredPrefs.demoModeEnabled) {
         restoredCache = DemoDataService.instance.buildDashboardData();
-      } else if (await TokenStorageService.hadPreviousLogin()) {
-        await TokenStorageService.recordLogoutReason(
-          caller: 'TintaNaploApp._restoreSavedSessionAndPrefs',
-          reason:
-              'Munkamenet nem található indításkor (korábbi bejelentkezés után)',
-          errorBody: TokenStorageService.lastStorageReadError ??
-              'no_stored_session_found',
-        );
+      } else {
+        unawaited(() async {
+          if (await TokenStorageService.hadPreviousLogin()) {
+            await TokenStorageService.recordLogoutReason(
+              caller: 'TintaNaploApp._restoreSavedSessionAndPrefs',
+              reason:
+                  'Munkamenet nem található indításkor (korábbi bejelentkezés után)',
+              errorBody: TokenStorageService.lastStorageReadError ??
+                  'no_stored_session_found',
+            );
+          }
+        }());
       }
     } catch (_) {}
 
@@ -293,6 +349,7 @@ class _TintaNaploAppState extends State<TintaNaploApp>
       _cachedDashboard = restoredCache;
       _isRestoringSession = false;
     });
+    unawaited(_splashExitController.forward(from: 0.0));
 
     if (!mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -728,20 +785,88 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     );
   }
 
+  AppIconPresetInfo _resolveSplashIconPreset() {
+    final nativeKey = _nativeSplashIconKey;
+    if (nativeKey != null &&
+        nativeKey.isNotEmpty &&
+        nativeKey != 'default' &&
+        nativeKey != '.MainActivityNormal' &&
+        nativeKey != 'MainActivityNormal') {
+      return AppIconPresetInfo.fromId(nativeKey);
+    }
+    if (!_isRestoringSession ||
+        _prefs.christmasModeEnabled ||
+        _prefs.fitymaModeEnabled ||
+        _prefs.appIconPreset != 'default') {
+      return AppIconPresetInfo.resolve(_prefs);
+    }
+    final globalId = UserProfilePrefs.activeResolvedAppIconId;
+    if (globalId.isNotEmpty && globalId != 'icon_normal') {
+      return AppIconPresetInfo.fromId(globalId);
+    }
+    return AppIconPresetInfo.resolve(_prefs);
+  }
+
+  Widget _buildAdaptiveSplashView() {
+    final preset = _resolveSplashIconPreset();
+    return Scaffold(
+      key: const ValueKey<String>('tinta-adaptive-splash'),
+      backgroundColor: const Color(0xFF000000),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Container(
+            key: ValueKey<String>('tinta-splash-icon-${preset.id}'),
+            width: 96,
+            height: 96,
+            decoration: BoxDecoration(
+              color: preset.backgroundColor,
+              borderRadius: BorderRadius.circular(26),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.14),
+                width: 1,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(25),
+              child: Image.asset(
+                preset.assetPath,
+                width: 96,
+                height: 96,
+                fit: BoxFit.cover,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, __, ___) => Icon(
+                  preset.icon,
+                  color: preset.primaryColor,
+                  size: 46,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildRootScreen() {
     if (_isRestoringSession) {
-      return const Scaffold(
-        backgroundColor: Color(0xFF000000),
-        body: SizedBox.expand(),
-      );
+      return _buildAdaptiveSplashView();
     }
 
+    final Widget mainContent;
     if (_session != null || _prefs.demoModeEnabled) {
       final activeSession =
           _session ?? DemoDataService.instance.buildDemoSession();
       final activeAccountKey =
           TokenStorageService.accountKeyForSession(activeSession);
-      return Builder(
+      mainContent = Builder(
         builder: (navContext) {
           return HomeScreen(
             key: ValueKey<String>('home-acct-$activeAccountKey'),
@@ -755,15 +880,41 @@ class _TintaNaploAppState extends State<TintaNaploApp>
           );
         },
       );
+    } else {
+      mainContent = Builder(
+        builder: (navContext) {
+          return LoginScreen(
+            prefs: _prefs,
+            onLaunchWebAuth: () => _launchWebViewLogin(navContext),
+          );
+        },
+      );
     }
 
-    return Builder(
-      builder: (navContext) {
-        return LoginScreen(
-          prefs: _prefs,
-          onLaunchWebAuth: () => _launchWebViewLogin(navContext),
-        );
-      },
+    if (!_splashVisible) {
+      return mainContent;
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        FadeTransition(
+          opacity: _contentOpacity,
+          child: ScaleTransition(
+            scale: _contentScale,
+            child: mainContent,
+          ),
+        ),
+        IgnorePointer(
+          child: FadeTransition(
+            opacity: _splashOpacity,
+            child: ScaleTransition(
+              scale: _splashScale,
+              child: _buildAdaptiveSplashView(),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

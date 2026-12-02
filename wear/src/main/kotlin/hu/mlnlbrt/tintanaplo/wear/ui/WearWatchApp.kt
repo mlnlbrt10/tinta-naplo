@@ -1758,7 +1758,6 @@ private fun WearSettingsAndProfilePage(
     val iconOptions = remember {
         listOf(
             "default" to "Alap Tinta",
-            "icon_christmas_lights" to "Fényfüzér",
             "icon_christmas_cookies_oled" to "Süti (OLED)",
             "icon_christmas_cookies_red" to "Süti (Piros)",
         )

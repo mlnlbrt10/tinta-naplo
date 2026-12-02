@@ -148,7 +148,7 @@ Future<void> showPrivacyAndLegalModal(
                           icon: Icons.bug_report_outlined,
                           title: uwu('Hibajelentések'),
                           body: uwu(
-                            'Hibajelentés csak akkor kerül elküldésre, ha azt kifejezetten beküldöd. Ilyenkor kizárólag minimalizált technikai metaadatok (teljes név helyett monogram, alkalmazás- és ${isIOSPlatform ? 'iOS-verzió' : 'Android-verzió'}, aktív téma), az általad írt leírás, valamint az opcionálisan csatolt képernyőkép vagy videó továbbítódik a https://ticket.tintanaplo.hu címre – KRÉTA jelszó, token vagy tanulói azonosító soha nem kerül bele.',
+                            'Hibajelentés csak akkor kerül elküldésre, ha azt kifejezetten beküldöd. Ilyenkor kizárólag minimalizált technikai metaadatok (teljes név helyett monogram, alkalmazás- és ${isIOSPlatform ? 'iOS-verzió' : 'Android-verzió'}, aktív téma), az általad írt leírás, valamint az opcionálisan csatolt képernyőkép vagy videó továbbítódik a https://ticket.tintanaplo.hu címre. KRÉTA jelszó, token vagy tanulói azonosító soha nem kerül bele.',
                           ),
                           scheme: scheme,
                           dividerColor: theme.dividerColor,

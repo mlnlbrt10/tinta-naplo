@@ -22,6 +22,7 @@ import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
 import '../theme/custom_skin_config.dart';
 import '../theme/oled_theme.dart';
+import '../utils/mommy_helper.dart';
 import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
@@ -299,6 +300,51 @@ class DeveloperOptionsMenuList extends StatelessWidget {
             _DevRealLiquidGlassToggleCard(
               prefs: prefs,
               onPrefsChanged: onPrefsChanged,
+            ),
+            const SizedBox(height: 10),
+            Material(
+              color: scheme.primary.withValues(alpha: 0.10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: BorderSide(
+                  color: scheme.primary.withValues(alpha: 0.32),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: TintaSwitchListTile(
+                  key: const ValueKey<String>('dev-stacked-home-tiles-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: scheme.primary,
+                  title: Text(
+                    uwu('Kártyapakli a Főoldalon'),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14.5,
+                    ),
+                  ),
+                  subtitle: Text(
+                    uwu(
+                      'A Főoldal felső összefoglaló kártyáit kompakt, lapozható kártyapakliba rendezi',
+                    ),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurface.withValues(alpha: 0.72),
+                    ),
+                  ),
+                  value: prefs.devStackedHomeTilesEnabled,
+                  onChanged: (val) {
+                    HapticFeedback.mediumImpact();
+                    _applyDevPrefs(
+                      context,
+                      nextPrefs: prefs.withDevStackedHomeTilesEnabled(val),
+                      onPrefsChanged: onPrefsChanged,
+                    );
+                  },
+                ),
+              ),
             ),
             const SizedBox(height: 10),
             _DeveloperCategoryCard(
@@ -1036,6 +1082,8 @@ class DeveloperOptionsHubScreen extends StatelessWidget {
                 final next = activePrefs
                     .withDemoMode(false)
                     .withDevMommyModeEnabled(false)
+                    .withDevMommyModeTier(MommyModeTier.basic)
+                    .withDevStackedHomeTilesEnabled(false)
                     .copyWith(
                       developerModeUnlocked: false,
                       uwuModeEnabled: false,
@@ -1367,30 +1415,229 @@ class _DeveloperAppearanceSubPageState
               clipBehavior: Clip.antiAlias,
               child: Padding(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                child: TintaSwitchListTile(
-                  key: const ValueKey<String>('dev-mommy-mode-switch'),
-                  contentPadding: EdgeInsets.zero,
-                  activeThumbColor: const Color(0xFFE11D48),
-                  title: const Text(
-                    'Mommy mód',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 15,
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TintaSwitchListTile(
+                      key: const ValueKey<String>('dev-mommy-mode-switch'),
+                      contentPadding: EdgeInsets.zero,
+                      activeThumbColor: const Color(0xFFE11D48),
+                      title: const Text(
+                        'Mommy mód',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 15,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Dommy mommy dicséretek, reakciók és üzenetek az egész alkalmazásban',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurface.withValues(alpha: 0.75),
+                        ),
+                      ),
+                      value: activePrefs.devMommyModeEnabled,
+                      onChanged: (val) {
+                        HapticFeedback.mediumImpact();
+                        _update(activePrefs.withDevMommyModeEnabled(val));
+                      },
                     ),
-                  ),
-                  subtitle: Text(
-                    'Dommy mommy dicséretek, reakciók és üzenetek az egész alkalmazásban',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: scheme.onSurface.withValues(alpha: 0.75),
-                    ),
-                  ),
-                  value: activePrefs.devMommyModeEnabled,
-                  onChanged: (val) {
-                    HapticFeedback.mediumImpact();
-                    _update(activePrefs.withDevMommyModeEnabled(val));
-                  },
+                    if (activePrefs.devMommyModeEnabled) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              key: const ValueKey<String>(
+                                'dev-mommy-tier-basic',
+                              ),
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                _update(
+                                  activePrefs.withDevMommyModeTier(
+                                    MommyModeTier.basic,
+                                  ),
+                                );
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: activePrefs.devMommyModeTier ==
+                                          MommyModeTier.basic
+                                      ? const Color(0xFFE11D48)
+                                          .withValues(alpha: 0.28)
+                                      : scheme.onSurface
+                                          .withValues(alpha: 0.06),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: activePrefs.devMommyModeTier ==
+                                            MommyModeTier.basic
+                                        ? const Color(0xFFE11D48)
+                                        : scheme.onSurface
+                                            .withValues(alpha: 0.14),
+                                    width: activePrefs.devMommyModeTier ==
+                                            MommyModeTier.basic
+                                        ? 1.5
+                                        : 1.0,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Alap',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Jelenlegi hangnem',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: scheme.onSurface
+                                            .withValues(alpha: 0.72),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: InkWell(
+                              key: const ValueKey<String>(
+                                'dev-mommy-tier-explicit',
+                              ),
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () async {
+                                HapticFeedback.mediumImpact();
+                                if (activePrefs.devMommyModeTier ==
+                                    MommyModeTier.explicit) {
+                                  return;
+                                }
+                                final confirmed = await showDialog<bool>(
+                                  context: context,
+                                  barrierDismissible: false,
+                                  builder: (dlgCtx) => AlertDialog(
+                                    key: const ValueKey<String>(
+                                      'mommy-explicit-age-dialog',
+                                    ),
+                                    icon: const Icon(
+                                      Icons.warning_amber_rounded,
+                                      color: Color(0xFFE11D48),
+                                      size: 32,
+                                    ),
+                                    title: const Text(
+                                      '18+ Korhatáros figyelmeztetés',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                    content: const Text(
+                                      'Az "Explicit mommy (18+)" mód kifejezetten felnőtt, 18 év feletti felhasználóknak szól. Bátrabb, szigorúan domináns, pikáns és büntető szerepjáték-hangnemet használ az üdvözlésekben, jegyreakciókban, hiányzás-figyelmeztetésekben és értesítésekben.\n\n18 év alatti felhasználók számára ez a mód szigorúan nem ajánlott és korlátozott. Megerősíted, hogy elmúltál 18 éves?',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        key: const ValueKey<String>(
+                                          'mommy-explicit-age-cancel',
+                                        ),
+                                        onPressed: () =>
+                                            Navigator.of(dlgCtx).pop(false),
+                                        child: const Text('Mégse'),
+                                      ),
+                                      FilledButton(
+                                        key: const ValueKey<String>(
+                                          'mommy-explicit-age-confirm',
+                                        ),
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor:
+                                              const Color(0xFFE11D48),
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        onPressed: () =>
+                                            Navigator.of(dlgCtx).pop(true),
+                                        child: const Text(
+                                          'Elmúltam 18 éves',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirmed == true && mounted) {
+                                  _update(
+                                    activePrefs.withDevMommyModeTier(
+                                      MommyModeTier.explicit,
+                                      ageConfirmed: true,
+                                    ),
+                                  );
+                                }
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: activePrefs.devMommyModeTier ==
+                                          MommyModeTier.explicit
+                                      ? const Color(0xFFBE123C)
+                                          .withValues(alpha: 0.34)
+                                      : scheme.onSurface
+                                          .withValues(alpha: 0.06),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: activePrefs.devMommyModeTier ==
+                                            MommyModeTier.explicit
+                                        ? const Color(0xFFFB7185)
+                                        : scheme.onSurface
+                                            .withValues(alpha: 0.14),
+                                    width: activePrefs.devMommyModeTier ==
+                                            MommyModeTier.explicit
+                                        ? 1.5
+                                        : 1.0,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Explicit mommy (18+)',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 12.5,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Szigorú, domináns 18+',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: scheme.onSurface
+                                            .withValues(alpha: 0.72),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),

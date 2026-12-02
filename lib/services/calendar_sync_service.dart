@@ -722,7 +722,7 @@ class CalendarSyncService {
         final lines = <String>[
           'Tantárgy: $fullSubject',
           if (lesson.lessonNumber != null && lesson.lessonNumber! > 0)
-            'Óra: ${lesson.lessonNumber}. óra (${_formatTime(startLocal)}–${_formatTime(endLocal)})',
+            'Óra: ${lesson.lessonNumber}. óra (${_formatTime(startLocal)}-${_formatTime(endLocal)})',
           if ((lesson.roomName ?? '').trim().isNotEmpty)
             'Terem: ${lesson.roomName!.trim()}',
           if ((lesson.teacher ?? '').trim().isNotEmpty)
@@ -1574,11 +1574,11 @@ class CalendarSyncService {
         : matchedLesson?.lessonNumber;
     if (periodNum != null && periodNum > 0) {
       lines.add(
-        'Óra: $periodNum. óra (${_formatTime(resolvedStart)}–${_formatTime(resolvedEnd)})',
+        'Óra: $periodNum. óra (${_formatTime(resolvedStart)}-${_formatTime(resolvedEnd)})',
       );
     } else {
       lines.add(
-        'Időpont: ${_formatTime(resolvedStart)}–${_formatTime(resolvedEnd)}',
+        'Időpont: ${_formatTime(resolvedStart)}-${_formatTime(resolvedEnd)}',
       );
     }
     return lines.join('\n');

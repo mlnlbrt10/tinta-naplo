@@ -463,7 +463,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
       return s;
     }
     final e = _shortFormat.format(event.endDate.toLocal());
-    return '$s – $e';
+    return '$s - $e';
   }
 
   Future<void> _refreshSchedule({
@@ -572,7 +572,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
       return s;
     }
     final e = _dateFormat.format(event.endDate.toLocal());
-    return '$s – $e (${event.durationDays} nap)';
+    return '$s - $e (${event.durationDays} nap)';
   }
 
   _TermProgressSnapshot _computeTermProgress(
@@ -636,9 +636,9 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
       return '${_monthAbbr(s)} ${s.day}';
     }
     if (s.month == e.month) {
-      return '${_monthAbbr(s)} ${s.day} – ${e.day}';
+      return '${_monthAbbr(s)} ${s.day} - ${e.day}';
     }
-    return '${_monthAbbr(s)} ${s.day} – ${_monthAbbr(e)} ${e.day}';
+    return '${_monthAbbr(s)} ${s.day} - ${_monthAbbr(e)} ${e.day}';
   }
 
   Future<void> _openCategoryFilterSheet(
@@ -1041,7 +1041,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                                   theme: theme,
                                   scheme: scheme,
                                   title: 'I. félév',
-                                  rangeSubtitle: 'Szept – Jan',
+                                  rangeSubtitle: 'Szept - Jan',
                                   count: firstTermEvents.length,
                                   isCurrent:
                                       termProgress.termLabel == 'I. félév',
@@ -1084,7 +1084,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                                   theme: theme,
                                   scheme: scheme,
                                   title: 'II. félév',
-                                  rangeSubtitle: 'Jan – Jún',
+                                  rangeSubtitle: 'Jan - Jún',
                                   count: secondTermEvents.length,
                                   isCurrent:
                                       termProgress.termLabel == 'II. félév',
@@ -1807,7 +1807,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     if (DateUtils.dateOnly(s) == DateUtils.dateOnly(e)) {
       return '${_dateFormat.format(s)} ($sDay)';
     }
-    return '${_dateFormat.format(s)} ($sDay) – ${_dateFormat.format(e)} ($eDay) • ${event.durationDays} nap';
+    return '${_dateFormat.format(s)} ($sDay) - ${_dateFormat.format(e)} ($eDay) • ${event.durationDays} nap';
   }
 
   Future<void> _openEventDetailSheet({
@@ -2245,7 +2245,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              '${s.day}–${e.day}',
+              '${s.day}-${e.day}',
               maxLines: 1,
               style: TextStyle(
                 fontSize: 13.5,
@@ -2279,7 +2279,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              '– ${_monthAbbr(e)} ${e.day}',
+              '- ${_monthAbbr(e)} ${e.day}',
               maxLines: 1,
               style: TextStyle(
                 fontSize: 10,
