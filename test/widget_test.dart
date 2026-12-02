@@ -339,14 +339,14 @@ void main() {
       themeStyle: AppThemeStyle.oledPureBlack,
       christmasModeEnabled: true,
     );
-    expect(AppIconPresetInfo.resolve(christmasOledPrefs).id, 'icon_christmas_lights');
+    expect(AppIconPresetInfo.resolve(christmasOledPrefs).id, 'icon_christmas_cookies_oled');
     expect(
       AppIconPresetInfo.resolve(christmasOledPrefs).assetPath,
-      'assets/icons/icon_christmas_lights.png',
+      'assets/icons/icon_christmas_cookies_oled.png',
     );
     expect(
       AppIconPresetInfo.resolve(christmasOledPrefs).activityAlias,
-      '.MainActivityIconChristmasLights',
+      '.MainActivityIconChristmasCookiesOled',
     );
 
     const christmasCookiesOledPrefs = UserProfilePrefs(
@@ -372,18 +372,18 @@ void main() {
       christmasModeEnabled: true,
       appIconPreset: 'icon_christmas',
     );
-    // Legacy icon_christmas gracefully migrates to icon_christmas_lights
+    // Legacy icon_christmas gracefully migrates to icon_christmas_cookies_red
     expect(
       AppIconPresetInfo.resolve(christmasLegacyPrefs).id,
-      'icon_christmas_lights',
+      'icon_christmas_cookies_red',
     );
     expect(
       AppIconPresetInfo.resolve(christmasLegacyPrefs).assetPath,
-      'assets/icons/icon_christmas_lights.png',
+      'assets/icons/icon_christmas_cookies_red.png',
     );
     expect(
       AppIconPresetInfo.resolve(christmasLegacyPrefs).activityAlias,
-      '.MainActivityIconChristmasLights',
+      '.MainActivityIconChristmasCookiesRed',
     );
 
     const manualForcedPrefs = UserProfilePrefs(

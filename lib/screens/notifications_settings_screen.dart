@@ -721,7 +721,9 @@ class _NotificationsSettingsScreenState
                     ),
                   ),
                 ],
-                if (isNewGrade || category == KretaNotificationCategory.newExam) ...[
+                if (isNewGrade ||
+                    category == KretaNotificationCategory.newExam ||
+                    category == KretaNotificationCategory.newHomework) ...[
                   const SizedBox(height: 10),
                   EdgeFadeHorizontalScroll(
                     padding: const EdgeInsets.only(right: 16),
@@ -790,7 +792,7 @@ class _NotificationsSettingsScreenState
             const SizedBox(height: 12),
             Text(
               uwuLabel(
-                'Személyre szabás érdemjegyenként (1–5):',
+                'Személyre szabás érdemjegyenként (1-5):',
                 enabled: uwuOn,
               ),
               style: theme.textTheme.labelSmall?.copyWith(
@@ -918,7 +920,7 @@ class _NotificationsSettingsScreenState
                   : 'pl. dolgozat lesz, teremcsere...',
               helperText: isNewGrade
                   ? uwuLabel(
-                      'Írj egy szót vagy kifejezést — a ragozást és a mondatot automatikusan felépítjük.',
+                      'Írj egy szót vagy kifejezést, a ragozást és a mondatot automatikusan felépítjük.',
                       enabled: uwuOn,
                     )
                   : null,

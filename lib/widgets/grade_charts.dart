@@ -95,7 +95,7 @@ class _GradeDistributionChartState extends State<GradeDistributionChart> {
                   label: uwuLabel('Súlyozott', enabled: uwuOn),
                   value: widget.weightedAverage != null
                       ? widget.weightedAverage!.toStringAsFixed(2)
-                      : '–',
+                      : '-',
                   color: widget.weightedAverage != null
                       ? OledTheme.averageColor(
                           widget.weightedAverage!,
@@ -110,7 +110,7 @@ class _GradeDistributionChartState extends State<GradeDistributionChart> {
                   label: uwuLabel('Számtani', enabled: uwuOn),
                   value: widget.arithmeticAverage != null
                       ? widget.arithmeticAverage!.toStringAsFixed(2)
-                      : '–',
+                      : '-',
                   color: widget.arithmeticAverage != null
                       ? OledTheme.averageColor(
                           widget.arithmeticAverage!,
@@ -123,7 +123,7 @@ class _GradeDistributionChartState extends State<GradeDistributionChart> {
               Expanded(
                 child: _MiniStatChip(
                   label: uwuLabel('Leggyakoribb', enabled: uwuOn),
-                  value: modeGrade != null && maxCount > 0 ? '$modeGrade' : '–',
+                  value: modeGrade != null && maxCount > 0 ? '$modeGrade' : '-',
                   color: modeGrade != null && maxCount > 0
                       ? OledTheme.gradeColor(modeGrade, widget.prefs)
                       : scheme.outline,
@@ -514,7 +514,29 @@ class SubjectGradeBreakdownStrip extends StatelessWidget {
   }
 }
 
-/// interactive tap/drag inspector, and compact grade count strip.
+/// Computes the weighted cumulative running average at each chronological grade
+/// point (for example, a `1` plots `1.00`, followed by an equal-weight `5`
+/// plotting `(1 + 5) / 2 = 3.00`).
+List<double> computeCumulativeWeightedAverages(
+  List<Grade> chronologicalGrades,
+) {
+  final running = <double>[];
+  double weightedSum = 0.0;
+  double totalWeight = 0.0;
+  for (final g in chronologicalGrades) {
+    final val = g.numericValue;
+    if (val == null || val < 1 || val > 5) continue;
+    final rawWeight = g.weightPercentage ?? 100;
+    final weight = rawWeight > 0 ? rawWeight.toDouble() : 100.0;
+    weightedSum += val * weight;
+    totalWeight += weight;
+    running.add(totalWeight > 0 ? (weightedSum / totalWeight) : val.toDouble());
+  }
+  return running;
+}
+
+/// Interactive cumulative weighted running average trend chart ("Jegyek alakulása"),
+/// tap/drag inspector, and compact grade count strip.
 class SubjectGradeTrendChart extends StatefulWidget {
   final List<Grade> grades;
   final UserProfilePrefs prefs;
@@ -566,6 +588,7 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
   Widget build(BuildContext context) {
     final grades = _numericChronological;
     if (grades.isEmpty) return const SizedBox.shrink();
+    final cumulativeAverages = computeCumulativeWeightedAverages(grades);
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -581,6 +604,10 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
         ? _selectedIndex!
         : null;
     final selectedGrade = clampedIdx != null ? grades[clampedIdx] : null;
+    final selectedRunningAvg =
+        (clampedIdx != null && clampedIdx < cumulativeAverages.length)
+            ? cumulativeAverages[clampedIdx]
+            : null;
     final dateFmt = DateFormat('MM. dd.');
 
     return Container(
@@ -658,6 +685,7 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
                     size: Size(constraints.maxWidth, 98),
                     painter: _SubjectTrendPainter(
                       grades: grades,
+                      cumulativeAverages: cumulativeAverages,
                       prefs: widget.prefs,
                       average: widget.average,
                       selectedIndex: clampedIdx,
@@ -735,7 +763,9 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
                           ),
                         ),
                         Text(
-                          '${dateFmt.format(selectedGrade.recordedAt.toLocal())} • ${selectedGrade.weightPercentage ?? 100}%',
+                          selectedRunningAvg != null
+                              ? '${dateFmt.format(selectedGrade.recordedAt.toLocal())} • ${selectedGrade.weightPercentage ?? 100}% • Átlag: ${selectedRunningAvg.toStringAsFixed(2)}'
+                              : '${dateFmt.format(selectedGrade.recordedAt.toLocal())} • ${selectedGrade.weightPercentage ?? 100}%',
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: scheme.onSurface.withValues(alpha: 0.65),
                             fontFeatures: const [FontFeature.tabularFigures()],
@@ -763,6 +793,7 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
 
 class _SubjectTrendPainter extends CustomPainter {
   final List<Grade> grades;
+  final List<double> cumulativeAverages;
   final UserProfilePrefs prefs;
   final double? average;
   final int? selectedIndex;
@@ -773,6 +804,7 @@ class _SubjectTrendPainter extends CustomPainter {
 
   const _SubjectTrendPainter({
     required this.grades,
+    required this.cumulativeAverages,
     required this.prefs,
     required this.average,
     required this.selectedIndex,
@@ -837,17 +869,18 @@ class _SubjectTrendPainter extends CustomPainter {
       }
     }
 
-    if (grades.isEmpty) return;
+    if (grades.isEmpty || cumulativeAverages.isEmpty) return;
 
+    final pointCount = math.min(grades.length, cumulativeAverages.length);
     final points = <Offset>[];
     final colors = <Color>[];
-    for (int i = 0; i < grades.length; i++) {
-      final x = grades.length == 1
+    for (int i = 0; i < pointCount; i++) {
+      final x = pointCount == 1
           ? leftPad + plotWidth / 2
-          : leftPad + (plotWidth * i / (grades.length - 1));
-      final v = grades[i].numericValue!.toDouble();
-      points.add(Offset(x, yForValue(v)));
-      colors.add(OledTheme.gradeColor(grades[i].numericValue, prefs));
+          : leftPad + (plotWidth * i / (pointCount - 1));
+      final runningAvg = cumulativeAverages[i];
+      points.add(Offset(x, yForValue(runningAvg)));
+      colors.add(OledTheme.averageColor(runningAvg, prefs));
     }
 
     // Smooth curve path + gradient fill
@@ -941,6 +974,7 @@ class _SubjectTrendPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SubjectTrendPainter oldDelegate) {
     return oldDelegate.grades != grades ||
+        oldDelegate.cumulativeAverages != cumulativeAverages ||
         oldDelegate.selectedIndex != selectedIndex ||
         oldDelegate.average != average ||
         oldDelegate.prefs != prefs ||

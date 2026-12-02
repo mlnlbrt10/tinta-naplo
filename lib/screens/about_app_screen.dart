@@ -599,7 +599,7 @@ class _AboutAppScreenState extends State<AboutAppScreen> {
             ),
             subtitle: Text(
               uwu(
-                'Creative Commons Nevezd meg! – Ne add el! – Így add tovább! 4.0 (nem kereskedelmi)',
+                'Creative Commons Nevezd meg! - Ne add el! - Így add tovább! 4.0 (nem kereskedelmi)',
               ),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurface.withValues(alpha: 0.62),

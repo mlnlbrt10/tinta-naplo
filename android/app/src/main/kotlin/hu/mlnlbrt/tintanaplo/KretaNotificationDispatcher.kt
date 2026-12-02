@@ -9,9 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -73,12 +76,14 @@ object KretaNotificationDispatcher {
                 R.mipmap.ic_launcher_classic
             "oled", "icon_oled", "minimal_oled", ".MainActivityOled", "MainActivityOled" ->
                 R.mipmap.ic_launcher_oled
-            "icon_christmas_cookies_oled", "christmas_cookies_oled", ".MainActivityIconChristmasCookiesOled", "MainActivityIconChristmasCookiesOled" ->
+            "icon_christmas_cookies_oled", "christmas_cookies_oled",
+            "icon_christmas_oled", "christmas_oled",
+            ".MainActivityIconChristmasCookiesOled", "MainActivityIconChristmasCookiesOled" ->
                 R.mipmap.icon_christmas_cookies_oled
-            "icon_christmas_cookies_red", "christmas_cookies_red", ".MainActivityIconChristmasCookiesRed", "MainActivityIconChristmasCookiesRed" ->
+            "icon_christmas_cookies_red", "christmas_cookies_red",
+            "icon_christmas", "christmas",
+            ".MainActivityIconChristmasCookiesRed", "MainActivityIconChristmasCookiesRed" ->
                 R.mipmap.icon_christmas_cookies_red
-            "icon_christmas_lights", "christmas_lights", ".MainActivityIconChristmasLights", "MainActivityIconChristmasLights" ->
-                R.mipmap.icon_christmas_lights
             "fityma", "icon_fityma", ".MainActivityFityma", "MainActivityFityma" ->
                 R.mipmap.ic_launcher_fityma
             "default", "icon_normal", "normal", ".MainActivityNormal", "MainActivityNormal" ->
@@ -91,12 +96,19 @@ object KretaNotificationDispatcher {
         context: Context,
         iconPresetOverride: String? = null,
     ): Int {
-        mipmapForIconKey(iconPresetOverride)?.let { return it }
+        val trimmedOverride = iconPresetOverride?.trim().orEmpty()
+        val isGenericDefaultOverride = trimmedOverride.isEmpty() ||
+            trimmedOverride == "default"
+        if (!isGenericDefaultOverride) {
+            mipmapForIconKey(trimmedOverride)?.let { return it }
+        }
 
         runCatching {
             val iconPrefs = context.getSharedPreferences("tinta_icon_prefs", Context.MODE_PRIVATE)
             val savedAlias = iconPrefs.getString("active_icon_alias", null)
-            mipmapForIconKey(savedAlias)?.let { return it }
+            if (!savedAlias.isNullOrBlank() && savedAlias != ".MainActivityNormal") {
+                mipmapForIconKey(savedAlias)?.let { return it }
+            }
         }
 
         runCatching {
@@ -107,7 +119,6 @@ object KretaNotificationDispatcher {
                 ".MainActivityOled" to R.mipmap.ic_launcher_oled,
                 ".MainActivityIconChristmasCookiesOled" to R.mipmap.icon_christmas_cookies_oled,
                 ".MainActivityIconChristmasCookiesRed" to R.mipmap.icon_christmas_cookies_red,
-                ".MainActivityIconChristmasLights" to R.mipmap.icon_christmas_lights,
                 ".MainActivityFityma" to R.mipmap.ic_launcher_fityma,
                 ".MainActivityNormal" to R.mipmap.ic_launcher,
             )
@@ -129,14 +140,43 @@ object KretaNotificationDispatcher {
                     return R.mipmap.ic_launcher_fityma
                 }
                 val preset = json.optString("appIconPreset", "")
-                mipmapForIconKey(preset)?.let { return it }
-                if (json.optBoolean("christmasModeEnabled", false)) {
-                    return R.mipmap.icon_christmas_lights
+                if (preset.isNotBlank() && preset != "default") {
+                    mipmapForIconKey(preset)?.let { return it }
                 }
+                if (json.optBoolean("christmasModeEnabled", false)) {
+                    val themeStyle = json.optString("themeStyle", "")
+                    return if (themeStyle.contains("oled", ignoreCase = true)) {
+                        R.mipmap.icon_christmas_cookies_oled
+                    } else {
+                        R.mipmap.icon_christmas_cookies_red
+                    }
+                }
+                mipmapForIconKey(preset)?.let { return it }
             }
         }
 
         return R.mipmap.ic_launcher
+    }
+
+    /**
+     * Builds a smooth continuous adaptive squircle (superellipse) path so the
+     * notification large icon never appears as a raw sharp-cornered square.
+     */
+    private fun buildAdaptiveSquirclePath(size: Float): Path {
+        val c = size * 0.28f
+        val k = c * 0.44f
+        return Path().apply {
+            moveTo(c, 0f)
+            lineTo(size - c, 0f)
+            cubicTo(size - k, 0f, size, k, size, c)
+            lineTo(size, size - c)
+            cubicTo(size, size - k, size - k, size, size - c, size)
+            lineTo(c, size)
+            cubicTo(k, size, 0f, size - k, 0f, size - c)
+            lineTo(0f, c)
+            cubicTo(0f, k, k, 0f, c, 0f)
+            close()
+        }
     }
 
     fun renderLargeIconBitmap(
@@ -151,20 +191,37 @@ object KretaNotificationDispatcher {
         return runCatching {
             val drawable = ContextCompat.getDrawable(context, resId) ?: return null
             val size = 192
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            val clipPath = Path().apply {
-                val radius = size * 0.22f
-                addRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), radius, radius, Path.Direction.CW)
+            // Render the raw icon full-bleed first (expanding AdaptiveIconDrawable
+            // layers by 108/72 = 1.5x so the safe zone fills the squircle cleanly).
+            val rawBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val rawCanvas = Canvas(rawBitmap)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && drawable is AdaptiveIconDrawable) {
+                val bleed = size / 4
+                drawable.background?.let { bg ->
+                    bg.setBounds(-bleed, -bleed, size + bleed, size + bleed)
+                    bg.draw(rawCanvas)
+                }
+                drawable.foreground?.let { fg ->
+                    fg.setBounds(-bleed, -bleed, size + bleed, size + bleed)
+                    fg.draw(rawCanvas)
+                }
+            } else {
+                drawable.setBounds(0, 0, size, size)
+                drawable.draw(rawCanvas)
             }
-            canvas.save()
-            canvas.clipPath(clipPath)
-            drawable.setBounds(0, 0, size, size)
-            drawable.draw(canvas)
-            canvas.restore()
+
+            // Apply smooth anti-aliased squircle mask using BitmapShader.
+            val maskedBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val maskedCanvas = Canvas(maskedBitmap)
+            val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                shader = BitmapShader(rawBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            }
+            maskedCanvas.drawPath(buildAdaptiveSquirclePath(size.toFloat()), shaderPaint)
+            rawBitmap.recycle()
+
             cachedLargeIconResId = resId
-            cachedLargeIconBitmap = bitmap
-            bitmap
+            cachedLargeIconBitmap = maskedBitmap
+            maskedBitmap
         }.getOrNull()
     }
 
@@ -223,25 +280,66 @@ object KretaNotificationDispatcher {
         title: String,
         body: String,
         gradeValue: Int? = null,
+        subject: String = "",
+        isExplicit: Boolean = false,
     ): Pair<String, String> {
+        val subjPrefix = if (subject.isNotBlank()) "$subject: " else ""
+        if (isExplicit) {
+            return when (category) {
+                "newGrade" -> when (gradeValue) {
+                    5 -> "Mommy meglátta az 5-ösödet ⛓️🔥" to
+                        (if (body.isNotBlank()) "$body • Tökéletes, engedelmes kiskutyám, este külön jutalmat kapsz!" else "${subjPrefix}Tökéletes, engedelmes kiskutyám, este külön jutalmat kapsz!")
+                    4 -> "Mommy meglátta a 4-esedet 💋" to
+                        (if (body.isNotBlank()) "$body • Legközelebb 5-öst követel Mommy, különben nincs jutalom!" else "${subjPrefix}Legközelebb 5-öst követel Mommy, különben nincs jutalom!")
+                    3 -> "3-as?! Ez gyenge ⛓️" to
+                        (if (body.isNotBlank()) "$body • Magyarázd meg Mommynak, miért nem voltál jobb!" else "${subjPrefix}Magyarázd meg Mommynak, miért nem voltál jobb!")
+                    2 -> "2-es?! Szigorú fegyelmezés lesz 🔥🖤" to
+                        (if (body.isNotBlank()) "$body • Ma este Mommy keményen számonkér rajtad!" else "${subjPrefix}Ma este Mommy keményen számonkér rajtad!")
+                    1 -> "EGYES?! Térdre és kérj bocsánatot ⛓️🔥" to
+                        (if (body.isNotBlank()) "$body • Ma este nincs kegyelem, kemény büntetést kapsz!" else "${subjPrefix}Ma este nincs kegyelem, kemény büntetést kapsz!")
+                    else -> "Mommy leellenőrizte az új jegyedet ⛓️" to body
+                }
+                "newExam" -> "Új számonkérés! Nincs kifogás ⛓️🔥" to
+                    (if (body.isNotBlank()) "$body • Ha nem 5-ös lesz, Mommy megbüntet!" else "Ha nem 5-ös lesz, Mommy megbüntet!")
+                "newHomework" -> "Új házi feladat, azonnal láss neki ⛓️" to
+                    (if (body.isNotBlank()) "$body • Határidőre kész legyen, különben baj lesz!" else "Határidőre kész legyen, különben baj lesz!")
+                "cancelledLesson" -> "Elmarad az órád, de ne lazíts 💋" to
+                    (if (body.isNotBlank()) "$body • Használd ki okosan, Mommy ellenőrzi!" else "Használd ki okosan, Mommy ellenőrzi!")
+                "substitution" -> "Helyettesítés! Viselkedj rendesen ⛓️" to
+                    (if (body.isNotBlank()) "$body • Ne merj rosszalkodni Mommy háta mögött!" else "Ne merj rosszalkodni Mommy háta mögött!")
+                "lateArrival" -> "ELKÉSTÉL?! Azonnal magyarázatot kérek 🔥🖤" to
+                    (if (body.isNotBlank()) "$body • Még egy késés, és Mommy keményen megbüntet!" else "Még egy késés, és Mommy keményen megbüntet!")
+                "absence" -> "HIÁNYZÁS?! Engedély nélkül lógtál?! ⛓️🔥" to
+                    (if (body.isNotBlank()) "$body • Este elszámolsz Mommynak minden perccel!" else "Este elszámolsz Mommynak minden perccel!")
+                "newMessage" -> "Üzeneted jött, azonnal nyisd meg 💋🖤" to body
+                else -> "$title ⛓️🔥" to body
+            }
+        }
+
         return when (category) {
             "newGrade" -> when (gradeValue) {
                 5 -> "Ügyes kisfiú, új ötös! ♡" to
-                    (if (body.isNotBlank()) "$body — Mommy nagyon büszke rád!" else "Mommy nagyon büszke rád!")
+                    (if (body.isNotBlank()) "$body • Mommy nagyon büszke rád!" else "${subjPrefix}Mommy nagyon büszke rád!")
                 4 -> "Szép négyes, drágám ♡" to
-                    (if (body.isNotBlank()) "$body — Legközelebb ötöst várok!" else "Legközelebb ötöst várok!")
+                    (if (body.isNotBlank()) "$body • Legközelebb ötöst várok!" else "${subjPrefix}Legközelebb ötöst várok!")
                 3 -> "Hármas? Gyere ide, beszéljük meg." to
-                    (if (body.isNotBlank()) "$body — Ennél sokkal többet várok tőled." else "Ennél sokkal többet várok tőled.")
+                    (if (body.isNotBlank()) "$body • Ennél sokkal többet várok tőled." else "${subjPrefix}Ennél sokkal többet várok tőled.")
                 2 -> "Kettes... Mommy nem örül." to
-                    (if (body.isNotBlank()) "$body — Ma este komoly tanulás lesz!" else "Ma este komoly tanulás lesz!")
+                    (if (body.isNotBlank()) "$body • Ma este komoly tanulás lesz!" else "${subjPrefix}Ma este komoly tanulás lesz!")
                 1 -> "EGYES?! Azonnal a sarokba!" to
-                    (if (body.isNotBlank()) "$body — Ma nincs játék, amíg ki nem javítod!" else "Ma nincs játék, amíg ki nem javítod!")
+                    (if (body.isNotBlank()) "$body • Ma nincs játék, amíg ki nem javítod!" else "${subjPrefix}Ma nincs játék, amíg ki nem javítod!")
                 else -> "Új jegyed jött, gyere mutasd ♡" to body
             }
-            "newExam" -> "Új számonkérés — felkészülünk ♡" to
-                (if (body.isNotBlank()) "$body — Mommy átnézi veled!" else "Mommy átnézi veled!")
+            "newExam" -> "Új számonkérés, felkészülünk ♡" to
+                (if (body.isNotBlank()) "$body • Mommy átnézi veled!" else "Mommy átnézi veled!")
+            "newHomework" -> "Új házid jött, kicsim ♡" to
+                (if (body.isNotBlank()) "$body • Csináld meg ügyesen Mommy kedvéért!" else "Csináld meg ügyesen Mommy kedvéért!")
+            "cancelledLesson" -> "Elmarad egy órád, kicsim ♡" to
+                (if (body.isNotBlank()) "$body • Pihenj egyet, megérdemled!" else "Pihenj egyet, megérdemled!")
+            "substitution" -> "Helyettesítésed lesz, jó fiú ♡" to
+                (if (body.isNotBlank()) "$body • Légy ügyes az órán!" else "Légy ügyes az órán!")
             "absence", "lateArrival" -> "Késés vagy hiányzás?! Jelentkezz!" to
-                (if (body.isNotBlank()) "$body — Magyarázatot kérek." else "Magyarázatot kérek.")
+                (if (body.isNotBlank()) "$body • Magyarázatot kérek." else "Magyarázatot kérek.")
             "newMessage" -> "Üzeneted jött, drágám ♡" to body
             else -> title to body
         }
@@ -254,6 +352,7 @@ object KretaNotificationDispatcher {
         "{teacher}",
         "{room}",
         "{date}",
+        "{due_date}",
         "{topic}",
         "{substitute_teacher}",
         "{lesson_number}",
@@ -274,7 +373,7 @@ object KretaNotificationDispatcher {
                 CHANNEL_NAME,
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Azonnali értesítések új jegyekről, számonkérésekről, óraváltozásokról, késésekről, hiányzásokról és üzenetekről"
+                description = "Azonnali értesítések új jegyekről, számonkérésekről, házi feladatokról, óraváltozásokról, késésekről, hiányzásokról és üzenetekről"
                 enableVibration(true)
             }
             manager.createNotificationChannel(channel)
@@ -403,16 +502,17 @@ object KretaNotificationDispatcher {
         val interval = parsed.optInt("backgroundIntervalMinutes", 15)
         val cats = parsed.optJSONObject("categories")
         val anyEnabled = master && (cats == null || listOf(
-            "newGrade",
-            "newExam",
-            "cancelledLesson",
-            "substitution",
-            "lateArrival",
-            "absence",
-            "newMessage",
-        ).any { key ->
+            "newGrade" to true,
+            "newExam" to true,
+            "newHomework" to false,
+            "cancelledLesson" to true,
+            "substitution" to true,
+            "lateArrival" to true,
+            "absence" to true,
+            "newMessage" to true,
+        ).any { (key, defaultOn) ->
             val obj = cats.optJSONObject(key)
-            obj?.optBoolean("enabled", true) ?: true
+            obj?.optBoolean("enabled", defaultOn) ?: defaultOn
         })
         schedulePeriodicSync(context, enabled = anyEnabled, intervalMinutes = interval)
     }
@@ -446,6 +546,10 @@ object KretaNotificationDispatcher {
         )
         result = result.replace(
             Regex("(?:^|\\s*•\\s*)Súly:\\s*(?=(?:•|$))", RegexOption.IGNORE_CASE),
+            " • ",
+        )
+        result = result.replace(
+            Regex("(?:^|\\s*•\\s*)Határidő:\\s*(?=(?:•|$))", RegexOption.IGNORE_CASE),
             " • ",
         )
         result = result.replace(

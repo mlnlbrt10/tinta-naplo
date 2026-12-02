@@ -114,7 +114,7 @@ object TintaWidgetRenderer {
             context,
             views,
             state,
-            ringSizeDp = 36f,
+            ringSizeDp = 40f,
             compact = true,
             hasProgressBar = true,
         )
@@ -179,13 +179,13 @@ object TintaWidgetRenderer {
                 val endTime = TintaLiveLessonResolver.formatHHmm(item.endMs)
                 metaText = if (compact) {
                     listOfNotNull(
-                        "$startTime–$endTime",
+                        "$startTime-$endTime",
                         item.room.takeIf { it.isNotEmpty() },
                     ).joinToString(" • ")
                 } else {
                     listOfNotNull(
                         item.room.takeIf { it.isNotEmpty() },
-                        "$startTime–$endTime",
+                        "$startTime-$endTime",
                         item.teacher.takeIf { it.isNotEmpty() },
                     ).joinToString(" • ")
                 }
@@ -239,7 +239,7 @@ object TintaWidgetRenderer {
                 } else {
                     listOfNotNull(
                         first.room.takeIf { it.isNotEmpty() },
-                        "$startTime–$endTime",
+                        "$startTime-$endTime",
                         first.teacher.takeIf { it.isNotEmpty() },
                     ).joinToString(" • ")
                 }
