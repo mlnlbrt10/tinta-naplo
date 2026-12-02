@@ -79,9 +79,8 @@ object WearPrefsStore {
     }
 
     fun normalizeIconId(raw: String): String = when (raw.trim()) {
-        "icon_christmas_lights", "christmas_lights" -> "icon_christmas_lights"
-        "icon_christmas_cookies_oled", "christmas_cookies_oled" -> "icon_christmas_cookies_oled"
-        "icon_christmas_cookies_red", "christmas_cookies_red" -> "icon_christmas_cookies_red"
+        "icon_christmas_cookies_oled", "christmas_cookies_oled", "icon_christmas_oled" -> "icon_christmas_cookies_oled"
+        "icon_christmas_cookies_red", "christmas_cookies_red", "icon_christmas" -> "icon_christmas_cookies_red"
         else -> "default"
     }
 
@@ -126,7 +125,6 @@ object WearPrefsStore {
 object WearIconSwitcher {
     private val ALIAS_BY_ID = mapOf(
         "default" to "hu.mlnlbrt.tintanaplo.wear.MainActivityNormal",
-        "icon_christmas_lights" to "hu.mlnlbrt.tintanaplo.wear.MainActivityIconChristmasLights",
         "icon_christmas_cookies_oled" to "hu.mlnlbrt.tintanaplo.wear.MainActivityIconChristmasCookiesOled",
         "icon_christmas_cookies_red" to "hu.mlnlbrt.tintanaplo.wear.MainActivityIconChristmasCookiesRed",
     )

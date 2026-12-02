@@ -1248,6 +1248,8 @@ List<SubjectAbsenceGroup> groupOmissionsBySubject(
   }
 
   result.sort((a, b) {
+    final pctCmp = b.absencePercentage.compareTo(a.absencePercentage);
+    if (pctCmp != 0) return pctCmp;
     final missedCmp = b.missedHours.compareTo(a.missedHours);
     if (missedCmp != 0) return missedCmp;
     final tardyCmp = b.tardinessMinutes.compareTo(a.tardinessMinutes);
@@ -3791,11 +3793,11 @@ class _MoreScreenState extends State<MoreScreen>
     if (!base.isClassicAppIcon &&
         base.christmasModeEnabled &&
         (nextIcon == 'default' ||
-            nextIcon == 'icon_christmas_lights' ||
+            nextIcon == 'icon_christmas_cookies_red' ||
             nextIcon == 'icon_christmas_cookies_oled')) {
       nextIcon = style == AppThemeStyle.oledPureBlack
           ? 'icon_christmas_cookies_oled'
-          : 'icon_christmas_lights';
+          : 'icon_christmas_cookies_red';
     }
     var next = base.copyWith(
       themeStyle: style,
@@ -6749,11 +6751,9 @@ class _MoreScreenState extends State<MoreScreen>
         resolvedIcon.id == 'icon_christmas_cookies_oled';
     final isChristmasCookiesRedIcon =
         resolvedIcon.id == 'icon_christmas_cookies_red';
-    final isChristmasLightsIcon = resolvedIcon.id == 'icon_christmas_lights';
     final isDefaultIcon = !isClassicIcon &&
         !isChristmasCookiesOledIcon &&
-        !isChristmasCookiesRedIcon &&
-        !isChristmasLightsIcon;
+        !isChristmasCookiesRedIcon;
 
     void selectAppIcon(String presetKey) {
       HapticFeedback.selectionClick();
@@ -7470,7 +7470,7 @@ class _MoreScreenState extends State<MoreScreen>
             ModalCloseButtonMode.both =>
               'Felső X gomb és alsó bezárás gomb egyszerre aktív.',
             ModalCloseButtonMode.neither =>
-              'Letisztult fejléc extra gombok nélkül — lehúzással zárható.',
+              'Letisztult fejléc extra gombok nélkül, lehúzással zárható.',
           };
 
       return buildAppearanceSelectorRow(
@@ -8169,26 +8169,6 @@ class _MoreScreenState extends State<MoreScreen>
                 const SizedBox(width: 10),
                 Expanded(
                   child: buildIconOptionCard(
-                    presetKey: 'icon_christmas_lights',
-                    assetPath: AppIconPresetInfo.christmasLightsIconAsset,
-                    title: uwuLabel(
-                      'Karácsonyi Fényfüzér',
-                      enabled: activePrefs.uwuModeEnabled,
-                    ),
-                    subtitle: uwuLabel(
-                      'Színes fényfüzér',
-                      enabled: activePrefs.uwuModeEnabled,
-                    ),
-                    selected: isChristmasLightsIcon,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: buildIconOptionCard(
                     presetKey: 'icon_christmas_cookies_oled',
                     assetPath: AppIconPresetInfo.christmasCookiesOledIconAsset,
                     title: uwuLabel(
@@ -8202,7 +8182,11 @@ class _MoreScreenState extends State<MoreScreen>
                     selected: isChristmasCookiesOledIcon,
                   ),
                 ),
-                const SizedBox(width: 10),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
                 Expanded(
                   child: buildIconOptionCard(
                     presetKey: 'icon_christmas_cookies_red',
@@ -8218,6 +8202,8 @@ class _MoreScreenState extends State<MoreScreen>
                     selected: isChristmasCookiesRedIcon,
                   ),
                 ),
+                const SizedBox(width: 10),
+                const Expanded(child: SizedBox.shrink()),
               ],
             ),
             const SizedBox(height: 10),
@@ -8590,22 +8576,6 @@ class _MoreScreenState extends State<MoreScreen>
             children: [
               Expanded(
                 child: buildIconOptionCard(
-                  presetKey: 'icon_christmas_lights',
-                  assetPath: AppIconPresetInfo.christmasLightsIconAsset,
-                  title: uwuLabel(
-                    'Karácsonyi Fényfüzér',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  subtitle: uwuLabel(
-                    'Színes fényfüzér',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  selected: isChristmasLightsIcon,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: buildIconOptionCard(
                   presetKey: 'icon_christmas_cookies_oled',
                   assetPath: AppIconPresetInfo.christmasCookiesOledIconAsset,
                   title: uwuLabel(
@@ -8619,11 +8589,7 @@ class _MoreScreenState extends State<MoreScreen>
                   selected: isChristmasCookiesOledIcon,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
+              const SizedBox(width: 10),
               Expanded(
                 child: buildIconOptionCard(
                   presetKey: 'icon_christmas_cookies_red',
@@ -8639,8 +8605,6 @@ class _MoreScreenState extends State<MoreScreen>
                   selected: isChristmasCookiesRedIcon,
                 ),
               ),
-              const SizedBox(width: 10),
-              const Expanded(child: SizedBox.shrink()),
             ],
           ),
           const SizedBox(height: 8),
@@ -10088,7 +10052,7 @@ class _MoreScreenState extends State<MoreScreen>
                         Flexible(
                           child: Text(
                             uwu(
-                              'Összes hiányzás megtekintése (${summary.allOmissions.length} tétel)',
+                              'Összes hiányzás megtekintése',
                               enabled: _currentPrefs.uwuModeEnabled,
                             ),
                             maxLines: 1,
@@ -10196,7 +10160,31 @@ class _MoreScreenState extends State<MoreScreen>
         ? const <SubjectAbsenceGroup>[]
         : _getMemoizedSubjectGroups(pageFilter, filtered, refLessons);
 
-    return CustomScrollView(
+    return ShaderMask(
+      key: ValueKey<String>('attendance-list-fade-${pageFilter.name}'),
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (Rect bounds) {
+        final h = bounds.height;
+        if (h <= 1.0) {
+          return const LinearGradient(
+            colors: [Colors.white, Colors.white],
+          ).createShader(bounds);
+        }
+        final topStop = (14.0 / h).clamp(0.015, 0.08);
+        final bottomStop = (1.0 - (40.0 / h)).clamp(0.84, 0.985);
+        return LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: <double>[0.0, topStop, bottomStop, 1.0],
+          colors: const <Color>[
+            Colors.transparent,
+            Colors.white,
+            Colors.white,
+            Colors.transparent,
+          ],
+        ).createShader(bounds);
+      },
+      child: CustomScrollView(
       key: PageStorageKey<String>('attendance-scroll-${pageFilter.name}'),
       scrollCacheExtent: const ScrollCacheExtent.pixels(500),
       physics: const BouncingScrollPhysics(
@@ -10209,7 +10197,7 @@ class _MoreScreenState extends State<MoreScreen>
             sliver: SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 min.horizontalPagePadding,
-                0,
+                6,
                 min.horizontalPagePadding,
                 112 + MediaQuery.paddingOf(context).bottom,
               ),
@@ -10230,7 +10218,7 @@ class _MoreScreenState extends State<MoreScreen>
             sliver: SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 min.horizontalPagePadding,
-                0,
+                6,
                 min.horizontalPagePadding,
                 112 + MediaQuery.paddingOf(context).bottom,
               ),
@@ -10251,7 +10239,7 @@ class _MoreScreenState extends State<MoreScreen>
             sliver: SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 min.horizontalPagePadding,
-                0,
+                6,
                 min.horizontalPagePadding,
                 112 + MediaQuery.paddingOf(context).bottom,
               ),
@@ -10274,6 +10262,7 @@ class _MoreScreenState extends State<MoreScreen>
             ),
           ),
       ],
+      ),
     );
   }
 
@@ -13798,7 +13787,7 @@ class _AppearanceLiveActivitySectionState
             uwuLabel(
               isIOSPlatform
                   ? 'Aktuális óra és haladás megjelenítése a zárolási képernyőn és a Dynamic Island felületen.'
-                  : 'Csendes élő értesítés és Samsung Now Bar kapszula az aktuális óráról — felesleges mm:ss időzítő nélkül.',
+                  : 'Csendes élő értesítés és Samsung Now Bar kapszula az aktuális óráról, felesleges mm:ss időzítő nélkül.',
               enabled: uwuOn,
             ),
             style: TextStyle(

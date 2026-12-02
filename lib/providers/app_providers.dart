@@ -11,6 +11,7 @@ import '../services/menetrend_service.dart';
 import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
 import '../theme/oled_theme.dart';
+import '../utils/mommy_helper.dart';
 
 /// Reactive controller managing [UserProfilePrefs] with synchronous listener
 /// notification and immediate `SharedPreferences` + serialized secure storage
@@ -370,6 +371,21 @@ class SettingsProvider extends ChangeNotifier {
   /// Toggles Developer Options "Mommy mód" (mutually exclusive with UwU mód).
   Future<void> setDevMommyModeEnabled(bool enabled) async {
     final next = prefs.withDevMommyModeEnabled(enabled);
+    await updatePrefs(next);
+  }
+
+  /// Updates the active Mommy mód intensity tier (`Alap` vs `Explicit mommy 18+`).
+  Future<void> setDevMommyModeTier(
+    MommyModeTier tier, {
+    bool ageConfirmed = false,
+  }) async {
+    final next = prefs.withDevMommyModeTier(tier, ageConfirmed: ageConfirmed);
+    await updatePrefs(next);
+  }
+
+  /// Toggles Developer Options compact swipeable home card stack.
+  Future<void> setDevStackedHomeTilesEnabled(bool enabled) async {
+    final next = prefs.withDevStackedHomeTilesEnabled(enabled);
     await updatePrefs(next);
   }
 

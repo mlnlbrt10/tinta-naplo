@@ -358,7 +358,7 @@ class BugTicket {
         } else if (entry is Map) {
           final st = BugTicketStatus.parse(entry['status']?.toString()).label;
           final note = (entry['note'] ?? entry['message'] ?? '').toString().trim();
-          statusHistory.add(note.isNotEmpty ? '$st — $note' : st);
+          statusHistory.add(note.isNotEmpty ? '$st - $note' : st);
         }
       }
     }
@@ -573,7 +573,7 @@ class TicketService {
       case 413:
         return 'A csatolt fájlok túl nagyok a szerver számára.';
       case 429:
-        return 'Túl sok kérés rövid idő alatt — próbáld újra kicsit később.';
+        return 'Túl sok kérés rövid idő alatt, próbáld újra kicsit később.';
       default:
         if (statusCode >= 500) {
           return 'A hibajelentő szerver átmenetileg nem elérhető ($statusCode). Próbáld meg később.';
@@ -701,7 +701,7 @@ class TicketService {
 
       if (allNotFoundOrNotAllowed) {
         // The server currently supports POST /api/tickets & DELETE /api/tickets/:id
-        // without exposing a public GET listing endpoint yet — preserve local
+        // without exposing a public GET listing endpoint yet, preserve local
         // submitted tickets cleanly without showing a raw HTTP 404 error.
         return TicketSyncResult(
           tickets: cached,
@@ -729,25 +729,25 @@ class TicketService {
       return TicketSyncResult(
         tickets: cached,
         fromServer: false,
-        errorMessage: 'Időtúllépés — a gyorsítótárazott hibajegyek láthatók.',
+        errorMessage: 'Időtúllépés, a gyorsítótárazott hibajegyek láthatók.',
       );
     } on SocketException {
       return TicketSyncResult(
         tickets: cached,
         fromServer: false,
-        errorMessage: 'Offline mód — a mentett hibajegyek láthatók.',
+        errorMessage: 'Offline mód, a mentett hibajegyek láthatók.',
       );
     } on http.ClientException {
       return TicketSyncResult(
         tickets: cached,
         fromServer: false,
-        errorMessage: 'Hálózati hiba — a mentett hibajegyek láthatók.',
+        errorMessage: 'Hálózati hiba, a mentett hibajegyek láthatók.',
       );
     } catch (_) {
       return TicketSyncResult(
         tickets: cached,
         fromServer: false,
-        errorMessage: 'Nem sikerült szinkronizálni a hibajegyeket — a mentett hibajegyek láthatók.',
+        errorMessage: 'Nem sikerült szinkronizálni a hibajegyeket, a mentett hibajegyek láthatók.',
       );
     } finally {
       if (ownClient) {

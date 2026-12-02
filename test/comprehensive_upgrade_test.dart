@@ -65,10 +65,10 @@ void main() {
   });
 
   group('Part 1: Obsolete Christmas icons completely removed', () {
-    test('icon_christmas and icon_christmas_oled assets & native aliases are deleted while 3 final variants exist', () {
+    test('icon_christmas, icon_christmas_oled, and icon_christmas_lights assets & native aliases are deleted while 2 final variants exist', () {
       expect(File('assets/images/icon_christmas.png').existsSync(), isFalse);
       expect(File('assets/images/icon_christmas_oled.png').existsSync(), isFalse);
-      expect(File('assets/icons/icon_christmas_lights.png').existsSync(), isTrue);
+      expect(File('assets/icons/icon_christmas_lights.png').existsSync(), isFalse);
       expect(File('assets/icons/icon_christmas_cookies_oled.png').existsSync(), isTrue);
       expect(File('assets/icons/icon_christmas_cookies_red.png').existsSync(), isTrue);
 
@@ -76,14 +76,14 @@ void main() {
           File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
       expect(manifest, isNot(contains('MainActivityIconChristmas"')));
       expect(manifest, isNot(contains('MainActivityIconChristmasOled')));
-      expect(manifest, contains('MainActivityIconChristmasLights'));
+      expect(manifest, isNot(contains('MainActivityIconChristmasLights')));
       expect(manifest, contains('MainActivityIconChristmasCookiesOled'));
       expect(manifest, contains('MainActivityIconChristmasCookiesRed'));
 
       final plist = File('ios/Runner/Info.plist').readAsStringSync();
       expect(plist, isNot(contains('<key>icon_christmas</key>')));
       expect(plist, isNot(contains('<key>icon_christmas_oled</key>')));
-      expect(plist, contains('<key>icon_christmas_lights</key>'));
+      expect(plist, isNot(contains('<key>icon_christmas_lights</key>')));
       expect(plist, contains('<key>icon_christmas_cookies_oled</key>'));
       expect(plist, contains('<key>icon_christmas_cookies_red</key>'));
     });

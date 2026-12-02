@@ -27,6 +27,7 @@ import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/expandable_profile_card.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/home_summary_card_stack.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/menetrend_hero_card.dart';
 import '../widgets/skeleton_shimmer.dart';
@@ -2778,6 +2779,130 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
       final minPageHeight =
           (MediaQuery.sizeOf(context).height * 0.56).clamp(260.0, 760.0);
+      Widget buildStackedSummarySection() {
+        final scope = AppProvidersScope.maybeOf(context);
+        final listenable = Listenable.merge([
+          _countdownTick,
+          _commuteTick,
+          if (!_activePrefs.demoModeEnabled)
+            TokenStorageService.reauthRequiredNotifier,
+          if (scope != null) scope.commute,
+          if (scope != null) scope.theme,
+        ]);
+        return ListenableBuilder(
+          listenable: listenable,
+          builder: (context, _) {
+            final activePrefs = scope?.settings.prefs ?? _activePrefs;
+            final now = _now();
+            final stackItems = <HomeSummaryStackItem>[];
+
+            if (!activePrefs.demoModeEnabled &&
+                TokenStorageService.reauthRequiredNotifier.value != null) {
+              stackItems.add(
+                HomeSummaryStackItem(
+                  id: 'session-expired',
+                  label: 'Munkamenet lejárt',
+                  icon: Icons.lock_clock_rounded,
+                  card: _buildSessionExpiredBanner(theme, scheme),
+                ),
+              );
+            }
+            if (showUnexcusedBanner) {
+              stackItems.add(
+                HomeSummaryStackItem(
+                  id: 'unexcused-omissions',
+                  label: 'Igazolatlan hiányzás',
+                  icon: Icons.warning_amber_rounded,
+                  card: _buildUnexcusedOmissionBanner(
+                    theme,
+                    scheme,
+                    unexcusedOmissions,
+                  ),
+                ),
+              );
+            }
+            if (_error != null) {
+              stackItems.add(
+                HomeSummaryStackItem(
+                  id: 'home-error',
+                  label: 'Hiba',
+                  icon: Icons.error_outline_rounded,
+                  card: _buildErrorCard(theme, _error!),
+                ),
+              );
+            }
+
+            // Active / Next lesson hero card
+            stackItems.add(
+              HomeSummaryStackItem(
+                id: 'next-lesson',
+                label: 'Következő óra',
+                icon: Icons.schedule_rounded,
+                card: _buildNextLessonHeroCard(theme, scheme, lessons),
+              ),
+            );
+
+            // MenetrendGO transit card (only when actually visible in commute window)
+            final rawEval = scope != null
+                ? (scope.commute.evaluation ?? _commuteEval)
+                : _commuteEval;
+            final isTransitLoading =
+                scope != null ? scope.commute.isLoading : _commuteLoading;
+            final visibleEval = MenetrendService.filterVisibleEvaluation(
+              evaluation: rawEval,
+              todaysLessons: lessons,
+              prefs: activePrefs,
+              now: now,
+            );
+            final activeWindow = (activePrefs.transitCardEnabled &&
+                    activePrefs.transitConfigured)
+                ? MenetrendService.commuteWindowForLessons(
+                    now: now,
+                    lessons: lessons,
+                  )
+                : null;
+            final showLaunchPlaceholder = visibleEval == null &&
+                activeWindow != null &&
+                (isTransitLoading || !_hasInitialCommuteSynced);
+
+            if (visibleEval != null) {
+              stackItems.add(
+                HomeSummaryStackItem(
+                  id: 'transit',
+                  label: 'MenetrendGO',
+                  icon: Icons.directions_bus_rounded,
+                  card: MenetrendHomeCard(
+                    evaluation: visibleEval,
+                    isLoading: isTransitLoading,
+                    prefs: activePrefs,
+                    todaysLessons: lessons,
+                    now: now,
+                    onOpenSettings: _openProfileAndSettingsModal,
+                    onRetry: () => _refreshCommute(),
+                  ),
+                ),
+              );
+            } else if (showLaunchPlaceholder) {
+              stackItems.add(
+                HomeSummaryStackItem(
+                  id: 'transit-loading',
+                  label: 'MenetrendGO',
+                  icon: Icons.directions_bus_rounded,
+                  card: MenetrendLoadingPlaceholderCard(prefs: activePrefs),
+                ),
+              );
+            }
+
+            return HomeSummaryCardStack(
+              key: const ValueKey<String>('home-summary-card-stack'),
+              items: stackItems,
+              prefs: activePrefs,
+              horizontalPadding: min.horizontalPagePadding,
+            );
+          },
+        );
+      }
+
       tabChild = CustomScrollView(
         key: const ValueKey<String>('home-loaded-content'),
         physics: const AlwaysScrollableScrollPhysics(
@@ -2788,94 +2913,101 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             padding: EdgeInsets.only(top: min.enabled ? 2 : 6),
             sliver: SliverToBoxAdapter(
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (!_activePrefs.demoModeEnabled)
-                    ValueListenableBuilder<String?>(
-                      valueListenable: TokenStorageService.reauthRequiredNotifier,
-                      builder: (context, reauthReason, _) {
-                        if (reauthReason == null) {
-                          return const SizedBox.shrink();
+                  if (_activePrefs.devStackedHomeTilesEnabled) ...[
+                    buildStackedSummarySection(),
+                    SizedBox(height: min.enabled ? 10 : 14),
+                  ] else ...[
+                    if (!_activePrefs.demoModeEnabled)
+                      ValueListenableBuilder<String?>(
+                        valueListenable:
+                            TokenStorageService.reauthRequiredNotifier,
+                        builder: (context, reauthReason, _) {
+                          if (reauthReason == null) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              min.horizontalPagePadding,
+                              0,
+                              min.horizontalPagePadding,
+                              min.enabled ? 6 : 10,
+                            ),
+                            child: _buildSessionExpiredBanner(theme, scheme),
+                          );
+                        },
+                      ),
+                    if (showUnexcusedBanner) ...[
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          min.horizontalPagePadding,
+                          0,
+                          min.horizontalPagePadding,
+                          min.enabled ? 6 : 10,
+                        ),
+                        child: _buildUnexcusedOmissionBanner(
+                          theme,
+                          scheme,
+                          unexcusedOmissions,
+                        ),
+                      ),
+                    ],
+                    if (_error != null) ...[
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: min.horizontalPagePadding,
+                        ),
+                        child: _buildErrorCard(theme, _error!),
+                      ),
+                      SizedBox(height: min.enabled ? 6 : 10),
+                    ],
+                    ValueListenableBuilder<int>(
+                      valueListenable: _commuteTick,
+                      builder: (context, _, _) {
+                        final scope = AppProvidersScope.maybeOf(context);
+                        final activePrefs = scope?.settings.prefs ?? widget.prefs;
+                        if (scope != null) {
+                          return RepaintBoundary(
+                            child: ListenableBuilder(
+                              listenable: Listenable.merge([
+                                scope.commute,
+                                scope.theme,
+                              ]),
+                              builder: (context, _) => _buildHomeTransitCard(
+                                prefs: scope.settings.prefs,
+                                rawEval: scope.commute.evaluation ?? _commuteEval,
+                                isLoading: scope.commute.isLoading,
+                                lessons: lessons,
+                              ),
+                            ),
+                          );
                         }
-                        return Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            min.horizontalPagePadding,
-                            0,
-                            min.horizontalPagePadding,
-                            min.enabled ? 6 : 10,
-                          ),
-                          child: _buildSessionExpiredBanner(theme, scheme),
+                        return _buildHomeTransitCard(
+                          prefs: activePrefs,
+                          rawEval: _commuteEval,
+                          isLoading: _commuteLoading,
+                          lessons: lessons,
                         );
                       },
                     ),
-                  if (showUnexcusedBanner) ...[
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        min.horizontalPagePadding,
-                        0,
-                        min.horizontalPagePadding,
-                        min.enabled ? 6 : 10,
+                    _maybeHomeEntrance(
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: min.horizontalPagePadding,
+                        ),
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _countdownTick,
+                          builder: (context, _, _) =>
+                              _buildNextLessonHeroCard(theme, scheme, lessons),
+                        ),
                       ),
-                      child: _buildUnexcusedOmissionBanner(
-                        theme,
-                        scheme,
-                        unexcusedOmissions,
-                      ),
+                      1,
+                      key: const ValueKey('home-next'),
                     ),
+                    SizedBox(height: min.enabled ? 5 : 8),
                   ],
-                  if (_error != null) ...[
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: min.horizontalPagePadding,
-                      ),
-                      child: _buildErrorCard(theme, _error!),
-                    ),
-                    SizedBox(height: min.enabled ? 6 : 10),
-                  ],
-                  ValueListenableBuilder<int>(
-                    valueListenable: _commuteTick,
-                    builder: (context, _, _) {
-                      final scope = AppProvidersScope.maybeOf(context);
-                      final activePrefs = scope?.settings.prefs ?? widget.prefs;
-                      if (scope != null) {
-                        return RepaintBoundary(
-                          child: ListenableBuilder(
-                            listenable: Listenable.merge([
-                              scope.commute,
-                              scope.theme,
-                            ]),
-                            builder: (context, _) => _buildHomeTransitCard(
-                              prefs: scope.settings.prefs,
-                              rawEval: scope.commute.evaluation ?? _commuteEval,
-                              isLoading: scope.commute.isLoading,
-                              lessons: lessons,
-                            ),
-                          ),
-                        );
-                      }
-                      return _buildHomeTransitCard(
-                        prefs: activePrefs,
-                        rawEval: _commuteEval,
-                        isLoading: _commuteLoading,
-                        lessons: lessons,
-                      );
-                    },
-                  ),
-                  _maybeHomeEntrance(
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: min.horizontalPagePadding,
-                      ),
-                      child: ValueListenableBuilder<int>(
-                        valueListenable: _countdownTick,
-                        builder: (context, _, _) =>
-                            _buildNextLessonHeroCard(theme, scheme, lessons),
-                      ),
-                    ),
-                    1,
-                    key: const ValueKey('home-next'),
-                  ),
-                  SizedBox(height: min.enabled ? 5 : 8),
                   _maybeHomeEntrance(
                     _buildFilterChipBar(theme, scheme),
                     2,
@@ -3565,39 +3697,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ],
                 ),
                 if (isOngoing) ...[
-                  const SizedBox(height: 12),
-                  LiveCountdownProgressScope(
-                    startTime: currentOrNext.start.toLocal(),
-                    endTime: currentOrNext.end.toLocal(),
-                    clock: widget.clock,
-                    builder: (_, snap) {
-                      final totalMs = currentOrNext.end
-                          .difference(currentOrNext.start)
-                          .inMilliseconds
-                          .clamp(1, 86400000);
-                      final elapsedMs = _now()
-                          .difference(currentOrNext.start.toLocal())
-                          .inMilliseconds
-                          .clamp(0, totalMs);
-                      final elapsedFrac = (elapsedMs / totalMs).clamp(0.03, 1.0);
-                      return ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: LinearProgressIndicator(
-                          key: const ValueKey<String>(
-                            'home-ongoing-countdown-progress',
-                          ),
-                          value: elapsedFrac,
-                          minHeight: 7.5,
-                          backgroundColor: scheme.onSurface.withValues(
-                            alpha: isDark ? 0.12 : 0.10,
-                          ),
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            scheme.primary,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
                   const SizedBox(height: 14),
                   Divider(
                     color: theme.dividerColor.withValues(alpha: 0.65),
@@ -4043,6 +4142,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                  if (_activePrefs.devMommyModeEnabled) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      MommyHelper.absenceReaction(
+                        unexcusedOmissions.length,
+                        tierOverride: _activePrefs.devMommyModeTier,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: min.enabled ? 10.5 : 11.5,
+                        color: const Color(0xFFF43F5E),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

@@ -336,7 +336,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('5 · 100%'));
         await tester.pumpAndSettle();
-        expect(find.text('Átlagszámoló – Jegy szerkesztése'), findsOneWidget);
+        expect(find.text('Átlagszámoló - Jegy szerkesztése'), findsOneWidget);
         await tester.tap(find.text('1').last);
         await tester.pump();
         await tester.tap(find.text('200%').last);

@@ -237,7 +237,7 @@ enum GreetingSubtitleMode {
     id: 'fun_facts',
     label: 'Haszontalan fun factek',
     description:
-        'Rövid, abszurd hülyeségek – koppints rá a teljes szöveghez és az újhoz!',
+        'Rövid, abszurd hülyeségek, koppints rá a teljes szöveghez és az újhoz!',
   ),
   schoolName(
     id: 'school_name',
@@ -366,33 +366,35 @@ class UserProfilePrefs {
   static bool activeDemoModeEnabled = false;
   static bool activeFitymaModeEnabled = false;
   static bool activeDevMommyModeEnabled = false;
+  static MommyModeTier activeDevMommyModeTier = MommyModeTier.basic;
+  static bool activeChristmasModeEnabled = false;
   static String activeAppIconPreset = 'default';
+  static String activeResolvedAppIconId = 'icon_normal';
   static String globalAppIconAsset = 'assets/images/tinta_icon.png';
   static CustomSkinConfig activeCustomSkin = const CustomSkinConfig();
 
   static const Set<String> newChristmasIconIds = <String>{
     'icon_christmas_cookies_oled',
     'icon_christmas_cookies_red',
-    'icon_christmas_lights',
   };
 
   static const Set<String> allChristmasIconIds = <String>{
     'icon_christmas_cookies_oled',
     'icon_christmas_cookies_red',
-    'icon_christmas_lights',
   };
 
   static bool isNewChristmasIconId(String id) {
     final norm = id.trim();
     return norm == 'icon_christmas_cookies_oled' ||
         norm == 'christmas_cookies_oled' ||
+        norm == 'icon_christmas_oled' ||
+        norm == 'christmas_oled' ||
         norm == '.MainActivityIconChristmasCookiesOled' ||
         norm == 'icon_christmas_cookies_red' ||
         norm == 'christmas_cookies_red' ||
-        norm == '.MainActivityIconChristmasCookiesRed' ||
-        norm == 'icon_christmas_lights' ||
-        norm == 'christmas_lights' ||
-        norm == '.MainActivityIconChristmasLights';
+        norm == 'icon_christmas' ||
+        norm == 'christmas' ||
+        norm == '.MainActivityIconChristmasCookiesRed';
   }
 
   static bool isChristmasIconId(String id) => isNewChristmasIconId(id);
@@ -411,13 +413,17 @@ class UserProfilePrefs {
     activeDemoModeEnabled = effective.demoModeEnabled;
     activeFitymaModeEnabled = effective.fitymaModeEnabled;
     activeDevMommyModeEnabled = effective.devMommyModeEnabled;
+    activeDevMommyModeTier = effective.devMommyModeTier;
+    activeChristmasModeEnabled = effective.christmasModeEnabled;
     activeAppIconPreset = effective.appIconPreset;
+    activeResolvedAppIconId = effective.resolvedAppIconId;
     globalAppIconAsset = effective.activeAppIconAsset;
     activeCustomSkin = effective.customSkinConfig;
     UwuHelper.isEnabled = effective.uwuModeEnabled;
     UwuHelper.isFitymaEnabled = effective.fitymaModeEnabled;
     MommyHelper.isEnabled =
         effective.devMommyModeEnabled && !effective.uwuModeEnabled;
+    MommyHelper.activeTier = effective.devMommyModeTier;
   }
 
   static bool _parseBool(dynamic value) => value == true || value == 'true';
@@ -590,6 +596,17 @@ class UserProfilePrefs {
   bool get devMommyModeEnabled =>
       extras['devMommyModeEnabled'] == true && !uwuModeEnabled;
 
+  /// Active Mommy mód tier (`Alap` vs `Explicit mommy (18+)`).
+  MommyModeTier get devMommyModeTier =>
+      MommyModeTier.fromKey(extras['devMommyModeTier'] as String?);
+
+  /// Whether the user explicitly confirmed the 18+ age gate for Explicit mommy.
+  bool get devMommyExplicitAgeConfirmed =>
+      extras['devMommyExplicitAgeConfirmed'] == true;
+
+  bool get isDevMommyExplicitActive =>
+      devMommyModeEnabled && devMommyModeTier == MommyModeTier.explicit;
+
   UserProfilePrefs withDevMommyModeEnabled(bool enabled) {
     final nextExtras = Map<String, dynamic>.from(extras)
       ..['devMommyModeEnabled'] = enabled;
@@ -598,6 +615,26 @@ class UserProfilePrefs {
       extras: nextExtras,
     );
   }
+
+  UserProfilePrefs withDevMommyModeTier(
+    MommyModeTier tier, {
+    bool ageConfirmed = false,
+  }) {
+    final nextExtras = Map<String, dynamic>.from(extras)
+      ..['devMommyModeTier'] = tier.key;
+    if (tier == MommyModeTier.explicit && ageConfirmed) {
+      nextExtras['devMommyExplicitAgeConfirmed'] = true;
+    }
+    return copyWith(extras: nextExtras);
+  }
+
+  /// Developer Options: Collapses top summary tiles on Home screen into a
+  /// compact swipeable/scrollable card stack.
+  bool get devStackedHomeTilesEnabled =>
+      extras['devStackedHomeTilesEnabled'] == true;
+
+  UserProfilePrefs withDevStackedHomeTilesEnabled(bool enabled) =>
+      withExtra('devStackedHomeTilesEnabled', enabled);
 
   /// Appearance: On iOS, defaults to following system Light/Dark mode unless the
   /// user explicitly chooses Dark or Light.
@@ -940,8 +977,8 @@ class UserProfilePrefs {
   /// Updates [christmasModeEnabled], persists explicit user opt-in/opt-out,
   /// and automatically syncs the Christmas launcher icon:
   /// - Turning ON saves the current non-Christmas icon to [previousNormalIcon]
-  ///   and switches to `icon_christmas_lights` (unless one of the 3 new
-  ///   Christmas icons is already active).
+  ///   and switches to `icon_christmas_cookies_oled` (on pure OLED) or
+  ///   `icon_christmas_cookies_red` (unless a Christmas icon is already active).
   /// - Turning OFF restores [previousNormalIcon].
   UserProfilePrefs withChristmasMode(
     bool enabled, {
@@ -959,7 +996,9 @@ class UserProfilePrefs {
             appIconPreset.trim().isEmpty ? 'default' : appIconPreset.trim();
       }
       if (!isNewChristmasIconId(appIconPreset)) {
-        nextIcon = 'icon_christmas_lights';
+        nextIcon = themeStyle == AppThemeStyle.oledPureBlack
+            ? 'icon_christmas_cookies_oled'
+            : 'icon_christmas_cookies_red';
       }
     } else {
       final restored = (nextExtras['previousNormalIcon'] as String?)?.trim();
@@ -1235,18 +1274,37 @@ class UserProfilePrefs {
       appIconPreset == 'icon_christmas_cookies_red' ||
       appIconPreset == 'christmas_cookies_red' ||
       appIconPreset == '.MainActivityIconChristmasCookiesRed' ||
-      appIconPreset == 'MainActivityIconChristmasCookiesRed';
-
-  bool get isChristmasLightsAppIcon =>
-      appIconPreset == 'icon_christmas_lights' ||
-      appIconPreset == 'christmas_lights' ||
-      appIconPreset == '.MainActivityIconChristmasLights' ||
-      appIconPreset == 'MainActivityIconChristmasLights' ||
+      appIconPreset == 'MainActivityIconChristmasCookiesRed' ||
       appIconPreset == 'icon_christmas' ||
       appIconPreset == 'christmas' ||
       appIconPreset == '.MainActivityIconChristmas';
 
+  String get resolvedAppIconId {
+    if (fitymaModeEnabled) return 'icon_fityma';
+    if (isClassicAppIcon) return 'classic';
+    if (appIconPreset == 'icon_oled' ||
+        appIconPreset == 'oled' ||
+        appIconPreset == 'minimal_oled' ||
+        appIconPreset == '.MainActivityOled') {
+      return 'icon_oled';
+    }
+    if (isChristmasCookiesOledAppIcon) return 'icon_christmas_cookies_oled';
+    if (isChristmasCookiesRedAppIcon) return 'icon_christmas_cookies_red';
+    if (appIconPreset == 'icon_normal' ||
+        appIconPreset == 'normal' ||
+        appIconPreset == '.MainActivityNormal') {
+      return 'icon_normal';
+    }
+    if (christmasModeEnabled) {
+      return themeStyle == AppThemeStyle.oledPureBlack
+          ? 'icon_christmas_cookies_oled'
+          : 'icon_christmas_cookies_red';
+    }
+    return 'icon_normal';
+  }
+
   String get activeAppIconAsset {
+    if (fitymaModeEnabled) return 'assets/images/fityma-icon.png';
     if (isClassicAppIcon) return 'assets/images/tinta_icon_classic.png';
     if (isChristmasCookiesOledAppIcon) {
       return 'assets/icons/icon_christmas_cookies_oled.png';
@@ -1254,12 +1312,11 @@ class UserProfilePrefs {
     if (isChristmasCookiesRedAppIcon) {
       return 'assets/icons/icon_christmas_cookies_red.png';
     }
-    if (isChristmasLightsAppIcon) {
-      return 'assets/icons/icon_christmas_lights.png';
-    }
     if (christmasModeEnabled &&
         (appIconPreset == 'default' || appIconPreset.isEmpty)) {
-      return 'assets/icons/icon_christmas_lights.png';
+      return themeStyle == AppThemeStyle.oledPureBlack
+          ? 'assets/icons/icon_christmas_cookies_oled.png'
+          : 'assets/icons/icon_christmas_cookies_red.png';
     }
     return 'assets/images/tinta_icon.png';
   }

@@ -294,7 +294,7 @@ void main() {
           find.byKey(
             const ValueKey<String>('app-icon-option-icon_christmas_lights'),
           ),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.byKey(

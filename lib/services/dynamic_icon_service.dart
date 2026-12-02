@@ -9,7 +9,7 @@ import 'token_storage_service.dart';
 /// - Android: `<activity-alias>` via `PackageManager.setComponentEnabledSetting`.
 /// - iOS: `UIApplication.shared.setAlternateIconName(...)` for registered
 ///   `CFBundleAlternateIcons` (`icon_christmas_cookies_oled`,
-///   `icon_christmas_cookies_red`, `icon_christmas_lights`, `default`).
+///   `icon_christmas_cookies_red`, `default`).
 class DynamicIconService {
   static const MethodChannel _channel = MethodChannel(
     'hu.mlnlbrt.tintanaplo/dynamic_icon',
@@ -45,13 +45,12 @@ class DynamicIconService {
       normalizedId == 'icon_normal' ||
       normalizedId == 'default' ||
       normalizedId == 'icon_christmas_cookies_oled' ||
-      normalizedId == 'icon_christmas_cookies_red' ||
-      normalizedId == 'icon_christmas_lights';
+      normalizedId == 'icon_christmas_cookies_red';
 
   /// Switches the active launcher icon to [iconId]
   /// (`default` / `icon_normal`, `classic`, `icon_oled`,
   /// `icon_christmas_cookies_oled`, `icon_christmas_cookies_red`,
-  /// `icon_christmas_lights`, or `icon_fityma`).
+  /// or `icon_fityma`).
   static Future<String?> setAppIcon(
     String iconId, {
     String mode = 'manual',

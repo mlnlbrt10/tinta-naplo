@@ -76,16 +76,16 @@ open class MainActivity : FlutterActivity() {
             "MainActivityOled" to ".MainActivityOled",
             "icon_christmas_cookies_oled" to ".MainActivityIconChristmasCookiesOled",
             "christmas_cookies_oled" to ".MainActivityIconChristmasCookiesOled",
+            "icon_christmas_oled" to ".MainActivityIconChristmasCookiesOled",
+            "christmas_oled" to ".MainActivityIconChristmasCookiesOled",
             ".MainActivityIconChristmasCookiesOled" to ".MainActivityIconChristmasCookiesOled",
             "MainActivityIconChristmasCookiesOled" to ".MainActivityIconChristmasCookiesOled",
             "icon_christmas_cookies_red" to ".MainActivityIconChristmasCookiesRed",
             "christmas_cookies_red" to ".MainActivityIconChristmasCookiesRed",
+            "icon_christmas" to ".MainActivityIconChristmasCookiesRed",
+            "christmas" to ".MainActivityIconChristmasCookiesRed",
             ".MainActivityIconChristmasCookiesRed" to ".MainActivityIconChristmasCookiesRed",
             "MainActivityIconChristmasCookiesRed" to ".MainActivityIconChristmasCookiesRed",
-            "icon_christmas_lights" to ".MainActivityIconChristmasLights",
-            "christmas_lights" to ".MainActivityIconChristmasLights",
-            ".MainActivityIconChristmasLights" to ".MainActivityIconChristmasLights",
-            "MainActivityIconChristmasLights" to ".MainActivityIconChristmasLights",
             "icon_fityma" to ".MainActivityFityma",
             "fityma" to ".MainActivityFityma",
             ".MainActivityFityma" to ".MainActivityFityma",
@@ -98,7 +98,6 @@ open class MainActivity : FlutterActivity() {
             ".MainActivityOled",
             ".MainActivityIconChristmasCookiesOled",
             ".MainActivityIconChristmasCookiesRed",
-            ".MainActivityIconChristmasLights",
             ".MainActivityFityma"
         )
 

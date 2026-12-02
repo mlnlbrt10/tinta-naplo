@@ -114,20 +114,6 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".MainActivityIconChristmasLights"
-            android:targetActivity=".MainActivity"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/icon_christmas_lights"
-            android:roundIcon="@mipmap/icon_christmas_lights"
-            android:label="Tinta Napló">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <activity-alias
             android:name=".MainActivityFityma"
             android:targetActivity=".MainActivity"
             android:enabled="false"
