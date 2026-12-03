@@ -204,7 +204,7 @@ object TintaLiveActivityManager {
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(KretaNotificationDispatcher.resolveSmallIconRes(context))
+            .setSmallIcon(KretaNotificationDispatcher.resolveLiveActivitySmallIconRes(context))
             .setColor(accentColor)
             .setContentTitle(title.ifBlank { "Élő óra" })
             .setContentText(contentText.ifBlank { "$remaining perc hátra" })

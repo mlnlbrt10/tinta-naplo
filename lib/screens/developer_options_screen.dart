@@ -28,6 +28,7 @@ import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_toast.dart';
 
@@ -274,13 +275,42 @@ class DeveloperOptionsMenuList extends StatelessWidget {
               ),
               const SizedBox(height: 10),
             ],
-            OutlinedButton.icon(
-              key: const ValueKey<String>('dev-clear-held-lessons-cache-btn'),
-              onPressed: () => _clearHeldLessonsCache(context),
-              icon: const Icon(Icons.event_repeat_rounded, size: 17),
-              label: Text(
-                uwu('Megtartott órák (Hiányzások) cache törlése'),
-                style: const TextStyle(fontSize: 12.5),
+            RealGlassActionButton(
+              buttonKey:
+                  const ValueKey<String>('dev-clear-held-lessons-cache-btn'),
+              prefs: prefs,
+              borderRadius: 16,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              onTap: () => _clearHeldLessonsCache(context),
+              fallback: OutlinedButton.icon(
+                key: const ValueKey<String>('dev-clear-held-lessons-cache-btn'),
+                onPressed: () => _clearHeldLessonsCache(context),
+                icon: const Icon(Icons.event_repeat_rounded, size: 17),
+                label: Text(
+                  uwu('Megtartott órák (Hiányzások) cache törlése'),
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.event_repeat_rounded,
+                    size: 17,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      uwu('Megtartott órák (Hiányzások) cache törlése'),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -347,6 +377,41 @@ class DeveloperOptionsMenuList extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
+            if (!prefs.mommyModeUnlocked) ...[
+              _DeveloperCategoryCard(
+                key: const ValueKey<String>('dev-hub-special-mode-unlock'),
+                prefs: prefs,
+                icon: Icons.lock_outline_rounded,
+                accent: const Color(0xFFE11D48),
+                title: uwu('Speciális mód feloldása'),
+                subtitle: uwu('Rejtett opciók elérése 6 számjegyű PIN-kóddal'),
+                onTap: () async {
+                  final unlocked = await showSpecialModePinDialog(
+                    context,
+                    prefs: prefs,
+                  );
+                  if (!unlocked || !context.mounted) return;
+                  final next = prefs.withMommyModeUnlocked(true);
+                  _applyDevPrefs(
+                    context,
+                    nextPrefs: next,
+                    onPrefsChanged: onPrefsChanged,
+                  );
+                  unawaited(TokenStorageService.saveMommyModeUnlocked(true));
+                  TintaToast.success(context, 'Speciális mód feloldva');
+                  _pushSubPage(
+                    context,
+                    DeveloperAppearanceSubPage(
+                      initialPrefs: next,
+                      onPrefsChanged: onPrefsChanged,
+                      customImagePicker: customImagePicker,
+                      backdropDirectoryProvider: backdropDirectoryProvider,
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+            ],
             _DeveloperCategoryCard(
               key: const ValueKey<String>('dev-hub-tile-appearance'),
               prefs: prefs,
@@ -404,54 +469,196 @@ class DeveloperOptionsMenuList extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
-                FilledButton.tonalIcon(
-                  key: const ValueKey<String>('dev-test-notif-grade'),
-                  onPressed: () => _sendTestNotification(
+                RealGlassActionButton(
+                  buttonKey: const ValueKey<String>('dev-test-notif-grade'),
+                  prefs: prefs,
+                  borderRadius: 16,
+                  tintColor: Theme.of(context).colorScheme.primary,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  onTap: () => _sendTestNotification(
                     context,
                     category: KretaNotificationCategory.newGrade,
                     title: 'Új jegy: Matematika',
                     body: 'Jeles (5) • Témazáró dolgozat (200%)',
                   ),
-                  icon: const Icon(Icons.grade_rounded, size: 16),
-                  label: Text(uwu('Új jegy')),
+                  fallback: FilledButton.tonalIcon(
+                    key: const ValueKey<String>('dev-test-notif-grade'),
+                    onPressed: () => _sendTestNotification(
+                      context,
+                      category: KretaNotificationCategory.newGrade,
+                      title: 'Új jegy: Matematika',
+                      body: 'Jeles (5) • Témazáró dolgozat (200%)',
+                    ),
+                    icon: const Icon(Icons.grade_rounded, size: 16),
+                    label: Text(uwu('Új jegy')),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.grade_rounded,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        uwu('Új jegy'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                FilledButton.tonalIcon(
-                  key: const ValueKey<String>('dev-test-notif-exam'),
-                  onPressed: () => _sendTestNotification(
+                RealGlassActionButton(
+                  buttonKey: const ValueKey<String>('dev-test-notif-exam'),
+                  prefs: prefs,
+                  borderRadius: 16,
+                  tintColor: Theme.of(context).colorScheme.primary,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  onTap: () => _sendTestNotification(
                     context,
                     category: KretaNotificationCategory.newExam,
                     title: 'Új számonkérés: Fizika',
                     body: 'Mechanika témazáró • Holnap 3. óra',
                   ),
-                  icon: const Icon(Icons.assignment_late_rounded, size: 16),
-                  label: Text(uwu('Számonkérés')),
+                  fallback: FilledButton.tonalIcon(
+                    key: const ValueKey<String>('dev-test-notif-exam'),
+                    onPressed: () => _sendTestNotification(
+                      context,
+                      category: KretaNotificationCategory.newExam,
+                      title: 'Új számonkérés: Fizika',
+                      body: 'Mechanika témazáró • Holnap 3. óra',
+                    ),
+                    icon: const Icon(Icons.assignment_late_rounded, size: 16),
+                    label: Text(uwu('Számonkérés')),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.assignment_late_rounded,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        uwu('Számonkérés'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                FilledButton.tonalIcon(
-                  key: const ValueKey<String>('dev-test-notif-cancel'),
-                  onPressed: () => _sendTestNotification(
+                RealGlassActionButton(
+                  buttonKey: const ValueKey<String>('dev-test-notif-cancel'),
+                  prefs: prefs,
+                  borderRadius: 16,
+                  tintColor: Theme.of(context).colorScheme.primary,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  onTap: () => _sendTestNotification(
                     context,
                     category: KretaNotificationCategory.cancelledLesson,
                     title: 'Elmaradt óra: Történelem',
                     body: 'Ma • 6. óra • Terem: 208',
                   ),
-                  icon: const Icon(Icons.event_busy_rounded, size: 16),
-                  label: Text(uwu('Elmaradt óra')),
+                  fallback: FilledButton.tonalIcon(
+                    key: const ValueKey<String>('dev-test-notif-cancel'),
+                    onPressed: () => _sendTestNotification(
+                      context,
+                      category: KretaNotificationCategory.cancelledLesson,
+                      title: 'Elmaradt óra: Történelem',
+                      body: 'Ma • 6. óra • Terem: 208',
+                    ),
+                    icon: const Icon(Icons.event_busy_rounded, size: 16),
+                    label: Text(uwu('Elmaradt óra')),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.event_busy_rounded,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        uwu('Elmaradt óra'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                FilledButton.tonalIcon(
-                  key: const ValueKey<String>('dev-test-notif-sub'),
-                  onPressed: () => _sendTestNotification(
+                RealGlassActionButton(
+                  buttonKey: const ValueKey<String>('dev-test-notif-sub'),
+                  prefs: prefs,
+                  borderRadius: 16,
+                  tintColor: Theme.of(context).colorScheme.primary,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  onTap: () => _sendTestNotification(
                     context,
                     category: KretaNotificationCategory.substitution,
                     title: 'Helyettesítés: Angol nyelv',
                     body: '4. óra • Helyettesítő: Kiss Anna • Terem: 112',
                   ),
-                  icon: const Icon(Icons.swap_horiz_rounded, size: 16),
-                  label: Text(uwu('Helyettesítés')),
+                  fallback: FilledButton.tonalIcon(
+                    key: const ValueKey<String>('dev-test-notif-sub'),
+                    onPressed: () => _sendTestNotification(
+                      context,
+                      category: KretaNotificationCategory.substitution,
+                      title: 'Helyettesítés: Angol nyelv',
+                      body: '4. óra • Helyettesítő: Kiss Anna • Terem: 112',
+                    ),
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                    label: Text(uwu('Helyettesítés')),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.swap_horiz_rounded,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        uwu('Helyettesítés'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 if (isAndroidPlatform)
-                  OutlinedButton.icon(
-                    key: const ValueKey<String>('dev-test-nowbar-refresh'),
-                    onPressed: () async {
+                  RealGlassActionButton(
+                    buttonKey: const ValueKey<String>('dev-test-nowbar-refresh'),
+                    prefs: prefs,
+                    borderRadius: 16,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    onTap: () async {
                       HapticFeedback.lightImpact();
                       await HomeWidgetSyncService.instance
                           .refreshLiveUpdateNow();
@@ -462,8 +669,40 @@ class DeveloperOptionsMenuList extends StatelessWidget {
                         );
                       }
                     },
-                    icon: const Icon(Icons.bolt_rounded, size: 16),
-                    label: Text(uwu('Now Bar frissítés')),
+                    fallback: OutlinedButton.icon(
+                      key: const ValueKey<String>('dev-test-nowbar-refresh'),
+                      onPressed: () async {
+                        HapticFeedback.lightImpact();
+                        await HomeWidgetSyncService.instance
+                            .refreshLiveUpdateNow();
+                        if (context.mounted) {
+                          TintaToast.info(
+                            context,
+                            uwu('Now Bar élő frissítés elindítva'),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.bolt_rounded, size: 16),
+                      label: Text(uwu('Now Bar frissítés')),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.bolt_rounded,
+                          size: 16,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          uwu('Now Bar frissítés'),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
               ],
             ),
@@ -822,9 +1061,15 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                TextButton.icon(
-                  key: const ValueKey<String>('dev-lg-tuning-reset'),
-                  onPressed: tuning.isDefault
+                RealGlassActionButton(
+                  buttonKey: const ValueKey<String>('dev-lg-tuning-reset'),
+                  prefs: prefs,
+                  borderRadius: 999,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  onTap: tuning.isDefault
                       ? null
                       : () {
                           HapticFeedback.selectionClick();
@@ -837,20 +1082,59 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
                                 LiquidGlassTuning.defaultLightIntensity,
                           );
                         },
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
+                  fallback: TextButton.icon(
+                    key: const ValueKey<String>('dev-lg-tuning-reset'),
+                    onPressed: tuning.isDefault
+                        ? null
+                        : () {
+                            HapticFeedback.selectionClick();
+                            _updateTuning(
+                              refraction: LiquidGlassTuning.defaultRefraction,
+                              chromaticAberration:
+                                  LiquidGlassTuning.defaultChromaticAberration,
+                              blur: LiquidGlassTuning.defaultBlur,
+                              lightIntensity:
+                                  LiquidGlassTuning.defaultLightIntensity,
+                            );
+                          },
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                    ),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                    label: Text(
+                      uwu('Visszaállítás'),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                  icon: const Icon(Icons.restart_alt_rounded, size: 15),
-                  label: Text(
-                    uwu('Visszaállítás'),
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.restart_alt_rounded,
+                        size: 15,
+                        color: tuning.isDefault
+                            ? scheme.onSurface.withValues(alpha: 0.35)
+                            : scheme.primary,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        uwu('Visszaállítás'),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: tuning.isDefault
+                              ? scheme.onSurface.withValues(alpha: 0.35)
+                              : scheme.onSurface,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -1066,21 +1350,17 @@ class DeveloperOptionsHubScreen extends StatelessWidget {
               wearSyncService: wearSyncService,
             ),
             const SizedBox(height: 18),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFFEF4444),
-                side: BorderSide(
-                  color: const Color(0xFFEF4444).withValues(alpha: 0.45),
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: OledTheme.cardRadius,
-                ),
-              ),
-              onPressed: () {
+            RealGlassActionButton(
+              prefs: activePrefs,
+              expandWidth: true,
+              borderRadius: 18,
+              tintColor: const Color(0xFFEF4444),
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              onTap: () {
                 HapticFeedback.lightImpact();
                 final next = activePrefs
                     .withDemoMode(false)
+                    .withMommyModeUnlocked(false)
                     .withDevMommyModeEnabled(false)
                     .withDevMommyModeTier(MommyModeTier.basic)
                     .withDevStackedHomeTilesEnabled(false)
@@ -1091,19 +1371,72 @@ class DeveloperOptionsHubScreen extends StatelessWidget {
                 UserProfilePrefs.syncActiveGlobals(next);
                 scope?.settings.updatePrefs(next);
                 onPrefsChanged(next);
+                unawaited(TokenStorageService.saveMommyModeUnlocked(false));
                 Navigator.of(context).pop();
                 TintaToast.info(
                   context,
                   uwu('Fejlesztői beállítások elrejtve.'),
                 );
               },
-              icon: const Icon(Icons.visibility_off_outlined, size: 18),
-              label: Text(
-                uwu('Fejlesztői beállítások elrejtése'),
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: scheme.error,
+              fallback: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFEF4444),
+                  side: BorderSide(
+                    color: const Color(0xFFEF4444).withValues(alpha: 0.45),
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: OledTheme.cardRadius,
+                  ),
                 ),
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  final next = activePrefs
+                      .withDemoMode(false)
+                      .withMommyModeUnlocked(false)
+                      .withDevMommyModeEnabled(false)
+                      .withDevMommyModeTier(MommyModeTier.basic)
+                      .withDevStackedHomeTilesEnabled(false)
+                      .copyWith(
+                        developerModeUnlocked: false,
+                        uwuModeEnabled: false,
+                      );
+                  UserProfilePrefs.syncActiveGlobals(next);
+                  scope?.settings.updatePrefs(next);
+                  onPrefsChanged(next);
+                  unawaited(TokenStorageService.saveMommyModeUnlocked(false));
+                  Navigator.of(context).pop();
+                  TintaToast.info(
+                    context,
+                    uwu('Fejlesztői beállítások elrejtve.'),
+                  );
+                },
+                icon: const Icon(Icons.visibility_off_outlined, size: 18),
+                label: Text(
+                  uwu('Fejlesztői beállítások elrejtése'),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: scheme.error,
+                  ),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.visibility_off_outlined,
+                    size: 18,
+                    color: scheme.error,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    uwu('Fejlesztői beállítások elrejtése'),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: scheme.error,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -1138,6 +1471,196 @@ void _applyDevPrefs(
   onPrefsChanged?.call(nextPrefs);
 }
 
+/// Opens the 6-digit numeric SHA-256 PIN verification dialog for
+/// unlocking Developer Options' hidden "Speciális mód".
+Future<bool> showSpecialModePinDialog(
+  BuildContext context, {
+  required UserProfilePrefs prefs,
+  String? expectedHashOverride,
+}) async {
+  final result = await showDialog<bool>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dlgCtx) => _SpecialModePinDialog(
+      prefs: prefs,
+      expectedHashOverride: expectedHashOverride,
+    ),
+  );
+  return result == true;
+}
+
+class _SpecialModePinDialog extends StatefulWidget {
+  final UserProfilePrefs prefs;
+  final String? expectedHashOverride;
+
+  const _SpecialModePinDialog({
+    required this.prefs,
+    this.expectedHashOverride,
+  });
+
+  @override
+  State<_SpecialModePinDialog> createState() => _SpecialModePinDialogState();
+}
+
+class _SpecialModePinDialogState extends State<_SpecialModePinDialog> {
+  final TextEditingController _pinController = TextEditingController();
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _pinController.dispose();
+    super.dispose();
+  }
+
+  void _attemptUnlock() {
+    if (MommyHelper.verifyUnlockPin(
+      _pinController.text,
+      expectedHashOverride: widget.expectedHashOverride,
+    )) {
+      HapticFeedback.mediumImpact();
+      Navigator.of(context).pop(true);
+    } else {
+      HapticFeedback.heavyImpact();
+      _pinController.clear();
+      setState(() => _errorText = 'Hibás PIN-kód');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final inputField = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Add meg a 6 számjegyű PIN-kódot a rejtett opciók feloldásához.',
+          style: TextStyle(fontSize: 13),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const ValueKey<String>('dev-special-mode-pin-input'),
+          controller: _pinController,
+          obscureText: true,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          maxLength: 6,
+          inputFormatters: <TextInputFormatter>[
+            FilteringTextInputFormatter.digitsOnly,
+          ],
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 6,
+          ),
+          decoration: InputDecoration(
+            hintText: '••••••',
+            counterText: '',
+            errorText: _errorText,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+          onChanged: (_) {
+            if (_errorText != null) {
+              setState(() => _errorText = null);
+            }
+          },
+          onSubmitted: (_) => _attemptUnlock(),
+        ),
+      ],
+    );
+
+    if (TintaLiquidGlassManager.isRealGlassActive(widget.prefs)) {
+      return KeyedSubtree(
+        key: const ValueKey<String>('dev-special-mode-pin-dialog'),
+        child: RealGlassDialog(
+          prefs: widget.prefs,
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.lock_outline_rounded,
+                color: scheme.primary,
+                size: 22,
+              ),
+              const SizedBox(width: 8),
+              const Flexible(
+                child: Text(
+                  'Speciális mód feloldása',
+                  style: TextStyle(fontWeight: FontWeight.w900),
+                ),
+              ),
+            ],
+          ),
+          content: inputField,
+          actions: [
+            RealGlassActionButton(
+              buttonKey: const ValueKey<String>('dev-special-mode-pin-cancel'),
+              prefs: widget.prefs,
+              borderRadius: 999,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              onTap: () => Navigator.of(context).pop(false),
+              fallback: const SizedBox.shrink(),
+              child: Text(
+                'Mégse',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ),
+            RealGlassActionButton(
+              buttonKey: const ValueKey<String>('dev-special-mode-pin-submit'),
+              prefs: widget.prefs,
+              borderRadius: 999,
+              tintColor: scheme.primary,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+              onTap: _attemptUnlock,
+              fallback: const SizedBox.shrink(),
+              child: Text(
+                'Feloldás',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: scheme.primary,
+                ),
+              ),
+            ),
+          ],
+          fallback: const SizedBox.shrink(),
+        ),
+      );
+    }
+
+    return AlertDialog(
+      key: const ValueKey<String>('dev-special-mode-pin-dialog'),
+      icon: Icon(
+        Icons.lock_outline_rounded,
+        color: scheme.primary,
+        size: 28,
+      ),
+      title: const Text(
+        'Speciális mód feloldása',
+        style: TextStyle(fontWeight: FontWeight.w900),
+      ),
+      content: inputField,
+      actions: [
+        TextButton(
+          key: const ValueKey<String>('dev-special-mode-pin-cancel'),
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Mégse'),
+        ),
+        FilledButton(
+          key: const ValueKey<String>('dev-special-mode-pin-submit'),
+          onPressed: _attemptUnlock,
+          child: const Text('Feloldás'),
+        ),
+      ],
+    );
+  }
+}
+
 // =============================================================================
 // 1. Megjelenés és UI
 // =============================================================================
@@ -1146,6 +1669,7 @@ class DeveloperAppearanceSubPage extends StatefulWidget {
   final ValueChanged<UserProfilePrefs> onPrefsChanged;
   final Future<Uint8List?> Function()? customImagePicker;
   final Future<Directory> Function()? backdropDirectoryProvider;
+  final String? mommyPinHashOverride;
 
   const DeveloperAppearanceSubPage({
     super.key,
@@ -1153,6 +1677,7 @@ class DeveloperAppearanceSubPage extends StatefulWidget {
     required this.onPrefsChanged,
     this.customImagePicker,
     this.backdropDirectoryProvider,
+    this.mommyPinHashOverride,
   });
 
   @override
@@ -1173,6 +1698,14 @@ class _DeveloperAppearanceSubPageState
     _cssSkinController = TextEditingController(
       text: widget.initialPrefs.customSkinCss,
     );
+  }
+
+  @override
+  void didUpdateWidget(covariant DeveloperAppearanceSubPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialPrefs != widget.initialPrefs) {
+      _localPrefs = widget.initialPrefs;
+    }
   }
 
   @override
@@ -1294,28 +1827,96 @@ class _DeveloperAppearanceSubPageState
                       spacing: 10,
                       runSpacing: 8,
                       children: [
-                        FilledButton.tonalIcon(
-                          onPressed: _isPickingBackdrop
+                        RealGlassActionButton(
+                          prefs: activePrefs,
+                          borderRadius: 16,
+                          tintColor: scheme.primary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          onTap: _isPickingBackdrop
                               ? null
                               : () => _pickCustomBackdropImage(activePrefs),
-                          icon: _isPickingBackdrop
-                              ? const SizedBox(
+                          fallback: FilledButton.tonalIcon(
+                            onPressed: _isPickingBackdrop
+                                ? null
+                                : () => _pickCustomBackdropImage(activePrefs),
+                            icon: _isPickingBackdrop
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.photo_library_rounded,
+                                    size: 18),
+                            label: Text(uwu('Saját háttérkép kiválasztása')),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_isPickingBackdrop)
+                                const SizedBox(
                                   width: 16,
                                   height: 16,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Icon(Icons.photo_library_rounded, size: 18),
-                          label: Text(uwu('Saját háttérkép kiválasztása')),
+                              else
+                                Icon(
+                                  Icons.photo_library_rounded,
+                                  size: 18,
+                                  color: scheme.primary,
+                                ),
+                              const SizedBox(width: 8),
+                              Text(
+                                uwu('Saját háttérkép kiválasztása'),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         if (activePrefs.hasCustomBackdrop)
-                          OutlinedButton.icon(
-                            onPressed: () =>
-                                _clearCustomBackdropImage(activePrefs),
-                            icon: const Icon(Icons.delete_outline_rounded,
-                                size: 18),
-                            label: Text(uwu('Háttérkép törlése')),
+                          RealGlassActionButton(
+                            prefs: activePrefs,
+                            borderRadius: 16,
+                            tintColor: scheme.error,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            onTap: () => _clearCustomBackdropImage(activePrefs),
+                            fallback: OutlinedButton.icon(
+                              onPressed: () =>
+                                  _clearCustomBackdropImage(activePrefs),
+                              icon: const Icon(Icons.delete_outline_rounded,
+                                  size: 18),
+                              label: Text(uwu('Háttérkép törlése')),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 18,
+                                  color: scheme.error,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  uwu('Háttérkép törlése'),
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                       ],
                     ),
@@ -1341,7 +1942,8 @@ class _DeveloperAppearanceSubPageState
                         ),
                       ],
                     ),
-                    Slider(
+                    LiquidGlassSlider(
+                      prefs: activePrefs,
                       value: activePrefs.customBackdropDim.clamp(0.0, 0.75),
                       min: 0.0,
                       max: 0.75,
@@ -1404,243 +2006,468 @@ class _DeveloperAppearanceSubPageState
               ),
             ),
             const SizedBox(height: 10),
-            Material(
-              color: const Color(0xFFE11D48).withValues(alpha: 0.14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(22),
-                side: BorderSide(
-                  color: const Color(0xFFE11D48).withValues(alpha: 0.45),
+            if (!activePrefs.mommyModeUnlocked)
+              Material(
+                key: const ValueKey<String>('dev-special-mode-unlock-tile'),
+                color: scheme.surfaceContainerHigh.withValues(alpha: 0.55),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  side: BorderSide(
+                    color: scheme.outlineVariant.withValues(alpha: 0.45),
+                  ),
                 ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TintaSwitchListTile(
-                      key: const ValueKey<String>('dev-mommy-mode-switch'),
-                      contentPadding: EdgeInsets.zero,
-                      activeThumbColor: const Color(0xFFE11D48),
-                      title: const Text(
-                        'Mommy mód',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 15,
-                        ),
-                      ),
-                      subtitle: Text(
-                        'Dommy mommy dicséretek, reakciók és üzenetek az egész alkalmazásban',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurface.withValues(alpha: 0.75),
-                        ),
-                      ),
-                      value: activePrefs.devMommyModeEnabled,
-                      onChanged: (val) {
-                        HapticFeedback.mediumImpact();
-                        _update(activePrefs.withDevMommyModeEnabled(val));
-                      },
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(22),
+                  onTap: () async {
+                    HapticFeedback.selectionClick();
+                    final unlocked = await showSpecialModePinDialog(
+                      context,
+                      prefs: activePrefs,
+                      expectedHashOverride: widget.mommyPinHashOverride,
+                    );
+                    if (!unlocked || !mounted) return;
+                    _update(activePrefs.withMommyModeUnlocked(true));
+                    unawaited(TokenStorageService.saveMommyModeUnlocked(true));
+                    if (!context.mounted) return;
+                    TintaToast.success(context, 'Speciális mód feloldva');
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 14,
                     ),
-                    if (activePrefs.devMommyModeEnabled) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: InkWell(
-                              key: const ValueKey<String>(
-                                'dev-mommy-tier-basic',
-                              ),
-                              borderRadius: BorderRadius.circular(14),
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                _update(
-                                  activePrefs.withDevMommyModeTier(
-                                    MommyModeTier.basic,
-                                  ),
-                                );
-                              },
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 180),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 10,
+                    child: Row(
+                      children: [
+                        DeveloperIconBubble(
+                          icon: Icons.lock_outline_rounded,
+                          accentColor: scheme.primary,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Speciális mód feloldása',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 15,
                                 ),
-                                decoration: BoxDecoration(
-                                  color: activePrefs.devMommyModeTier ==
-                                          MommyModeTier.basic
-                                      ? const Color(0xFFE11D48)
-                                          .withValues(alpha: 0.28)
-                                      : scheme.onSurface
-                                          .withValues(alpha: 0.06),
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '6 számjegyű PIN-kód szükséges a rejtett opciókhoz',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: scheme.onSurface.withValues(alpha: 0.72),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: scheme.onSurface.withValues(alpha: 0.55),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else
+              Material(
+                color: const Color(0xFFE11D48).withValues(alpha: 0.14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  side: BorderSide(
+                    color: const Color(0xFFE11D48).withValues(alpha: 0.45),
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TintaSwitchListTile(
+                        key: const ValueKey<String>('dev-mommy-mode-switch'),
+                        contentPadding: EdgeInsets.zero,
+                        activeThumbColor: const Color(0xFFE11D48),
+                        title: const Text(
+                          'Mommy mód',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 15,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Dommy mommy dicséretek, reakciók és üzenetek az egész alkalmazásban',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurface.withValues(alpha: 0.75),
+                          ),
+                        ),
+                        value: activePrefs.devMommyModeEnabled,
+                        onChanged: (val) {
+                          HapticFeedback.mediumImpact();
+                          _update(activePrefs.withDevMommyModeEnabled(val));
+                        },
+                      ),
+                      if (activePrefs.devMommyModeEnabled) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                key: const ValueKey<String>(
+                                  'dev-mommy-tier-basic',
+                                ),
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  _update(
+                                    activePrefs.withDevMommyModeTier(
+                                      MommyModeTier.basic,
+                                    ),
+                                  );
+                                },
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
                                     color: activePrefs.devMommyModeTier ==
                                             MommyModeTier.basic
                                         ? const Color(0xFFE11D48)
+                                            .withValues(alpha: 0.28)
                                         : scheme.onSurface
-                                            .withValues(alpha: 0.14),
-                                    width: activePrefs.devMommyModeTier ==
-                                            MommyModeTier.basic
-                                        ? 1.5
-                                        : 1.0,
+                                            .withValues(alpha: 0.06),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: activePrefs.devMommyModeTier ==
+                                              MommyModeTier.basic
+                                          ? const Color(0xFFE11D48)
+                                          : scheme.onSurface
+                                              .withValues(alpha: 0.14),
+                                      width: activePrefs.devMommyModeTier ==
+                                              MommyModeTier.basic
+                                          ? 1.5
+                                          : 1.0,
+                                    ),
                                   ),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'Alap',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Jelenlegi hangnem',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: scheme.onSurface
-                                            .withValues(alpha: 0.72),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: InkWell(
-                              key: const ValueKey<String>(
-                                'dev-mommy-tier-explicit',
-                              ),
-                              borderRadius: BorderRadius.circular(14),
-                              onTap: () async {
-                                HapticFeedback.mediumImpact();
-                                if (activePrefs.devMommyModeTier ==
-                                    MommyModeTier.explicit) {
-                                  return;
-                                }
-                                final confirmed = await showDialog<bool>(
-                                  context: context,
-                                  barrierDismissible: false,
-                                  builder: (dlgCtx) => AlertDialog(
-                                    key: const ValueKey<String>(
-                                      'mommy-explicit-age-dialog',
-                                    ),
-                                    icon: const Icon(
-                                      Icons.warning_amber_rounded,
-                                      color: Color(0xFFE11D48),
-                                      size: 32,
-                                    ),
-                                    title: const Text(
-                                      '18+ Korhatáros figyelmeztetés',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w900,
-                                      ),
-                                    ),
-                                    content: const Text(
-                                      'Az "Explicit mommy (18+)" mód kifejezetten felnőtt, 18 év feletti felhasználóknak szól. Bátrabb, szigorúan domináns, pikáns és büntető szerepjáték-hangnemet használ az üdvözlésekben, jegyreakciókban, hiányzás-figyelmeztetésekben és értesítésekben.\n\n18 év alatti felhasználók számára ez a mód szigorúan nem ajánlott és korlátozott. Megerősíted, hogy elmúltál 18 éves?',
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        key: const ValueKey<String>(
-                                          'mommy-explicit-age-cancel',
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Alap',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13,
                                         ),
-                                        onPressed: () =>
-                                            Navigator.of(dlgCtx).pop(false),
-                                        child: const Text('Mégse'),
                                       ),
-                                      FilledButton(
-                                        key: const ValueKey<String>(
-                                          'mommy-explicit-age-confirm',
-                                        ),
-                                        style: FilledButton.styleFrom(
-                                          backgroundColor:
-                                              const Color(0xFFE11D48),
-                                          foregroundColor: Colors.white,
-                                        ),
-                                        onPressed: () =>
-                                            Navigator.of(dlgCtx).pop(true),
-                                        child: const Text(
-                                          'Elmúltam 18 éves',
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'Jelenlegi hangnem',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: scheme.onSurface
+                                              .withValues(alpha: 0.72),
                                         ),
                                       ),
                                     ],
                                   ),
-                                );
-                                if (confirmed == true && mounted) {
-                                  _update(
-                                    activePrefs.withDevMommyModeTier(
-                                      MommyModeTier.explicit,
-                                      ageConfirmed: true,
-                                    ),
-                                  );
-                                }
-                              },
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 180),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: activePrefs.devMommyModeTier ==
-                                          MommyModeTier.explicit
-                                      ? const Color(0xFFBE123C)
-                                          .withValues(alpha: 0.34)
-                                      : scheme.onSurface
-                                          .withValues(alpha: 0.06),
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: activePrefs.devMommyModeTier ==
-                                            MommyModeTier.explicit
-                                        ? const Color(0xFFFB7185)
-                                        : scheme.onSurface
-                                            .withValues(alpha: 0.14),
-                                    width: activePrefs.devMommyModeTier ==
-                                            MommyModeTier.explicit
-                                        ? 1.5
-                                        : 1.0,
-                                  ),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'Explicit mommy (18+)',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 12.5,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Szigorú, domináns 18+',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: scheme.onSurface
-                                            .withValues(alpha: 0.72),
-                                      ),
-                                    ),
-                                  ],
                                 ),
                               ),
                             ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: InkWell(
+                                key: const ValueKey<String>(
+                                  'dev-mommy-tier-explicit',
+                                ),
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: () async {
+                                  HapticFeedback.mediumImpact();
+                                  if (activePrefs.devMommyModeTier ==
+                                      MommyModeTier.explicit) {
+                                    return;
+                                  }
+                                  final confirmed = await showDialog<bool>(
+                                    context: context,
+                                    barrierDismissible: false,
+                                    builder: (dlgCtx) {
+                                      if (TintaLiquidGlassManager
+                                          .isRealGlassActive(activePrefs)) {
+                                        return KeyedSubtree(
+                                          key: const ValueKey<String>(
+                                            'mommy-explicit-age-dialog',
+                                          ),
+                                          child: RealGlassDialog(
+                                            prefs: activePrefs,
+                                            title: const Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.warning_amber_rounded,
+                                                  color: Color(0xFFE11D48),
+                                                  size: 32,
+                                                ),
+                                                SizedBox(height: 10),
+                                                Text(
+                                                  '18+ Korhatáros figyelmeztetés',
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.w900,
+                                                  ),
+                                                  textAlign: TextAlign.center,
+                                                ),
+                                              ],
+                                            ),
+                                            content: const Text(
+                                              'Az "Explicit mommy (18+)" mód kifejezetten felnőtt, 18 év feletti felhasználóknak szól. Bátrabb, szigorúan domináns, pikáns és büntető szerepjáték-hangnemet használ az üdvözlésekben, jegyreakciókban, hiányzás-figyelmeztetésekben és értesítésekben.\n\n18 év alatti felhasználók számára ez a mód szigorúan nem ajánlott és korlátozott. Megerősíted, hogy elmúltál 18 éves?',
+                                            ),
+                                            actions: [
+                                              RealGlassActionButton(
+                                                buttonKey:
+                                                    const ValueKey<String>(
+                                                  'mommy-explicit-age-cancel',
+                                                ),
+                                                prefs: activePrefs,
+                                                borderRadius: 999,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 14,
+                                                  vertical: 8,
+                                                ),
+                                                onTap: () => Navigator.of(dlgCtx)
+                                                    .pop(false),
+                                                fallback:
+                                                    const SizedBox.shrink(),
+                                                child: Text(
+                                                  'Mégse',
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Theme.of(dlgCtx)
+                                                        .colorScheme
+                                                        .onSurface,
+                                                  ),
+                                                ),
+                                              ),
+                                              RealGlassActionButton(
+                                                buttonKey:
+                                                    const ValueKey<String>(
+                                                  'mommy-explicit-age-confirm',
+                                                ),
+                                                prefs: activePrefs,
+                                                borderRadius: 999,
+                                                tintColor:
+                                                    const Color(0xFFE11D48),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 16,
+                                                  vertical: 9,
+                                                ),
+                                                onTap: () => Navigator.of(dlgCtx)
+                                                    .pop(true),
+                                                fallback:
+                                                    const SizedBox.shrink(),
+                                                child: const Text(
+                                                  'Elmúltam 18 éves',
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.w800,
+                                                    color: Color(0xFFE11D48),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                            fallback: const SizedBox.shrink(),
+                                          ),
+                                        );
+                                      }
+                                      return AlertDialog(
+                                        key: const ValueKey<String>(
+                                          'mommy-explicit-age-dialog',
+                                        ),
+                                        icon: const Icon(
+                                          Icons.warning_amber_rounded,
+                                          color: Color(0xFFE11D48),
+                                          size: 32,
+                                        ),
+                                        title: const Text(
+                                          '18+ Korhatáros figyelmeztetés',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                        content: const Text(
+                                          'Az "Explicit mommy (18+)" mód kifejezetten felnőtt, 18 év feletti felhasználóknak szól. Bátrabb, szigorúan domináns, pikáns és büntető szerepjáték-hangnemet használ az üdvözlésekben, jegyreakciókban, hiányzás-figyelmeztetésekben és értesítésekben.\n\n18 év alatti felhasználók számára ez a mód szigorúan nem ajánlott és korlátozott. Megerősíted, hogy elmúltál 18 éves?',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            key: const ValueKey<String>(
+                                              'mommy-explicit-age-cancel',
+                                            ),
+                                            onPressed: () =>
+                                                Navigator.of(dlgCtx).pop(false),
+                                            child: const Text('Mégse'),
+                                          ),
+                                          FilledButton(
+                                            key: const ValueKey<String>(
+                                              'mommy-explicit-age-confirm',
+                                            ),
+                                            style: FilledButton.styleFrom(
+                                              backgroundColor:
+                                                  const Color(0xFFE11D48),
+                                              foregroundColor: Colors.white,
+                                            ),
+                                            onPressed: () =>
+                                                Navigator.of(dlgCtx).pop(true),
+                                            child: const Text(
+                                              'Elmúltam 18 éves',
+                                            ),
+                                          ),
+                                        ],
+                                      );
+                                    },
+                                  );
+                                  if (confirmed == true && mounted) {
+                                    _update(
+                                      activePrefs.withDevMommyModeTier(
+                                        MommyModeTier.explicit,
+                                        ageConfirmed: true,
+                                      ),
+                                    );
+                                  }
+                                },
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: activePrefs.devMommyModeTier ==
+                                            MommyModeTier.explicit
+                                        ? const Color(0xFFBE123C)
+                                            .withValues(alpha: 0.34)
+                                        : scheme.onSurface
+                                            .withValues(alpha: 0.06),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: activePrefs.devMommyModeTier ==
+                                              MommyModeTier.explicit
+                                          ? const Color(0xFFFB7185)
+                                          : scheme.onSurface
+                                              .withValues(alpha: 0.14),
+                                      width: activePrefs.devMommyModeTier ==
+                                              MommyModeTier.explicit
+                                          ? 1.5
+                                          : 1.0,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Explicit mommy (18+)',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 12.5,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'Szigorú, domináns 18+',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: scheme.onSurface
+                                              .withValues(alpha: 0.72),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      RealGlassActionButton(
+                        buttonKey: const ValueKey<String>('dev-mommy-lock-btn'),
+                        prefs: activePrefs,
+                        expandWidth: true,
+                        borderRadius: 14,
+                        tintColor: const Color(0xFFE11D48),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 9,
+                        ),
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          _update(activePrefs.withMommyModeUnlocked(false));
+                          unawaited(
+                            TokenStorageService.saveMommyModeUnlocked(false),
+                          );
+                          TintaToast.info(context, 'Speciális mód zárolva');
+                        },
+                        fallback: OutlinedButton.icon(
+                          key: const ValueKey<String>('dev-mommy-lock-btn'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFE11D48),
+                            side: BorderSide(
+                              color: const Color(0xFFE11D48)
+                                  .withValues(alpha: 0.45),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
                           ),
-                        ],
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            _update(activePrefs.withMommyModeUnlocked(false));
+                            unawaited(
+                              TokenStorageService.saveMommyModeUnlocked(false),
+                            );
+                            TintaToast.info(context, 'Speciális mód zárolva');
+                          },
+                          icon: const Icon(Icons.lock_rounded, size: 17),
+                          label: const Text(
+                            'Zárolás',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.lock_rounded,
+                              size: 17,
+                              color: Color(0xFFE11D48),
+                            ),
+                            SizedBox(width: 8),
+                            Text(
+                              'Zárolás',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFE11D48),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
             if (!isIOSPlatform) ...[
               const SizedBox(height: 10),
               Material(
@@ -1765,9 +2592,17 @@ class _DeveloperAppearanceSubPageState
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        FilledButton.icon(
-                          key: const ValueKey<String>('dev-custom-skin-apply'),
-                          onPressed: () {
+                        RealGlassActionButton(
+                          buttonKey:
+                              const ValueKey<String>('dev-custom-skin-apply'),
+                          prefs: activePrefs,
+                          borderRadius: 16,
+                          tintColor: scheme.primary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          onTap: () {
                             HapticFeedback.lightImpact();
                             _update(
                               activePrefs.withCustomSkin(
@@ -1780,17 +2615,59 @@ class _DeveloperAppearanceSubPageState
                               'Egyéni CSS Skin alkalmazva',
                             );
                           },
-                          icon: const Icon(Icons.check_rounded, size: 17),
-                          label: Text(
-                            uwuLabel(
-                              'Alkalmaz',
-                              enabled: activePrefs.uwuModeEnabled,
+                          fallback: FilledButton.icon(
+                            key:
+                                const ValueKey<String>('dev-custom-skin-apply'),
+                            onPressed: () {
+                              HapticFeedback.lightImpact();
+                              _update(
+                                activePrefs.withCustomSkin(
+                                  enabled: true,
+                                  css: _cssSkinController.text,
+                                ),
+                              );
+                              TintaToast.success(
+                                context,
+                                'Egyéni CSS Skin alkalmazva',
+                              );
+                            },
+                            icon: const Icon(Icons.check_rounded, size: 17),
+                            label: Text(
+                              uwuLabel(
+                                'Alkalmaz',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
                             ),
                           ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.check_rounded,
+                                  size: 17, color: scheme.primary),
+                              const SizedBox(width: 6),
+                              Text(
+                                uwuLabel(
+                                  'Alkalmaz',
+                                  enabled: activePrefs.uwuModeEnabled,
+                                ),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        OutlinedButton.icon(
-                          key: const ValueKey<String>('dev-custom-skin-reset'),
-                          onPressed: () {
+                        RealGlassActionButton(
+                          buttonKey:
+                              const ValueKey<String>('dev-custom-skin-reset'),
+                          prefs: activePrefs,
+                          borderRadius: 16,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          onTap: () {
                             HapticFeedback.lightImpact();
                             _cssSkinController.text =
                                 CustomSkinConfig.defaultTemplateCss;
@@ -1805,16 +2682,60 @@ class _DeveloperAppearanceSubPageState
                               'Egyéni CSS Skin alaphelyzetbe állítva',
                             );
                           },
-                          icon: const Icon(Icons.restart_alt_rounded, size: 17),
-                          label: Text(
-                            uwuLabel(
-                              'Alaphelyzet',
-                              enabled: activePrefs.uwuModeEnabled,
+                          fallback: OutlinedButton.icon(
+                            key:
+                                const ValueKey<String>('dev-custom-skin-reset'),
+                            onPressed: () {
+                              HapticFeedback.lightImpact();
+                              _cssSkinController.text =
+                                  CustomSkinConfig.defaultTemplateCss;
+                              _update(
+                                activePrefs.withCustomSkin(
+                                  enabled: false,
+                                  css: CustomSkinConfig.defaultTemplateCss,
+                                ),
+                              );
+                              TintaToast.info(
+                                context,
+                                'Egyéni CSS Skin alaphelyzetbe állítva',
+                              );
+                            },
+                            icon:
+                                const Icon(Icons.restart_alt_rounded, size: 17),
+                            label: Text(
+                              uwuLabel(
+                                'Alaphelyzet',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
                             ),
                           ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.restart_alt_rounded,
+                                  size: 17, color: scheme.primary),
+                              const SizedBox(width: 6),
+                              Text(
+                                uwuLabel(
+                                  'Alaphelyzet',
+                                  enabled: activePrefs.uwuModeEnabled,
+                                ),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        TextButton.icon(
-                          onPressed: () async {
+                        RealGlassActionButton(
+                          prefs: activePrefs,
+                          borderRadius: 16,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                          onTap: () async {
                             try {
                               await Clipboard.setData(
                                 ClipboardData(text: _cssSkinController.text),
@@ -1823,31 +2744,103 @@ class _DeveloperAppearanceSubPageState
                               TintaToast.info(context, 'CSS vágólapra másolva');
                             } catch (_) {}
                           },
-                          icon: const Icon(Icons.copy_rounded, size: 16),
-                          label: Text(
-                            uwuLabel(
-                              'Másolás',
-                              enabled: activePrefs.uwuModeEnabled,
+                          fallback: TextButton.icon(
+                            onPressed: () async {
+                              try {
+                                await Clipboard.setData(
+                                  ClipboardData(text: _cssSkinController.text),
+                                );
+                                if (!context.mounted) return;
+                                TintaToast.info(
+                                    context, 'CSS vágólapra másolva');
+                              } catch (_) {}
+                            },
+                            icon: const Icon(Icons.copy_rounded, size: 16),
+                            label: Text(
+                              uwuLabel(
+                                'Másolás',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
                             ),
                           ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.copy_rounded,
+                                  size: 16, color: scheme.primary),
+                              const SizedBox(width: 6),
+                              Text(
+                                uwuLabel(
+                                  'Másolás',
+                                  enabled: activePrefs.uwuModeEnabled,
+                                ),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        TextButton.icon(
-                          onPressed: () async {
+                        RealGlassActionButton(
+                          prefs: activePrefs,
+                          borderRadius: 16,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                          onTap: () async {
                             try {
-                              final clip = await Clipboard.getData('text/plain');
+                              final clip =
+                                  await Clipboard.getData('text/plain');
                               if (!mounted || !context.mounted) return;
                               final pasted = clip?.text;
-                              if (pasted == null || pasted.trim().isEmpty) return;
+                              if (pasted == null || pasted.trim().isEmpty) {
+                                return;
+                              }
                               _cssSkinController.text = pasted;
                               TintaToast.info(context, 'CSS beillesztve');
                             } catch (_) {}
                           },
-                          icon: const Icon(Icons.paste_rounded, size: 16),
-                          label: Text(
-                            uwuLabel(
-                              'Beillesztés',
-                              enabled: activePrefs.uwuModeEnabled,
+                          fallback: TextButton.icon(
+                            onPressed: () async {
+                              try {
+                                final clip =
+                                    await Clipboard.getData('text/plain');
+                                if (!mounted || !context.mounted) return;
+                                final pasted = clip?.text;
+                                if (pasted == null || pasted.trim().isEmpty) {
+                                  return;
+                                }
+                                _cssSkinController.text = pasted;
+                                TintaToast.info(context, 'CSS beillesztve');
+                              } catch (_) {}
+                            },
+                            icon: const Icon(Icons.paste_rounded, size: 16),
+                            label: Text(
+                              uwuLabel(
+                                'Beillesztés',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
                             ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.paste_rounded,
+                                  size: 16, color: scheme.primary),
+                              const SizedBox(width: 6),
+                              Text(
+                                uwuLabel(
+                                  'Beillesztés',
+                                  enabled: activePrefs.uwuModeEnabled,
+                                ),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -2047,8 +3040,16 @@ class _DeveloperDemoModeSubPageState extends State<DeveloperDemoModeSubPage> {
                     '4 számonkérés • 4 házi • 2 igazolt mulasztás • 3 üzenet',
                   ),
                   const SizedBox(height: 14),
-                  FilledButton.tonalIcon(
-                    onPressed: () {
+                  RealGlassActionButton(
+                    prefs: activePrefs,
+                    expandWidth: true,
+                    borderRadius: 16,
+                    tintColor: scheme.primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    onTap: () {
                       HapticFeedback.lightImpact();
                       DemoDataService.instance.regenerateNow();
                       TintaToast.success(
@@ -2056,15 +3057,67 @@ class _DeveloperDemoModeSubPageState extends State<DeveloperDemoModeSubPage> {
                         'Demó órarend és időzítések frissítve a jelenlegi időhöz',
                       );
                     },
-                    icon: const Icon(Icons.refresh_rounded, size: 18),
-                    label: const Text('Demó időzítések újragenerálása (Most)'),
+                    fallback: FilledButton.tonalIcon(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        DemoDataService.instance.regenerateNow();
+                        TintaToast.success(
+                          context,
+                          'Demó órarend és időzítések frissítve a jelenlegi időhöz',
+                        );
+                      },
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Demó időzítések újragenerálása (Most)'),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.refresh_rounded,
+                            size: 18, color: scheme.primary),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Demó időzítések újragenerálása (Most)',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   if (isDemo) ...[
                     const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: () => _toggleDemo(context, activePrefs, false),
-                      icon: const Icon(Icons.restore_rounded, size: 18),
-                      label: const Text('Valós munkamenetre visszaállás'),
+                    RealGlassActionButton(
+                      prefs: activePrefs,
+                      expandWidth: true,
+                      borderRadius: 16,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      onTap: () => _toggleDemo(context, activePrefs, false),
+                      fallback: OutlinedButton.icon(
+                        onPressed: () => _toggleDemo(context, activePrefs, false),
+                        icon: const Icon(Icons.restore_rounded, size: 18),
+                        label: const Text('Valós munkamenetre visszaállás'),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.restore_rounded,
+                              size: 18, color: scheme.primary),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Valós munkamenetre visszaállás',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ],
@@ -2321,38 +3374,109 @@ class _DeveloperAuthNetworkSubPageState
                 const _DevInfoRow('IdP végpont', KretaAuthConfig.tokenEndpoint),
                 const _DevInfoRow('Kliens azonosító', KretaAuthConfig.clientIdIos),
                 const SizedBox(height: 14),
-                FilledButton.tonalIcon(
-                  onPressed: _testingRefresh ? null : _testTokenRefresh,
-                  icon: _testingRefresh
-                      ? const SizedBox(
+                RealGlassActionButton(
+                  prefs: activePrefs,
+                  expandWidth: true,
+                  borderRadius: 16,
+                  tintColor: scheme.primary,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  onTap: _testingRefresh ? null : _testTokenRefresh,
+                  fallback: FilledButton.tonalIcon(
+                    onPressed: _testingRefresh ? null : _testTokenRefresh,
+                    icon: _testingRefresh
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.key_rounded, size: 18),
+                    label: Text(
+                      uwuLabel(
+                        'Token frissítés tesztelése',
+                        enabled: activePrefs.uwuModeEnabled,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_testingRefresh)
+                        const SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.key_rounded, size: 18),
-                  label: Text(
-                    uwuLabel(
-                      'Token frissítés tesztelése',
-                      enabled: activePrefs.uwuModeEnabled,
-                    ),
+                      else
+                        Icon(Icons.key_rounded,
+                            size: 18, color: scheme.primary),
+                      const SizedBox(width: 8),
+                      Text(
+                        uwuLabel(
+                          'Token frissítés tesztelése',
+                          enabled: activePrefs.uwuModeEnabled,
+                        ),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed:
-                      _testingSync ? null : () => _testApiSync(activePrefs),
-                  icon: _testingSync
-                      ? const SizedBox(
+                RealGlassActionButton(
+                  prefs: activePrefs,
+                  expandWidth: true,
+                  borderRadius: 16,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  onTap: _testingSync ? null : () => _testApiSync(activePrefs),
+                  fallback: OutlinedButton.icon(
+                    onPressed:
+                        _testingSync ? null : () => _testApiSync(activePrefs),
+                    icon: _testingSync
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.network_check_rounded, size: 18),
+                    label: Text(
+                      uwuLabel(
+                        'API szinkron diagnosztika',
+                        enabled: activePrefs.uwuModeEnabled,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_testingSync)
+                        const SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.network_check_rounded, size: 18),
-                  label: Text(
-                    uwuLabel(
-                      'API szinkron diagnosztika',
-                      enabled: activePrefs.uwuModeEnabled,
-                    ),
+                      else
+                        Icon(Icons.network_check_rounded,
+                            size: 18, color: scheme.primary),
+                      const SizedBox(width: 8),
+                      Text(
+                        uwuLabel(
+                          'API szinkron diagnosztika',
+                          enabled: activePrefs.uwuModeEnabled,
+                        ),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 if (_diagResult != null) ...[
@@ -2436,8 +3560,14 @@ class _DeveloperAuthNetworkSubPageState
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      OutlinedButton.icon(
-                        onPressed: () async {
+                      RealGlassActionButton(
+                        prefs: activePrefs,
+                        borderRadius: 16,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        onTap: () async {
                           final entry = _lastLogoutReason;
                           if (entry == null) return;
                           await Clipboard.setData(
@@ -2449,26 +3579,90 @@ class _DeveloperAuthNetworkSubPageState
                             'Kijelentkezési napló vágólapra másolva',
                           );
                         },
-                        icon: const Icon(Icons.copy_rounded, size: 16),
-                        label: Text(
-                          uwuLabel(
-                            'Másolás',
-                            enabled: activePrefs.uwuModeEnabled,
+                        fallback: OutlinedButton.icon(
+                          onPressed: () async {
+                            final entry = _lastLogoutReason;
+                            if (entry == null) return;
+                            await Clipboard.setData(
+                              ClipboardData(text: entry.toDiagnosticSummary()),
+                            );
+                            if (!context.mounted) return;
+                            TintaToast.info(
+                              context,
+                              'Kijelentkezési napló vágólapra másolva',
+                            );
+                          },
+                          icon: const Icon(Icons.copy_rounded, size: 16),
+                          label: Text(
+                            uwuLabel(
+                              'Másolás',
+                              enabled: activePrefs.uwuModeEnabled,
+                            ),
                           ),
                         ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.copy_rounded,
+                                size: 16, color: scheme.primary),
+                            const SizedBox(width: 6),
+                            Text(
+                              uwuLabel(
+                                'Másolás',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      TextButton.icon(
-                        onPressed: () async {
+                      RealGlassActionButton(
+                        prefs: activePrefs,
+                        borderRadius: 16,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        onTap: () async {
                           await TokenStorageService.clearLastLogoutReason();
                           if (!mounted) return;
                           setState(() => _lastLogoutReason = null);
                         },
-                        icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                        label: Text(
-                          uwuLabel(
-                            'Napló törlése',
-                            enabled: activePrefs.uwuModeEnabled,
+                        fallback: TextButton.icon(
+                          onPressed: () async {
+                            await TokenStorageService.clearLastLogoutReason();
+                            if (!mounted) return;
+                            setState(() => _lastLogoutReason = null);
+                          },
+                          icon:
+                              const Icon(Icons.delete_outline_rounded, size: 16),
+                          label: Text(
+                            uwuLabel(
+                              'Napló törlése',
+                              enabled: activePrefs.uwuModeEnabled,
+                            ),
                           ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.delete_outline_rounded,
+                                size: 16, color: scheme.error),
+                            const SizedBox(width: 6),
+                            Text(
+                              uwuLabel(
+                                'Napló törlése',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -2542,9 +3736,16 @@ class _DeveloperAuthNetworkSubPageState
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      OutlinedButton.icon(
-                        key: const ValueKey<String>('dev-auth-timeline-copy'),
-                        onPressed: () async {
+                      RealGlassActionButton(
+                        buttonKey:
+                            const ValueKey<String>('dev-auth-timeline-copy'),
+                        prefs: activePrefs,
+                        borderRadius: 16,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        onTap: () async {
                           try {
                             final formatted =
                                 TokenStorageService.formatAuthEventTimeline(
@@ -2560,26 +3761,95 @@ class _DeveloperAuthNetworkSubPageState
                             );
                           } catch (_) {}
                         },
-                        icon: const Icon(Icons.copy_rounded, size: 16),
-                        label: Text(
-                          uwuLabel(
-                            'Másolás',
-                            enabled: activePrefs.uwuModeEnabled,
+                        fallback: OutlinedButton.icon(
+                          key: const ValueKey<String>('dev-auth-timeline-copy'),
+                          onPressed: () async {
+                            try {
+                              final formatted =
+                                  TokenStorageService.formatAuthEventTimeline(
+                                _authTimeline,
+                              );
+                              await Clipboard.setData(
+                                ClipboardData(text: formatted),
+                              );
+                              if (!context.mounted) return;
+                              TintaToast.info(
+                                context,
+                                'Hitelesítési eseménynapló vágólapra másolva',
+                              );
+                            } catch (_) {}
+                          },
+                          icon: const Icon(Icons.copy_rounded, size: 16),
+                          label: Text(
+                            uwuLabel(
+                              'Másolás',
+                              enabled: activePrefs.uwuModeEnabled,
+                            ),
                           ),
                         ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.copy_rounded,
+                                size: 16, color: scheme.primary),
+                            const SizedBox(width: 6),
+                            Text(
+                              uwuLabel(
+                                'Másolás',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      TextButton.icon(
-                        onPressed: () async {
+                      RealGlassActionButton(
+                        prefs: activePrefs,
+                        borderRadius: 16,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        onTap: () async {
                           await TokenStorageService.clearAuthEventTimeline();
                           if (!mounted) return;
                           setState(() => _authTimeline = const []);
                         },
-                        icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                        label: Text(
-                          uwuLabel(
-                            'Napló törlése',
-                            enabled: activePrefs.uwuModeEnabled,
+                        fallback: TextButton.icon(
+                          onPressed: () async {
+                            await TokenStorageService.clearAuthEventTimeline();
+                            if (!mounted) return;
+                            setState(() => _authTimeline = const []);
+                          },
+                          icon:
+                              const Icon(Icons.delete_outline_rounded, size: 16),
+                          label: Text(
+                            uwuLabel(
+                              'Napló törlése',
+                              enabled: activePrefs.uwuModeEnabled,
+                            ),
                           ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.delete_outline_rounded,
+                                size: 16, color: scheme.error),
+                            const SizedBox(width: 6),
+                            Text(
+                              uwuLabel(
+                                'Napló törlése',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -2788,24 +4058,71 @@ class _DeveloperIntegrationsSubPageState
                   Row(
                     children: [
                       Expanded(
-                        child: FilledButton.tonalIcon(
-                          onPressed: _syncing
+                        child: RealGlassActionButton(
+                          prefs: activePrefs,
+                          expandWidth: true,
+                          borderRadius: 16,
+                          tintColor: Theme.of(context).colorScheme.primary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 11,
+                          ),
+                          onTap: _syncing
                               ? null
                               : () => _manualWearSync(activePrefs),
-                          icon: _syncing
-                              ? const SizedBox(
+                          fallback: FilledButton.tonalIcon(
+                            onPressed: _syncing
+                                ? null
+                                : () => _manualWearSync(activePrefs),
+                            icon: _syncing
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.watch_rounded, size: 18),
+                            label: Text(
+                              uwuLabel(
+                                'Manuális óra szinkron',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (_syncing)
+                                const SizedBox(
                                   width: 16,
                                   height: 16,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Icon(Icons.watch_rounded, size: 18),
-                          label: Text(
-                            uwuLabel(
-                              'Manuális óra szinkron',
-                              enabled: activePrefs.uwuModeEnabled,
-                            ),
+                              else
+                                Icon(Icons.watch_rounded,
+                                    size: 18,
+                                    color:
+                                        Theme.of(context).colorScheme.primary),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  uwuLabel(
+                                    'Manuális óra szinkron',
+                                    enabled: activePrefs.uwuModeEnabled,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -2857,19 +4174,58 @@ class _DeveloperIntegrationsSubPageState
                   ),
                   if (isAndroidPlatform) ...[
                     const SizedBox(height: 12),
-                    FilledButton.tonalIcon(
-                      onPressed: () {
+                    RealGlassActionButton(
+                      prefs: activePrefs,
+                      expandWidth: true,
+                      borderRadius: 16,
+                      tintColor: Theme.of(context).colorScheme.primary,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      onTap: () {
                         HapticFeedback.lightImpact();
                         unawaited(
                           MenetrendService.openInMenetrendGo(prefs: activePrefs),
                         );
                       },
-                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      label: Text(
-                        uwuLabel(
-                          'MenetrendGO mélyhivatkozás teszt',
-                          enabled: activePrefs.uwuModeEnabled,
+                      fallback: FilledButton.tonalIcon(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          unawaited(
+                            MenetrendService.openInMenetrendGo(
+                                prefs: activePrefs),
+                          );
+                        },
+                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                        label: Text(
+                          uwuLabel(
+                            'MenetrendGO mélyhivatkozás teszt',
+                            enabled: activePrefs.uwuModeEnabled,
+                          ),
                         ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.open_in_new_rounded,
+                              size: 18,
+                              color: Theme.of(context).colorScheme.primary),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              uwuLabel(
+                                'MenetrendGO mélyhivatkozás teszt',
+                                enabled: activePrefs.uwuModeEnabled,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: Theme.of(context).colorScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -3113,39 +4469,120 @@ class _DeveloperSystemCacheSubPageState
                   ),
                 ),
                 const SizedBox(height: 12),
-                FilledButton.tonalIcon(
-                  onPressed: _clearingCache ? null : _clearDashboardCache,
-                  icon: _clearingCache
-                      ? const SizedBox(
+                RealGlassActionButton(
+                  prefs: activePrefs,
+                  expandWidth: true,
+                  borderRadius: 16,
+                  tintColor: Theme.of(context).colorScheme.primary,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  onTap: _clearingCache ? null : _clearDashboardCache,
+                  fallback: FilledButton.tonalIcon(
+                    onPressed: _clearingCache ? null : _clearDashboardCache,
+                    icon: _clearingCache
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.cleaning_services_rounded, size: 18),
+                    label: Text(
+                      uwuLabel(
+                        'Helyi dashboard cache törlése',
+                        enabled: activePrefs.uwuModeEnabled,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_clearingCache)
+                        const SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.cleaning_services_rounded, size: 18),
-                  label: Text(
-                    uwuLabel(
-                      'Helyi dashboard cache törlése',
-                      enabled: activePrefs.uwuModeEnabled,
-                    ),
+                      else
+                        Icon(Icons.cleaning_services_rounded,
+                            size: 18,
+                            color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          uwuLabel(
+                            'Helyi dashboard cache törlése',
+                            enabled: activePrefs.uwuModeEnabled,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _resettingGlow
+                RealGlassActionButton(
+                  prefs: activePrefs,
+                  expandWidth: true,
+                  borderRadius: 16,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  onTap: _resettingGlow
                       ? null
                       : () => _resetGradeGlowBaseline(activePrefs),
-                  icon: _resettingGlow
-                      ? const SizedBox(
+                  fallback: OutlinedButton.icon(
+                    onPressed: _resettingGlow
+                        ? null
+                        : () => _resetGradeGlowBaseline(activePrefs),
+                    icon: _resettingGlow
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.auto_awesome_rounded, size: 18),
+                    label: Text(
+                      uwuLabel(
+                        'Új jegy ragyogás alaphelyzetbe állítása',
+                        enabled: activePrefs.uwuModeEnabled,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_resettingGlow)
+                        const SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.auto_awesome_rounded, size: 18),
-                  label: Text(
-                    uwuLabel(
-                      'Új jegy ragyogás alaphelyzetbe állítása',
-                      enabled: activePrefs.uwuModeEnabled,
-                    ),
+                      else
+                        Icon(Icons.auto_awesome_rounded,
+                            size: 18,
+                            color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          uwuLabel(
+                            'Új jegy ragyogás alaphelyzetbe állítása',
+                            enabled: activePrefs.uwuModeEnabled,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],

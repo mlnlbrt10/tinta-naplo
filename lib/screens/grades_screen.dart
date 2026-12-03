@@ -21,6 +21,7 @@ import '../widgets/edge_fade_horizontal_scroll.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/grade_charts.dart';
+import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/subject_icon.dart';
 import '../widgets/tinta_pull_to_refresh.dart';
@@ -1458,7 +1459,7 @@ class _GradesScreenState extends State<GradesScreen>
         padding: EdgeInsets.only(
           bottom: min.enabled ? 68 : (isIOSPlatform ? 78 : 84),
         ),
-        child: isRealGlass
+        child: (isRealGlass || TintaLiquidGlassManager.isRealGlassActive(widget.prefs))
             ? Tooltip(
                 message: uwuLabel(
                   'Átlagszámoló',
@@ -1767,6 +1768,8 @@ class _GradesScreenState extends State<GradesScreen>
           ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
           : const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
       liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
+      realGlassStyle: RealGlassBarStyle.borderlessLens,
+      realGlassSegmentHorizontalPadding: 8.0,
       selectedIndex: selectedIdx < 0 ? 0 : selectedIdx,
       items: [
         for (final mode in SubjectSortMode.values)
@@ -2032,14 +2035,45 @@ class _GradesScreenState extends State<GradesScreen>
                       ),
                     ),
                     if (_overallGhostGrades.isNotEmpty)
-                      TextButton.icon(
-                        onPressed: _clearOverallGhostGrades,
-                        icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                        label: Text(
-                          uwuLabel(
-                            'Törlés',
-                            enabled: widget.prefs.uwuModeEnabled,
+                      RealGlassActionButton(
+                        prefs: widget.prefs,
+                        onTap: _clearOverallGhostGrades,
+                        borderRadius: 999,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        tintColor: scheme.primary.withValues(alpha: 0.16),
+                        fallback: TextButton.icon(
+                          onPressed: _clearOverallGhostGrades,
+                          icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                          label: Text(
+                            uwuLabel(
+                              'Törlés',
+                              enabled: widget.prefs.uwuModeEnabled,
+                            ),
                           ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.restart_alt_rounded,
+                              size: 16,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              uwuLabel(
+                                'Törlés',
+                                enabled: widget.prefs.uwuModeEnabled,
+                              ),
+                              style: TextStyle(
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                   ],
@@ -2074,16 +2108,23 @@ class _GradesScreenState extends State<GradesScreen>
               ),
               ...[50, 100, 200].map((w) {
                 final selected = _selectedGhostWeight == w;
-                return TactileBounce(
+                return RealGlassChip(
+                  prefs: widget.prefs,
+                  selected: selected,
+                  accentColor: scheme.primary,
                   onTap: () => setState(() => _selectedGhostWeight = w),
-                  child: ChoiceChip(
-                    label: Text('$w%'),
-                    selected: selected,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(22),
+                  label: Text('$w%'),
+                  fallback: TactileBounce(
+                    onTap: () => setState(() => _selectedGhostWeight = w),
+                    child: ChoiceChip(
+                      label: Text('$w%'),
+                      selected: selected,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      onSelected: (_) =>
+                          setState(() => _selectedGhostWeight = w),
                     ),
-                    onSelected: (_) =>
-                        setState(() => _selectedGhostWeight = w),
                   ),
                 );
               }),
@@ -2094,12 +2135,13 @@ class _GradesScreenState extends State<GradesScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Slider(
+                LiquidGlassSlider(
+                  prefs: widget.prefs,
                   value: _selectedGhostWeight.toDouble(),
                   min: 25,
                   max: 300,
                   divisions: 11,
-                  label: '$_selectedGhostWeight%',
+                  activeColor: scheme.primary,
                   onChanged: (v) =>
                       setState(() => _selectedGhostWeight = v.round()),
                 ),
@@ -2108,22 +2150,48 @@ class _GradesScreenState extends State<GradesScreen>
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [1, 2, 3, 4, 5].map((val) {
                     final color = OledTheme.gradeColor(val, widget.prefs);
+                    final isDark = theme.brightness == Brightness.dark;
                     return Expanded(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: TactileBounce(
+                        child: RealGlassActionButton(
+                          prefs: widget.prefs,
                           onTap: () => _addOverallGhostGrade(val),
-                          child: Container(
-                            height: 46,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: color,
-                              borderRadius: BorderRadius.circular(22),
+                          height: 46,
+                          borderRadius: 22,
+                          padding: EdgeInsets.zero,
+                          tintColor: color.withValues(
+                            alpha: isDark ? 0.36 : 0.42,
+                          ),
+                          expandWidth: true,
+                          fallback: TactileBounce(
+                            onTap: () => _addOverallGhostGrade(val),
+                            child: Container(
+                              height: 46,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: color,
+                                borderRadius: BorderRadius.circular(22),
+                              ),
+                              child: Text(
+                                '+$val',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
                             ),
+                          ),
+                          child: Center(
                             child: Text(
                               '+$val',
                               style: theme.textTheme.titleMedium?.copyWith(
-                                color: Colors.white,
+                                color: isDark
+                                    ? Colors.white
+                                    : OledTheme.semanticForeground(
+                                        color,
+                                        theme.brightness,
+                                      ),
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
@@ -2144,17 +2212,32 @@ class _GradesScreenState extends State<GradesScreen>
               children: List.generate(_overallGhostGrades.length, (idx) {
                 final g = _overallGhostGrades[idx];
                 final color = OledTheme.gradeColor(g.value, widget.prefs);
-                return InputChip(
-                  backgroundColor: color.withValues(alpha: 0.22),
-                  side: BorderSide(color: color),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(22),
-                  ),
+                return RealGlassChip(
+                  prefs: widget.prefs,
+                  accentColor: color,
+                  onDeleted: () => _removeOverallGhostGrade(idx),
                   label: Text(
                     '${g.value} (${g.weightPercentage}%)',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: OledTheme.semanticForeground(
+                        color,
+                        theme.brightness,
+                      ),
+                    ),
                   ),
-                  onDeleted: () => _removeOverallGhostGrade(idx),
+                  fallback: InputChip(
+                    backgroundColor: color.withValues(alpha: 0.22),
+                    side: BorderSide(color: color),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    label: Text(
+                      '${g.value} (${g.weightPercentage}%)',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    onDeleted: () => _removeOverallGhostGrade(idx),
+                  ),
                 );
               }),
             ),
@@ -2560,6 +2643,8 @@ class _ScholarshipAndBreakdownDialogState
       itemPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
       equalFlex: true,
       liquidGlassEnabled: liquidGlass,
+      realGlassStyle: RealGlassBarStyle.borderlessLens,
+      realGlassSegmentHorizontalPadding: 8.0,
       selectedIndex: selectedIdx,
       items: [
         for (final opt in options)
@@ -2598,31 +2683,63 @@ class _ScholarshipAndBreakdownDialogState
             duration: const Duration(milliseconds: 240),
             curve: Curves.easeOutCubic,
             alignment: Alignment.topCenter,
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              child: _basic
-                  ? Padding(
-                      key: const ValueKey<String>('scholarship-school-type-toggle'),
-                      padding: const EdgeInsets.only(top: 8),
-                      child: _buildSegmentedToggle<String>(
-                        theme: theme,
-                        scheme: scheme,
-                        selectedValue: _prefs.scholarshipSchoolType,
-                        options: const [
-                          (value: 'technikum', label: 'Technikum'),
-                          (value: 'szakkepzo', label: 'Szakképző'),
-                        ],
-                        onSelected: (schoolType) => _updateScholarshipPrefs(
-                          _prefs.withExtra('scholarshipSchoolType', schoolType),
+            child: TintaLiquidGlassManager.isRealGlassActive(_prefs)
+                ? (_basic
+                    ? Padding(
+                        key: const ValueKey<String>(
+                          'scholarship-school-type-toggle',
                         ),
-                      ),
-                    )
-                  : const SizedBox.shrink(
-                      key: ValueKey<String>('scholarship-no-school-type'),
-                    ),
-            ),
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _buildSegmentedToggle<String>(
+                          theme: theme,
+                          scheme: scheme,
+                          selectedValue: _prefs.scholarshipSchoolType,
+                          options: const [
+                            (value: 'technikum', label: 'Technikum'),
+                            (value: 'szakkepzo', label: 'Szakképző'),
+                          ],
+                          onSelected: (schoolType) => _updateScholarshipPrefs(
+                            _prefs.withExtra(
+                              'scholarshipSchoolType',
+                              schoolType,
+                            ),
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(
+                        key: ValueKey<String>('scholarship-no-school-type'),
+                      ))
+                : AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: _basic
+                        ? Padding(
+                            key: const ValueKey<String>(
+                              'scholarship-school-type-toggle',
+                            ),
+                            padding: const EdgeInsets.only(top: 8),
+                            child: _buildSegmentedToggle<String>(
+                              theme: theme,
+                              scheme: scheme,
+                              selectedValue: _prefs.scholarshipSchoolType,
+                              options: const [
+                                (value: 'technikum', label: 'Technikum'),
+                                (value: 'szakkepzo', label: 'Szakképző'),
+                              ],
+                              onSelected: (schoolType) =>
+                                  _updateScholarshipPrefs(
+                                _prefs.withExtra(
+                                  'scholarshipSchoolType',
+                                  schoolType,
+                                ),
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey<String>('scholarship-no-school-type'),
+                          ),
+                  ),
           ),
         ],
       ),
@@ -4015,28 +4132,55 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                               child: Padding(
                                 padding:
                                     const EdgeInsets.symmetric(horizontal: 2),
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(999),
+                                child: RealGlassActionButton(
+                                  prefs: _prefs,
                                   onTap: () =>
                                       setDialogState(() => draftValue = v),
-                                  child: Container(
-                                    height: 38,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: selected
-                                          ? c
-                                          : OledTheme.semanticBadgeBg(
-                                              c,
-                                              theme.brightness,
-                                            ),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: OledTheme.semanticBadgeBorder(
-                                          c,
-                                          theme.brightness,
+                                  height: 38,
+                                  borderRadius: 999,
+                                  padding: EdgeInsets.zero,
+                                  expandWidth: true,
+                                  tintColor: c.withValues(
+                                    alpha: selected ? 0.42 : 0.14,
+                                  ),
+                                  fallback: InkWell(
+                                    borderRadius: BorderRadius.circular(999),
+                                    onTap: () =>
+                                        setDialogState(() => draftValue = v),
+                                    child: Container(
+                                      height: 38,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? c
+                                            : OledTheme.semanticBadgeBg(
+                                                c,
+                                                theme.brightness,
+                                              ),
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        border: Border.all(
+                                          color: OledTheme.semanticBadgeBorder(
+                                            c,
+                                            theme.brightness,
+                                          ),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '$v',
+                                        style: TextStyle(
+                                          color: selected
+                                              ? Colors.white
+                                              : OledTheme.semanticForeground(
+                                                  c,
+                                                  theme.brightness,
+                                                ),
+                                          fontWeight: FontWeight.w800,
                                         ),
                                       ),
                                     ),
+                                  ),
+                                  child: Center(
                                     child: Text(
                                       '$v',
                                       style: TextStyle(
@@ -4071,24 +4215,48 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                               child: Padding(
                                 padding:
                                     const EdgeInsets.symmetric(horizontal: 3),
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(999),
+                                child: RealGlassActionButton(
+                                  prefs: _prefs,
                                   onTap: () =>
                                       setDialogState(() => draftWeight = w),
-                                  child: Container(
-                                    height: 36,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: selected
-                                          ? scheme.primary
-                                          : scheme.surfaceContainerHigh,
-                                      borderRadius: BorderRadius.circular(999),
+                                  height: 36,
+                                  borderRadius: 999,
+                                  padding: EdgeInsets.zero,
+                                  expandWidth: true,
+                                  tintColor: selected
+                                      ? scheme.primary.withValues(alpha: 0.36)
+                                      : null,
+                                  fallback: InkWell(
+                                    borderRadius: BorderRadius.circular(999),
+                                    onTap: () =>
+                                        setDialogState(() => draftWeight = w),
+                                    child: Container(
+                                      height: 36,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? scheme.primary
+                                            : scheme.surfaceContainerHigh,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        '$w%',
+                                        style: TextStyle(
+                                          color: selected
+                                              ? scheme.onPrimary
+                                              : scheme.onSurface,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
                                     ),
+                                  ),
+                                  child: Center(
                                     child: Text(
                                       '$w%',
                                       style: TextStyle(
                                         color: selected
-                                            ? scheme.onPrimary
+                                            ? scheme.primary
                                             : scheme.onSurface,
                                         fontWeight: FontWeight.w800,
                                       ),
@@ -4102,8 +4270,15 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                         const SizedBox(height: 20),
                         Row(
                           children: [
-                            TextButton.icon(
-                              onPressed: () {
+                            RealGlassActionButton(
+                              prefs: _prefs,
+                              borderRadius: 999,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              tintColor: scheme.error.withValues(alpha: 0.22),
+                              onTap: () {
                                 setState(() {
                                   if (index < _ghostGrades.length) {
                                     _ghostGrades.removeAt(index);
@@ -4111,26 +4286,89 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                 });
                                 Navigator.of(dialogCtx).pop();
                               },
-                              icon: Icon(
-                                Icons.delete_outline_rounded,
-                                size: 17,
-                                color: scheme.error,
+                              fallback: TextButton.icon(
+                                onPressed: () {
+                                  setState(() {
+                                    if (index < _ghostGrades.length) {
+                                      _ghostGrades.removeAt(index);
+                                    }
+                                  });
+                                  Navigator.of(dialogCtx).pop();
+                                },
+                                icon: Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 17,
+                                  color: scheme.error,
+                                ),
+                                label: Text(
+                                  uwuLabel(
+                                    'Törlés',
+                                    enabled: _prefs.uwuModeEnabled,
+                                  ),
+                                  style: TextStyle(color: scheme.error),
+                                ),
                               ),
-                              label: Text(
-                                uwuLabel('Törlés', enabled: _prefs.uwuModeEnabled),
-                                style: TextStyle(color: scheme.error),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 17,
+                                    color: scheme.error,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    uwuLabel(
+                                      'Törlés',
+                                      enabled: _prefs.uwuModeEnabled,
+                                    ),
+                                    style: TextStyle(
+                                      color: scheme.error,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                             const Spacer(),
-                            TextButton(
-                              onPressed: () => Navigator.of(dialogCtx).pop(),
+                            RealGlassActionButton(
+                              prefs: _prefs,
+                              borderRadius: 999,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              onTap: () => Navigator.of(dialogCtx).pop(),
+                              fallback: TextButton(
+                                onPressed: () => Navigator.of(dialogCtx).pop(),
+                                child: Text(
+                                  uwuLabel(
+                                    'Mégse',
+                                    enabled: _prefs.uwuModeEnabled,
+                                  ),
+                                ),
+                              ),
                               child: Text(
-                                uwuLabel('Mégse', enabled: _prefs.uwuModeEnabled),
+                                uwuLabel(
+                                  'Mégse',
+                                  enabled: _prefs.uwuModeEnabled,
+                                ),
+                                style: TextStyle(
+                                  color: scheme.onSurface,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 6),
-                            FilledButton(
-                              onPressed: () {
+                            RealGlassActionButton(
+                              prefs: _prefs,
+                              borderRadius: 999,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 9,
+                              ),
+                              tintColor: scheme.primary.withValues(alpha: 0.34),
+                              onTap: () {
                                 setState(() {
                                   if (index < _ghostGrades.length) {
                                     _ghostGrades[index] = GhostGrade(
@@ -4141,8 +4379,34 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                 });
                                 Navigator.of(dialogCtx).pop();
                               },
+                              fallback: FilledButton(
+                                onPressed: () {
+                                  setState(() {
+                                    if (index < _ghostGrades.length) {
+                                      _ghostGrades[index] = GhostGrade(
+                                        value: draftValue,
+                                        weightPercentage: draftWeight,
+                                      );
+                                    }
+                                  });
+                                  Navigator.of(dialogCtx).pop();
+                                },
+                                child: Text(
+                                  uwuLabel(
+                                    'Mentés',
+                                    enabled: _prefs.uwuModeEnabled,
+                                  ),
+                                ),
+                              ),
                               child: Text(
-                                uwuLabel('Mentés', enabled: _prefs.uwuModeEnabled),
+                                uwuLabel(
+                                  'Mentés',
+                                  enabled: _prefs.uwuModeEnabled,
+                                ),
+                                style: TextStyle(
+                                  color: scheme.onSurface,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                           ],
@@ -5065,15 +5329,37 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                     ),
                     if (_ghostGrades.isNotEmpty) ...[
                       const SizedBox(width: 8),
-                      TextButton(
-                        onPressed: () {
+                      RealGlassActionButton(
+                        prefs: _prefs,
+                        borderRadius: 999,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        onTap: () {
                           HapticFeedback.lightImpact();
                           setState(() => _ghostGrades.clear());
                         },
+                        fallback: TextButton(
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            setState(() => _ghostGrades.clear());
+                          },
+                          child: Text(
+                            uwuLabel(
+                              'Alaphelyzet',
+                              enabled: _prefs.uwuModeEnabled,
+                            ),
+                          ),
+                        ),
                         child: Text(
                           uwuLabel(
                             'Alaphelyzet',
                             enabled: _prefs.uwuModeEnabled,
+                          ),
+                          style: TextStyle(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
@@ -5380,80 +5666,120 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                           ),
                   ),
                 ),
-                ClipRect(
-                  child: AnimatedSize(
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.topCenter,
-                    child: !_showGhostSimulator
-                        ? const SizedBox(width: double.infinity)
-                        : AnimatedOpacity(
-                            opacity: _showGhostSimulator ? 1.0 : 0.0,
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const SizedBox(height: 14),
-                                Text(
-                                  uwuLabel(
-                                    'Jegy súlya',
-                                    enabled: _prefs.uwuModeEnabled,
-                                  ),
-                                  style: theme.textTheme.labelMedium?.copyWith(
-                                    color:
-                                        scheme.onSurface.withValues(alpha: 0.6),
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: !_showGhostSimulator
+                      ? const SizedBox(width: double.infinity)
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const SizedBox(height: 14),
+                            Text(
+                              uwuLabel(
+                                'Jegy súlya',
+                                enabled: _prefs.uwuModeEnabled,
+                              ),
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: scheme.onSurface.withValues(alpha: 0.6),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            if (TintaLiquidGlassManager.isRealGlassActive(_prefs))
+                              LiquidBubbleTabBar(
+                                height: 38,
+                                fontSize: 12.5,
+                                padding: EdgeInsets.zero,
+                                equalFlex: true,
+                                liquidGlassEnabled: true,
+                                realGlassStyle:
+                                    RealGlassBarStyle.borderlessLens,
+                                selectedIndex: [50, 100, 200]
+                                    .indexOf(_selectedWeight)
+                                    .clamp(0, 2),
+                                onSelected: (i) => setState(
+                                  () => _selectedWeight = [50, 100, 200][i],
                                 ),
-                                const SizedBox(height: 6),
-                                segmented([
-                                  for (final w in [50, 100, 200])
-                                    pill<int>(
-                                      label: '$w%',
-                                      selected: _selectedWeight == w,
-                                      onTap: () =>
-                                          setState(() => _selectedWeight = w),
+                                items: const [
+                                  LiquidBubbleTabItem(label: '50%'),
+                                  LiquidBubbleTabItem(label: '100%'),
+                                  LiquidBubbleTabItem(label: '200%'),
+                                ],
+                              )
+                            else
+                              segmented([
+                                for (final w in [50, 100, 200])
+                                  pill<int>(
+                                    label: '$w%',
+                                    selected: _selectedWeight == w,
+                                    onTap: () =>
+                                        setState(() => _selectedWeight = w),
+                                  ),
+                              ]),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [1, 2, 3, 4, 5].map((val) {
+                                final color = OledTheme.gradeColor(val, _prefs);
+                                return Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 3,
                                     ),
-                                ]),
-                                const SizedBox(height: 12),
-                                Row(
-                                  children: [1, 2, 3, 4, 5].map((val) {
-                                    final color =
-                                        OledTheme.gradeColor(val, _prefs);
-                                    return Expanded(
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 3),
-                                        child: TactileBounce(
-                                          onTap: () => _addGhost(val),
-                                          child: Container(
-                                            height: 38,
-                                            alignment: Alignment.center,
-                                            decoration: BoxDecoration(
-                                              color: color,
-                                              borderRadius:
-                                                  BorderRadius.circular(999),
-                                            ),
-                                            child: Text(
-                                              '+$val',
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.w900,
-                                                fontSize: 14,
-                                              ),
+                                    child: RealGlassActionButton(
+                                      prefs: _prefs,
+                                      onTap: () => _addGhost(val),
+                                      height: 38,
+                                      borderRadius: 999,
+                                      padding: EdgeInsets.zero,
+                                      expandWidth: true,
+                                      tintColor: color.withValues(
+                                        alpha: isDark ? 0.36 : 0.42,
+                                      ),
+                                      fallback: TactileBounce(
+                                        onTap: () => _addGhost(val),
+                                        child: Container(
+                                          height: 38,
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: color,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
+                                            '+$val',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w900,
+                                              fontSize: 14,
                                             ),
                                           ),
                                         ),
                                       ),
-                                    );
-                                  }).toList(),
-                                ),
-                              ],
+                                      child: Center(
+                                        child: Text(
+                                          '+$val',
+                                          style: TextStyle(
+                                            color: isDark
+                                                ? Colors.white
+                                                : OledTheme.semanticForeground(
+                                                    color,
+                                                    theme.brightness,
+                                                  ),
+                                            fontWeight: FontWeight.w900,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
                             ),
-                          ),
-                  ),
+                          ],
+                        ),
                 ),
               ],
             ),
@@ -5913,12 +6239,38 @@ class _SubjectCustomizationSheetState
             ),
           ],
         ),
-        Slider(
-          value: clamped,
-          min: min,
-          max: max,
-          divisions: divisions > 0 ? divisions : null,
-          onChanged: (v) => onChanged(snap005(v)),
+        Row(
+          children: [
+            Expanded(
+              child: LiquidGlassSlider(
+                prefs: widget.prefs,
+                value: clamped,
+                min: min,
+                max: max,
+                divisions: divisions > 0 ? divisions : null,
+                activeColor: scheme.primary,
+                onChanged: (v) => onChanged(snap005(v)),
+              ),
+            ),
+            if (TintaLiquidGlassManager.isRealGlassActive(widget.prefs)) ...[
+              const SizedBox(width: 6),
+              RealGlassStepperButton(
+                prefs: widget.prefs,
+                icon: Icons.remove_rounded,
+                onTap: clamped > min + 0.001
+                    ? () => onChanged(snap005(clamped - 0.05))
+                    : null,
+              ),
+              const SizedBox(width: 4),
+              RealGlassStepperButton(
+                prefs: widget.prefs,
+                icon: Icons.add_rounded,
+                onTap: clamped < max - 0.001
+                    ? () => onChanged(snap005(clamped + 0.05))
+                    : null,
+              ),
+            ],
+          ],
         ),
       ],
     );
@@ -6183,14 +6535,42 @@ class _SubjectCustomizationSheetState
                         (v) => setState(() => _threshold2 = v),
                       ),
                       const SizedBox(height: 14),
-                      FilledButton.icon(
-                        onPressed: _saveAndClose,
-                        icon: const Icon(Icons.check_rounded),
-                        label: Text(
-                          uwuLabel(
-                            'Mentés',
-                            enabled: widget.prefs.uwuModeEnabled,
+                      RealGlassActionButton(
+                        prefs: widget.prefs,
+                        onTap: _saveAndClose,
+                        borderRadius: 16,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 13,
+                        ),
+                        tintColor: scheme.primary.withValues(alpha: 0.32),
+                        expandWidth: true,
+                        fallback: FilledButton.icon(
+                          onPressed: _saveAndClose,
+                          icon: const Icon(Icons.check_rounded),
+                          label: Text(
+                            uwuLabel(
+                              'Mentés',
+                              enabled: widget.prefs.uwuModeEnabled,
+                            ),
                           ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.check_rounded, color: scheme.primary),
+                            const SizedBox(width: 8),
+                            Text(
+                              uwuLabel(
+                                'Mentés',
+                                enabled: widget.prefs.uwuModeEnabled,
+                              ),
+                              style: TextStyle(
+                                color: scheme.onSurface,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       if (widget.prefs.modalCloseMode.showBottomButton) ...[

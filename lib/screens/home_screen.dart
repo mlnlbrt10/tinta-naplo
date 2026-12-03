@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../providers/app_providers.dart';
@@ -28,6 +29,7 @@ import '../widgets/expandable_profile_card.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/home_summary_card_stack.dart';
+import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/menetrend_hero_card.dart';
 import '../widgets/skeleton_shimmer.dart';
@@ -543,6 +545,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final PageController _tabPageController =
       PageController(initialPage: _selectedIndex);
   bool _isAnimatingMainTab = false;
+  bool _isPointerInsideBottomBar = false;
   int _mainTabAnimEpoch = 0;
   final int _tabSwitchEpoch = 0;
   bool _homeInitialEntrancePlayed = false;
@@ -2245,7 +2248,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: PageView(
           key: const ValueKey<String>('main-tabs-pageview'),
           controller: _tabPageController,
-          physics: swipeMainTabs
+          physics: (swipeMainTabs && !_isPointerInsideBottomBar)
               ? const PageScrollPhysics(
                   parent: BouncingScrollPhysics(
                     parent: AlwaysScrollableScrollPhysics(),
@@ -2331,6 +2334,99 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final dotColor = hasPendingExcuse
         ? OledTheme.omissionPendingOrangeColor(theme.brightness)
         : OledTheme.omissionUnexcusedRedColor(theme.brightness);
+
+    if (TintaLiquidGlassManager.isRealGlassActive(_activePrefs)) {
+      Widget buildRealGlassTabIcon(IconData iconData, int idx) {
+        final iconWidget = Icon(iconData, size: dockIconSize);
+        if (idx == 3 && hasUnexcusedOmissions) {
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              iconWidget,
+              Positioned(
+                top: -2,
+                right: -4,
+                child: Container(
+                  key: const ValueKey<String>('bottom-nav-absences-dot'),
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: isDark ? Colors.black : Colors.white,
+                      width: 1.4,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+        return iconWidget;
+      }
+
+      return Listener(
+        key: const ValueKey<String>('real-glass-bottom-bar-pointer-guard'),
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) {
+          if (!_isPointerInsideBottomBar && mounted) {
+            setState(() => _isPointerInsideBottomBar = true);
+          }
+        },
+        onPointerUp: (_) {
+          if (_isPointerInsideBottomBar && mounted) {
+            setState(() => _isPointerInsideBottomBar = false);
+          }
+        },
+        onPointerCancel: (_) {
+          if (_isPointerInsideBottomBar && mounted) {
+            setState(() => _isPointerInsideBottomBar = false);
+          }
+        },
+        child: ValueListenableBuilder<int>(
+          valueListenable: TintaLiquidGlassManager.revision,
+          builder: (context, _, __) {
+            return lgw.GlassTabBar.bottom(
+              key: const ValueKey<String>('real-glass-bottom-nav-bar'),
+              selectedIndex: _selectedIndex,
+              onTabSelected: _selectBottomTab,
+              horizontalPadding: isMin ? 32 : 24,
+              verticalPadding: dockBottomPadding,
+              barHeight: dockHeight,
+              barBorderRadius: isMin ? 16 : 32,
+              iconSize: dockIconSize,
+              selectedIconColor: activeIconColor,
+              unselectedIconColor: inactiveIconColor,
+              magnification: RealLiquidGlassTheme.tabMagnification,
+              indicatorLens: RealLiquidGlassTheme.tabBarLensOptics,
+              indicatorPinchStrength: 0.40,
+              innerBlur: 4.5,
+              enableBlend: true,
+              blendAmount: 14.0,
+              indicatorColor:
+                  RealLiquidGlassTheme.restingIndicatorColor(theme.brightness),
+              settings: RealLiquidGlassTheme.trackSettings(
+                brightness: theme.brightness,
+              ),
+              indicatorSettings: RealLiquidGlassTheme.indicatorSettings(
+                brightness: theme.brightness,
+              ),
+              quality: RealLiquidGlassTheme.resolveQuality(),
+              backgroundQuality: RealLiquidGlassTheme.resolveQuality(),
+              tabs: [
+                for (int i = 0; i < tabs.length; i++)
+                  lgw.GlassTab(
+                    icon: buildRealGlassTabIcon(tabs[i].icon, i),
+                    activeIcon: buildRealGlassTabIcon(tabs[i].selectedIcon, i),
+                    semanticLabel: uwu(tabs[i].tooltip),
+                  ),
+              ],
+            );
+          },
+        ),
+      );
+    }
 
     return RepaintBoundary(
       child: Padding(
@@ -2663,31 +2759,65 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           const SizedBox(height: 12),
           Align(
             alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              key: const ValueKey<String>('home-reauth-button'),
-              onPressed: _isReauthenticating
-                  ? null
-                  : _handleInPlaceReauthenticate,
-              icon: _isReauthenticating
-                  ? const SizedBox(
+            child: RealGlassActionButton(
+              prefs: _activePrefs,
+              buttonKey: const ValueKey<String>('home-reauth-button'),
+              onTap: _isReauthenticating ? null : _handleInPlaceReauthenticate,
+              borderRadius: 999,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              tintColor: scheme.primary.withValues(
+                alpha: theme.brightness == Brightness.dark ? 0.26 : 0.34,
+              ),
+              fallback: FilledButton.icon(
+                key: const ValueKey<String>('home-reauth-button'),
+                onPressed:
+                    _isReauthenticating ? null : _handleInPlaceReauthenticate,
+                icon: _isReauthenticating
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.login_rounded, size: 17),
+                label: Text(
+                  uwu(
+                    _isReauthenticating
+                        ? 'Újrahitelesítés...'
+                        : 'Újrahitelesítés (KRÉTA)',
+                  ),
+                ),
+                style: FilledButton.styleFrom(
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_isReauthenticating)
+                    const SizedBox(
                       width: 15,
                       height: 15,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.login_rounded, size: 17),
-              label: Text(
-                uwu(
-                  _isReauthenticating
-                      ? 'Újrahitelesítés...'
-                      : 'Újrahitelesítés (KRÉTA)',
-                ),
-              ),
-              style: FilledButton.styleFrom(
-                shape: const StadiumBorder(),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
+                  else
+                    Icon(Icons.login_rounded, size: 17, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    uwu(
+                      _isReauthenticating
+                          ? 'Újrahitelesítés...'
+                          : 'Újrahitelesítés (KRÉTA)',
+                    ),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -3964,14 +4094,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildFilterChipBar(ThemeData theme, ColorScheme scheme) {
     final selectedIndex = ActivityFeedFilter.values.indexOf(_feedFilter);
     final min = MinimalistTokens.of(_activePrefs);
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(_activePrefs);
     return LiquidBubbleTabBar(
       height: min.tabBarHeight,
-      fontSize: min.tabFontSize,
+      fontSize: isRealGlass ? (min.enabled ? 11.0 : 11.5) : min.tabFontSize,
       padding: EdgeInsets.symmetric(horizontal: min.horizontalPagePadding),
       itemPadding: min.enabled
           ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
           : const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
       liquidGlassEnabled: _activePrefs.liquidGlassEnabled,
+      realGlassStyle: RealGlassBarStyle.borderlessLens,
+      realGlassSegmentHorizontalPadding: 5.0,
       pageController: _feedPageController,
       ignorePageController: _isAnimatingFeedPage,
       selectedIndex: selectedIndex < 0 ? 0 : selectedIndex,
@@ -3979,7 +4112,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         for (final filter in ActivityFeedFilter.values)
           LiquidBubbleTabItem(
             label: uwu(filter.label),
-            icon: filter.icon,
+            icon: isRealGlass ? null : filter.icon,
           ),
       ],
       onSelected: (idx) => _selectFeedFilter(ActivityFeedFilter.values[idx]),

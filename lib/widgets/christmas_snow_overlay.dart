@@ -7,14 +7,19 @@ import 'package:flutter/scheduler.dart';
 import '../services/token_storage_service.dart';
 
 /// Tracks visible [SnowAccumulatingCard] surfaces inside a [ChristmasSnowOverlay]
-/// and drives dual-layer parallax snowfall, scroll-velocity wind response,
-/// gentle popup-scrim slowdown, and hit-based organic card snow accumulation
-/// without triggering widget tree rebuilds during 60/120fps frames.
+/// and drives dual-layer parallax snowfall, passive touch-repulsion wind,
+/// scroll-velocity updraft/downdraft, gentle popup-scrim slowdown, and
+/// localized 32-bucket organic card snow accumulation & brushing without
+/// triggering widget tree rebuilds during 60/120fps frames.
 class SnowAccumulationController {
-  static const int defaultBinCount = 16;
+  static const int defaultBinCount = 32;
+  static const int maxTotalParticles = 75;
+  static const double touchRepulsionRadius = 90.0;
+  static const double refillDurationSeconds = 20.0;
 
   final Map<Object, SnowTargetSurface> _targets = <Object, SnowTargetSurface>{};
   final List<SnowflakeParticle> particles;
+  final List<BurstSnowParticle> burstParticles = <BurstSnowParticle>[];
   final Random _rng;
   final ValueNotifier<int> frameNotifier = ValueNotifier<int>(0);
 
@@ -32,7 +37,7 @@ class SnowAccumulationController {
   double targetOpacityScale = 1.0;
 
   /// Damped vertical scroll-velocity impulse (pixels/sec) driving subtle
-  /// foreground vs background parallax during scrolling.
+  /// foreground vs background parallax and updraft/downdraft during scrolling.
   double _scrollVelocityY = 0.0;
 
   /// Remaining settle timer (seconds) after active scroll or horizontal tab/page
@@ -42,19 +47,176 @@ class SnowAccumulationController {
   /// Subtle time-varying ambient wind wave.
   double _windPhase = 0.0;
 
-  SnowAccumulationController({int particleCount = 64, int seed = 42})
+  /// Passive touch-repulsion field state (overlay logical pixels).
+  Offset? _touchOverlayPos;
+  Offset _touchVelocityPx = Offset.zero;
+  double _touchActivity = 0.0;
+  bool _pointerActive = false;
+
+  /// Pointer event dedupe so card-level and overlay-level passive listeners
+  /// never double-brush the exact same pointer sample.
+  int? _lastBrushedPointer;
+  Duration? _lastBrushedTimeStamp;
+
+  SnowAccumulationController({int particleCount = 56, int seed = 42})
       : _rng = Random(seed),
         particles = <SnowflakeParticle>[] {
-    final bgCount = (particleCount * 0.42).round();
-    for (int i = 0; i < particleCount; i++) {
+    final safeCount = min(particleCount, maxTotalParticles - 15).clamp(1, maxTotalParticles);
+    final bgCount = (safeCount * 0.42).round();
+    for (int i = 0; i < safeCount; i++) {
       particles.add(
         SnowflakeParticle.random(_rng, isBackground: i < bgCount),
       );
     }
   }
 
+  /// Total currently active snowflakes (ambient + brush burst particles).
+  int get activeParticleCount => particles.length + burstParticles.length;
+
+  /// Current touch repulsion position in overlay coordinates, if active.
+  Offset? get touchOverlayPosition => _touchOverlayPos;
+
   /// Exposes registered snow-collecting cards for testing & diagnostics.
   Iterable<SnowTargetSurface> get targets => _targets.values;
+
+  /// Records pointer position & velocity for passive touch-repulsion wind.
+  void updateTouchPointer(
+    Offset overlayPos, {
+    Offset delta = Offset.zero,
+    double dtSeconds = 0.016,
+  }) {
+    if (!overlayPos.dx.isFinite || !overlayPos.dy.isFinite) return;
+    _pointerActive = true;
+    _touchOverlayPos = overlayPos;
+    _touchActivity = 1.0;
+    final safeDt = dtSeconds.clamp(0.004, 0.05);
+    final instantVx = (delta.dx / safeDt).clamp(-640.0, 640.0);
+    final instantVy = (delta.dy / safeDt).clamp(-640.0, 640.0);
+    _touchVelocityPx = Offset.lerp(
+          _touchVelocityPx,
+          Offset(instantVx, instantVy),
+          0.45,
+        ) ??
+        Offset(instantVx, instantVy);
+  }
+
+  /// Releases active finger pressure while letting repulsion swirl decay cleanly.
+  void clearTouchPointer() {
+    _pointerActive = false;
+  }
+
+  /// Emits [5..8] falling snow particles from [overlayPosition] inheriting the
+  /// horizontal swipe [velocityX] plus downward gravity on the shared ticker.
+  void emitBrushBurst({
+    required Offset overlayPosition,
+    required double velocityX,
+    int? count,
+  }) {
+    if (!overlayPosition.dx.isFinite || !overlayPosition.dy.isFinite) return;
+    final desired = (count ?? (5 + _rng.nextInt(4))).clamp(5, 8);
+    final clampedVx = velocityX.clamp(-420.0, 420.0);
+    for (int i = 0; i < desired; i++) {
+      if (activeParticleCount >= maxTotalParticles) {
+        if (burstParticles.isNotEmpty) {
+          burstParticles.removeAt(0);
+        } else {
+          break;
+        }
+      }
+      final vx = clampedVx * (0.45 + _rng.nextDouble() * 0.42) +
+          (_rng.nextDouble() - 0.5) * 52.0;
+      final vy = -22.0 + _rng.nextDouble() * 58.0;
+      burstParticles.add(
+        BurstSnowParticle(
+          x: overlayPosition.dx + (_rng.nextDouble() - 0.5) * 24.0,
+          y: overlayPosition.dy + (_rng.nextDouble() - 0.5) * 6.0,
+          vx: vx,
+          vy: vy,
+          gravity: 340.0 + _rng.nextDouble() * 120.0,
+          radius: 1.2 + _rng.nextDouble() * 1.35,
+          lifetime: 0.65 + _rng.nextDouble() * 0.50,
+          opacity: 0.68 + _rng.nextDouble() * 0.24,
+        ),
+      );
+    }
+    frameNotifier.value++;
+  }
+
+  /// Brushes snow on a specific [surface] (called from [SnowAccumulatingCard]'s
+  /// passive translucent `Listener` or [ChristmasSnowOverlay]'s fallback pass).
+  double brushSurfacePoint({
+    required SnowTargetSurface surface,
+    required Offset cardLocalPosition,
+    required double cardWidth,
+    required double velocityX,
+    Offset? overlayPosition,
+    int? pointerId,
+    Duration? timeStamp,
+    bool emitBurst = true,
+  }) {
+    if (cardWidth <= 8) return 0.0;
+    if (pointerId != null &&
+        timeStamp != null &&
+        _lastBrushedPointer == pointerId &&
+        _lastBrushedTimeStamp == timeStamp) {
+      return 0.0;
+    }
+    _lastBrushedPointer = pointerId;
+    _lastBrushedTimeStamp = timeStamp;
+
+    final normX = (cardLocalPosition.dx / cardWidth).clamp(0.0, 1.0);
+    final cleared = surface.brushAt(
+      normalizedX: normX,
+      cardWidth: cardWidth,
+      radiusPx: 36.0,
+      strength: 0.88,
+    );
+    if (emitBurst && cleared > 0.015) {
+      final emitPos = overlayPosition ??
+          (surface.lastOverlayRect != null
+              ? Offset(
+                  surface.lastOverlayRect!.left + normX * cardWidth,
+                  surface.lastOverlayRect!.top + 3.0,
+                )
+              : Offset(cardLocalPosition.dx, cardLocalPosition.dy));
+      emitBrushBurst(overlayPosition: emitPos, velocityX: velocityX);
+    }
+    return cleared;
+  }
+
+  /// Checks visible registered card top edge zones (`top -12px` .. `top + 22px`)
+  /// for horizontal swipe brushing from top-level overlay pointer movement.
+  void brushTargetAtOverlayPoint({
+    required Offset overlayPosition,
+    required double deltaX,
+    required double deltaY,
+    int? pointerId,
+    Duration? timeStamp,
+  }) {
+    if (deltaX.abs() < 0.9 || deltaX.abs() < deltaY.abs() * 0.70) return;
+    for (final target in _targets.values) {
+      if (!target.isVisible) continue;
+      final rect = target.lastOverlayRect;
+      if (rect == null) continue;
+      if (overlayPosition.dx >= rect.left &&
+          overlayPosition.dx <= rect.right &&
+          overlayPosition.dy >= rect.top - 12.0 &&
+          overlayPosition.dy <= rect.top + 22.0) {
+        brushSurfacePoint(
+          surface: target,
+          cardLocalPosition: Offset(
+            overlayPosition.dx - rect.left,
+            overlayPosition.dy - rect.top,
+          ),
+          cardWidth: rect.width,
+          velocityX: (deltaX * 60.0).clamp(-420.0, 420.0),
+          overlayPosition: overlayPosition,
+          pointerId: pointerId,
+          timeStamp: timeStamp,
+        );
+      }
+    }
+  }
 
   /// Notifies the controller of vertical or horizontal scroll/page transitions
   /// so collision deposition pauses briefly while coordinates settle smoothly.
@@ -180,13 +342,56 @@ class SnowAccumulationController {
     final width = viewportSize.width;
     final height = viewportSize.height;
     final parallaxNormY = height > 0 ? (parallaxShiftPx / height) : 0.0;
+    final scrollSwirlX =
+        width > 0 ? (_scrollVelocityY / 720.0) * 0.022 : 0.0;
+
+    if (!_pointerActive && _touchActivity > 0.0) {
+      _touchActivity = (_touchActivity - clampedDt * 2.8).clamp(0.0, 1.0);
+      _touchVelocityPx *= pow(0.04, clampedDt).toDouble();
+      if (_touchActivity <= 0.01) {
+        _touchOverlayPos = null;
+        _touchVelocityPx = Offset.zero;
+      }
+    }
+
+    final touchPos = _touchOverlayPos;
+    final touchActive =
+        touchPos != null && _touchActivity > 0.02 && width > 0 && height > 0;
 
     for (final p in particles) {
       final prevYpx = p.y * height;
       final parallaxFactor = p.isBackground ? 0.14 : 0.36;
+
+      if (touchActive) {
+        final px = p.x * width;
+        final py = p.y * height;
+        final dx = px - touchPos.dx;
+        final dy = py - touchPos.dy;
+        final distSq = dx * dx + dy * dy;
+        const rMax = touchRepulsionRadius;
+        if (distSq < rMax * rMax) {
+          final dist = sqrt(max(distSq, 1.0));
+          final falloff = (1.0 - dist / rMax);
+          final strength = falloff * falloff * _touchActivity * (p.isBackground ? 0.45 : 1.0);
+          final nx = dx / dist;
+          final ny = dy / dist;
+          // Radial push away from finger + tangential swirl + drag wake
+          final swirlDir = p.isBackground ? -1.0 : 1.0;
+          final pushX =
+              (nx * 240.0 + (-ny) * 140.0 * swirlDir + _touchVelocityPx.dx * 0.25) *
+                  strength;
+          final pushY =
+              (ny * 220.0 + nx * 140.0 * swirlDir + _touchVelocityPx.dy * 0.25) *
+                  strength;
+          p.velX = (p.velX + (pushX / width) * clampedDt * 8.0).clamp(-1.4, 1.4);
+          p.velY = (p.velY + (pushY / height) * clampedDt * 8.0).clamp(-1.4, 1.4);
+        }
+      }
+
       p.step(
         effectiveDt,
-        globalWindX: globalWindX,
+        globalWindX: globalWindX +
+            (p.isBackground ? -scrollSwirlX * 0.4 : scrollSwirlX * sin(p.phase)),
         parallaxDeltaY: -parallaxNormY * parallaxFactor,
       );
       final curXpx = p.x * width;
@@ -236,7 +441,19 @@ class SnowAccumulationController {
       }
     }
 
-    // Smoothly ease accumulated bins for visible cards & melt off-screen cards.
+    // Advance brushed snow burst particles on the same shared Ticker.
+    for (int i = burstParticles.length - 1; i >= 0; i--) {
+      final bp = burstParticles[i];
+      bp.step(clampedDt);
+      if (bp.age >= bp.lifetime ||
+          bp.y > height + 24.0 ||
+          bp.x < -32.0 ||
+          bp.x > width + 32.0) {
+        burstParticles.removeAt(i);
+      }
+    }
+
+    // Smoothly ease accumulated buckets & refill brushed buckets over ~20s.
     for (final target in _targets.values) {
       target.stepRelaxation(clampedDt);
     }
@@ -269,7 +486,8 @@ class SnowAccumulationController {
   }
 }
 
-/// Per-card height-map state describing dynamically accumulated snow along a
+/// Per-card 32-segment height-map state describing dynamically accumulated and
+/// interactive brushable snow (`snowBuckets` normalized `0.0..1.0`) along a
 /// card's top border.
 class SnowTargetSurface {
   final Object key;
@@ -277,6 +495,9 @@ class SnowTargetSurface {
   double borderRadius;
   double maxCapHeight;
   final int binCount;
+  final List<double> snowBuckets;
+  final List<double> targetSnowBuckets;
+  final List<double> _refillTargetBuckets;
   final Float32List bins;
   final Float32List targetBins;
   final ValueNotifier<int> repaintTick = ValueNotifier<int>(0);
@@ -290,8 +511,19 @@ class SnowTargetSurface {
     required this.borderRadius,
     required this.maxCapHeight,
     this.binCount = SnowAccumulationController.defaultBinCount,
-  })  : bins = Float32List(binCount),
+  })  : snowBuckets = List<double>.filled(binCount, 0.0),
+        targetSnowBuckets = List<double>.filled(binCount, 0.0),
+        _refillTargetBuckets = List<double>.filled(binCount, 0.0),
+        bins = Float32List(binCount),
         targetBins = Float32List(binCount);
+
+  void _syncBinsFromBuckets() {
+    for (int i = 0; i < binCount; i++) {
+      bins[i] = (snowBuckets[i] * maxCapHeight).clamp(0.0, maxCapHeight);
+      targetBins[i] =
+          (targetSnowBuckets[i] * maxCapHeight).clamp(0.0, maxCapHeight);
+    }
+  }
 
   double get maxCurrentDepth {
     var peak = 0.0;
@@ -312,47 +544,104 @@ class SnowTargetSurface {
   /// Deposits snow at [normalizedX] (`0..1`), feathering smoothly across neighbors
   /// to form organic, rounded snow drifts that taper cleanly into card corners.
   void depositAt(double normalizedX, {required double amount}) {
-    final centerIndex =
-        (normalizedX.clamp(0.0, 1.0) * (binCount - 1)).round();
-    const neighborWeights = <int, double>{
-      -2: 0.14,
-      -1: 0.38,
-      0: 0.64,
-      1: 0.38,
-      2: 0.14,
-    };
-    for (final entry in neighborWeights.entries) {
-      final idx = centerIndex + entry.key;
-      if (idx < 0 || idx >= binCount) continue;
+    if (maxCapHeight <= 0 || binCount <= 0) return;
+    final normCenter = normalizedX.clamp(0.0, 1.0);
+    final normAmount = amount / maxCapHeight;
+    // Scale Gaussian neighborhood across 32 buckets so drifts stay wide and organic.
+    final sigma = binCount >= 28 ? 2.6 : 1.25;
+    final centerIdx = normCenter * (binCount - 1);
+    final radiusIdx = (sigma * 2.5).ceil();
+    final start = max(0, centerIdx.floor() - radiusIdx);
+    final end = min(binCount - 1, centerIdx.ceil() + radiusIdx);
+
+    for (int idx = start; idx <= end; idx++) {
+      final d = idx - centerIdx;
+      final weight = exp(-0.5 * (d * d) / (sigma * sigma)) * 0.56;
+      if (weight <= 0.01) continue;
       final t = binCount > 1 ? idx / (binCount - 1) : 0.5;
-      // Smooth sine envelope so outer corners taper organically toward 0
-      // with zero rectangular/square overhang.
+      // Smooth sine envelope so outer corners taper organically toward 0.
       final edgeTaper = pow(sin(pi * t).clamp(0.0, 1.0), 0.55).toDouble();
-      final cap = maxCapHeight * edgeTaper;
-      final next = (targetBins[idx] + amount * entry.value).clamp(0.0, cap);
-      targetBins[idx] = next;
+      final next = (targetSnowBuckets[idx] + normAmount * weight)
+          .clamp(0.0, edgeTaper);
+      targetSnowBuckets[idx] = next;
+      if (next > _refillTargetBuckets[idx]) {
+        _refillTargetBuckets[idx] = next;
+      }
+      targetBins[idx] = next * maxCapHeight;
     }
+  }
+
+  /// Spatially clears/brushes snow buckets around [normalizedX] (`0..1`) with
+  /// a soft Gaussian falloff across [radiusPx] of [cardWidth], preserving a
+  /// target level for gradual refill over ~20 seconds.
+  double brushAt({
+    required double normalizedX,
+    required double cardWidth,
+    double radiusPx = 36.0,
+    double strength = 0.90,
+  }) {
+    if (cardWidth <= 1.0 || binCount <= 1) return 0.0;
+    final centerNorm = normalizedX.clamp(0.0, 1.0);
+    final sigma = max(radiusPx * 0.55, 8.0);
+    final cutoff = radiusPx * 1.5;
+    var totalCleared = 0.0;
+
+    for (int i = 0; i < binCount; i++) {
+      final bucketNorm = i / (binCount - 1);
+      final distPx = (bucketNorm - centerNorm).abs() * cardWidth;
+      if (distPx > cutoff) continue;
+      final weight = exp(-0.5 * (distPx * distPx) / (sigma * sigma));
+      if (weight <= 0.02) continue;
+
+      final current = max(snowBuckets[i], targetSnowBuckets[i]);
+      if (current > _refillTargetBuckets[i]) {
+        _refillTargetBuckets[i] = current;
+      }
+      if (snowBuckets[i] <= 0.001 && targetSnowBuckets[i] <= 0.001) {
+        continue;
+      }
+
+      final clearFraction = (strength * weight).clamp(0.0, 1.0);
+      final removed = snowBuckets[i] * clearFraction;
+      totalCleared += removed;
+      final remainingCurrent = snowBuckets[i] * (1.0 - clearFraction);
+      final remainingTarget = targetSnowBuckets[i] * (1.0 - clearFraction);
+      snowBuckets[i] = remainingCurrent < 0.02 ? 0.0 : remainingCurrent;
+      targetSnowBuckets[i] = remainingTarget < 0.02 ? 0.0 : remainingTarget;
+    }
+
+    if (totalCleared > 0.001) {
+      _syncBinsFromBuckets();
+      repaintTick.value++;
+    }
+    return totalCleared;
   }
 
   void stepRelaxation(double dtSeconds) {
     var changed = false;
     final lerpRate = (dtSeconds * 5.2).clamp(0.04, 0.35);
+    final refillStep =
+        dtSeconds / SnowAccumulationController.refillDurationSeconds;
 
-    // Keep accumulated snow steady during temporary off-screen scrolls and tab
-    // switches instead of aggressively melting/flickering cards on re-entry.
     for (int i = 0; i < binCount; i++) {
-      final prev = bins[i];
-      final diff = targetBins[i] - prev;
-      if (diff.abs() > 0.015) {
-        bins[i] = (prev + diff * lerpRate).clamp(0.0, maxCapHeight);
+      if (_refillTargetBuckets[i] > targetSnowBuckets[i]) {
+        targetSnowBuckets[i] =
+            min(_refillTargetBuckets[i], targetSnowBuckets[i] + refillStep)
+                .clamp(0.0, 1.0);
+      }
+      final prev = snowBuckets[i];
+      final diff = targetSnowBuckets[i] - prev;
+      if (diff.abs() > 0.002) {
+        snowBuckets[i] = (prev + diff * lerpRate).clamp(0.0, 1.0);
         changed = true;
-      } else if (targetBins[i] == 0.0 && prev > 0.0) {
-        bins[i] = 0.0;
+      } else if (targetSnowBuckets[i] == 0.0 && prev > 0.0) {
+        snowBuckets[i] = 0.0;
         changed = true;
       }
     }
 
     if (changed) {
+      _syncBinsFromBuckets();
       repaintTick.value++;
     }
   }
@@ -360,9 +649,14 @@ class SnowTargetSurface {
   void reset() {
     var hadSnow = false;
     for (int i = 0; i < binCount; i++) {
-      if (bins[i] > 0.0 || targetBins[i] > 0.0) {
+      if (snowBuckets[i] > 0.0 ||
+          targetSnowBuckets[i] > 0.0 ||
+          _refillTargetBuckets[i] > 0.0) {
         hadSnow = true;
       }
+      snowBuckets[i] = 0.0;
+      targetSnowBuckets[i] = 0.0;
+      _refillTargetBuckets[i] = 0.0;
       bins[i] = 0.0;
       targetBins[i] = 0.0;
     }
@@ -373,6 +667,37 @@ class SnowTargetSurface {
 
   void dispose() {
     repaintTick.dispose();
+  }
+}
+
+class BurstSnowParticle {
+  double x;
+  double y;
+  double vx;
+  double vy;
+  final double gravity;
+  final double radius;
+  double age = 0.0;
+  final double lifetime;
+  final double opacity;
+
+  BurstSnowParticle({
+    required this.x,
+    required this.y,
+    required this.vx,
+    required this.vy,
+    required this.gravity,
+    required this.radius,
+    required this.lifetime,
+    required this.opacity,
+  });
+
+  void step(double dtSeconds) {
+    age += dtSeconds;
+    vx *= pow(0.18, dtSeconds).toDouble();
+    vy += gravity * dtSeconds;
+    x += vx * dtSeconds;
+    y += vy * dtSeconds;
   }
 }
 
@@ -387,6 +712,8 @@ class SnowflakeParticle {
   final double swayFrequency; // radians per second
   double phase;
   final double opacity;
+  double velX = 0.0;
+  double velY = 0.0;
 
   SnowflakeParticle({
     required this.x,
@@ -443,10 +770,17 @@ class SnowflakeParticle {
     double globalWindX = 0.0,
     double parallaxDeltaY = 0.0,
   }) {
-    y += speedY * dtSeconds + parallaxDeltaY;
+    y += (speedY + velY) * dtSeconds + parallaxDeltaY;
     phase += swayFrequency * dtSeconds;
-    x += (sin(phase) * swayAmplitude + globalWindX * (isBackground ? 0.6 : 1.15)) *
+    x += (sin(phase) * swayAmplitude +
+            velX +
+            globalWindX * (isBackground ? 0.6 : 1.15)) *
         dtSeconds;
+    final damp = pow(0.06, dtSeconds).toDouble();
+    velX *= damp;
+    velY *= damp;
+    if (velX.abs() < 0.0005) velX = 0.0;
+    if (velY.abs() < 0.0005) velY = 0.0;
     if (x < -0.03) x = 1.03;
     if (x > 1.03) x = -0.03;
   }
@@ -455,6 +789,8 @@ class SnowflakeParticle {
     y = -0.03 - rng.nextDouble() * 0.05;
     x = rng.nextDouble();
     phase = rng.nextDouble() * pi * 2;
+    velX = 0.0;
+    velY = 0.0;
   }
 }
 
@@ -664,50 +1000,72 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return _SnowAccumulationScope(
       controller: _controller,
-      child: Stack(
-        key: _overlayKey,
-        fit: StackFit.expand,
-        children: [
-          if (widget.backdrop != null) Positioned.fill(child: widget.backdrop!),
-          Positioned.fill(
-            child: RepaintBoundary(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  key: const ValueKey<String>(
-                    'christmas-snow-background-layer',
+      child: Listener(
+        key: const ValueKey<String>('christmas-snow-wind-listener'),
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (event) {
+          _controller.updateTouchPointer(event.localPosition);
+        },
+        onPointerMove: (event) {
+          _controller.updateTouchPointer(
+            event.localPosition,
+            delta: event.delta,
+          );
+          _controller.brushTargetAtOverlayPoint(
+            overlayPosition: event.localPosition,
+            deltaX: event.delta.dx,
+            deltaY: event.delta.dy,
+            pointerId: event.pointer,
+            timeStamp: event.timeStamp,
+          );
+        },
+        onPointerUp: (_) => _controller.clearTouchPointer(),
+        onPointerCancel: (_) => _controller.clearTouchPointer(),
+        child: Stack(
+          key: _overlayKey,
+          fit: StackFit.expand,
+          children: [
+            if (widget.backdrop != null) Positioned.fill(child: widget.backdrop!),
+            Positioned.fill(
+              child: RepaintBoundary(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    key: const ValueKey<String>(
+                      'christmas-snow-background-layer',
+                    ),
+                    painter: _ChristmasSnowfallPainter(
+                      controller: _controller,
+                      isDark: isDark,
+                      layer: _SnowDepthLayer.background,
+                    ),
+                    size: Size.infinite,
                   ),
-                  painter: _ChristmasSnowfallPainter(
-                    controller: _controller,
-                    isDark: isDark,
-                    layer: _SnowDepthLayer.background,
-                  ),
-                  size: Size.infinite,
                 ),
               ),
             ),
-          ),
-          NotificationListener<ScrollNotification>(
-            onNotification: _handleScrollNotification,
-            child: widget.child,
-          ),
-          Positioned.fill(
-            child: RepaintBoundary(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  key: const ValueKey<String>(
-                    'christmas-snow-foreground-layer',
+            NotificationListener<ScrollNotification>(
+              onNotification: _handleScrollNotification,
+              child: widget.child,
+            ),
+            Positioned.fill(
+              child: RepaintBoundary(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    key: const ValueKey<String>(
+                      'christmas-snow-foreground-layer',
+                    ),
+                    painter: _ChristmasSnowfallPainter(
+                      controller: _controller,
+                      isDark: isDark,
+                      layer: _SnowDepthLayer.foreground,
+                    ),
+                    size: Size.infinite,
                   ),
-                  painter: _ChristmasSnowfallPainter(
-                    controller: _controller,
-                    isDark: isDark,
-                    layer: _SnowDepthLayer.foreground,
-                  ),
-                  size: Size.infinite,
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -760,6 +1118,17 @@ class _ChristmasSnowfallPainter extends CustomPainter {
         canvas.drawCircle(center, p.radius, flakePaint);
       }
     }
+
+    if (!isBg && controller.burstParticles.isNotEmpty) {
+      for (final bp in controller.burstParticles) {
+        final lifeProgress = (bp.age / bp.lifetime).clamp(0.0, 1.0);
+        final fade = 1.0 - lifeProgress * lifeProgress;
+        final alpha = (bp.opacity * fade * opScale).clamp(0.0, 0.95);
+        if (alpha <= 0.01) continue;
+        flakePaint.color = baseColor.withValues(alpha: alpha);
+        canvas.drawCircle(Offset(bp.x, bp.y), bp.radius, flakePaint);
+      }
+    }
   }
 
   @override
@@ -803,9 +1172,57 @@ class _SnowAccumulatingCardState extends State<SnowAccumulatingCard> {
   SnowAccumulationController? _attachedController;
   SnowTargetSurface? _surface;
   bool _isTickerActive = true;
+  int? _activeBrushPointer;
+  Duration? _lastBurstTimeStamp;
 
   bool get _isEffectivelyEnabled =>
       widget.enabled && !UserProfilePrefs.activeMinimalistModeEnabled;
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    final surface = _surface;
+    final controller = _attachedController;
+    if (surface == null || controller == null) return;
+    if (_activeBrushPointer != null && _activeBrushPointer != event.pointer) {
+      return;
+    }
+    final local = event.localPosition;
+    // Top edge brush zone: `top -12px` to `top + 22px`.
+    if (local.dy < -12.0 || local.dy > 22.0) return;
+    // Only brush on predominantly horizontal motion so vertical scroll is untouched.
+    if (event.delta.dx.abs() < 0.8 ||
+        event.delta.dx.abs() < event.delta.dy.abs() * 0.70) {
+      return;
+    }
+    final cardBox = _cardKey.currentContext?.findRenderObject() as RenderBox?;
+    if (cardBox == null || !cardBox.hasSize) return;
+    final width = cardBox.size.width;
+    if (width <= 8.0) return;
+
+    _activeBrushPointer = event.pointer;
+    final dtSec =
+        (_lastBurstTimeStamp != null && event.timeStamp > _lastBurstTimeStamp!)
+            ? ((event.timeStamp - _lastBurstTimeStamp!).inMicroseconds /
+                    1000000.0)
+                .clamp(0.008, 0.05)
+            : 0.016;
+    final velocityX = (event.delta.dx / dtSec).clamp(-420.0, 420.0);
+
+    final shouldThrottleBurst = _lastBurstTimeStamp != null &&
+        (event.timeStamp - _lastBurstTimeStamp!).inMilliseconds < 45;
+    final cleared = controller.brushSurfacePoint(
+      surface: surface,
+      cardLocalPosition: local,
+      cardWidth: width,
+      velocityX: velocityX,
+      overlayPosition: null,
+      pointerId: event.pointer,
+      timeStamp: event.timeStamp,
+      emitBurst: !shouldThrottleBurst,
+    );
+    if (cleared > 0.015 && !shouldThrottleBurst) {
+      _lastBurstTimeStamp = event.timeStamp;
+    }
+  }
 
   Rect? _resolveBoundsInOverlay(RenderBox overlayBox) {
     if (!mounted || !_isTickerActive) return null;
@@ -891,30 +1308,43 @@ class _SnowAccumulatingCardState extends State<SnowAccumulatingCard> {
     // Lock the snow cap strictly inside the parent card's exact bounds using
     // Positioned.fill + ClipRRect without an extra nested RepaintBoundary so
     // caps never detach, jump, overflow short cards, or flicker during scroll
-    // and page transitions.
+    // and page transitions. Wrap with a passive translucent Listener (never a
+    // competing GestureDetector) so horizontal brushing works instantaneously
+    // without blocking vertical scroll or card taps.
     return _SnowCardAncestorScope(
-      child: Stack(
-        key: _cardKey,
-        clipBehavior: Clip.hardEdge,
-        children: [
-          widget.child,
-          Positioned.fill(
-            child: IgnorePointer(
-              child: ClipRRect(
-                borderRadius: widget.borderRadius,
-                child: CustomPaint(
-                  key: const ValueKey<String>('snow-accumulating-cap-paint'),
-                  painter: _DynamicSnowCapPainter(
-                    surface: _surface,
-                    borderRadius: widget.borderRadius,
-                    maxCapHeight: widget.maxCapHeight,
-                    isDark: isDark,
+      child: Listener(
+        key: const ValueKey<String>('snow-card-brush-listener'),
+        behavior: HitTestBehavior.translucent,
+        onPointerMove: _handlePointerMove,
+        onPointerUp: (e) {
+          if (_activeBrushPointer == e.pointer) _activeBrushPointer = null;
+        },
+        onPointerCancel: (e) {
+          if (_activeBrushPointer == e.pointer) _activeBrushPointer = null;
+        },
+        child: Stack(
+          key: _cardKey,
+          clipBehavior: Clip.hardEdge,
+          children: [
+            widget.child,
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ClipRRect(
+                  borderRadius: widget.borderRadius,
+                  child: CustomPaint(
+                    key: const ValueKey<String>('snow-accumulating-cap-paint'),
+                    painter: _DynamicSnowCapPainter(
+                      surface: _surface,
+                      borderRadius: widget.borderRadius,
+                      maxCapHeight: widget.maxCapHeight,
+                      isDark: isDark,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

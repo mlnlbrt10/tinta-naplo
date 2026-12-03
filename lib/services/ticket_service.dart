@@ -309,6 +309,7 @@ class BugTicket {
   }) {
     final now = DateTime.now();
     final rawId = (json['id'] ??
+            json['_id'] ??
             json['ticket_id'] ??
             json['ticketId'] ??
             json['uid'] ??
@@ -475,12 +476,14 @@ class TicketSyncResult {
   final List<BugTicket> tickets;
   final bool fromServer;
   final bool endpointUnsupported;
+  final bool serverOnline;
   final String? errorMessage;
 
   const TicketSyncResult({
     required this.tickets,
     required this.fromServer,
     this.endpointUnsupported = false,
+    this.serverOnline = false,
     this.errorMessage,
   });
 }
@@ -509,8 +512,18 @@ class TicketService {
   static const List<String> listEndpointCandidates = <String>[
     '$baseUrl/api/tickets',
     '$baseUrl/api/tickets/',
+    '$baseUrl/api/tickets/mine',
     '$baseUrl/tickets',
   ];
+
+  static Map<String, String> buildRequestHeaders(String reporterToken) =>
+      <String, String>{
+        'Accept': 'application/json',
+        'User-Agent': 'TintaNaplo-App',
+        'X-Client': 'Tinta-Naplo',
+        if (reporterToken.trim().isNotEmpty)
+          'X-Reporter-Token': reporterToken.trim(),
+      };
 
   final TokenStorageService _storage;
   final http.Client? _injectedClient;
@@ -654,12 +667,7 @@ class TicketService {
       if (remoteIds.isNotEmpty) 'ids': remoteIds.join(','),
     };
 
-    final headers = <String, String>{
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      'X-Client': 'Tinta-Naplo',
-      'X-Reporter-Token': reporterToken,
-    };
+    final headers = buildRequestHeaders(reporterToken);
 
     final ownClient = _injectedClient == null;
     final client = _injectedClient ?? http.Client();
@@ -669,28 +677,33 @@ class TicketService {
 
       for (final endpoint in listEndpointCandidates) {
         final uri = Uri.parse(endpoint).replace(queryParameters: queryParams);
-        final response = await client
-            .get(uri, headers: headers)
-            .timeout(timeout);
+        final response = await _getWithSafeRedirects(
+          client: client,
+          uri: uri,
+          headers: headers,
+          timeout: timeout,
+        );
         lastResponse = response;
 
         if (response.statusCode >= 200 && response.statusCode < 300) {
           final decodedBody = decodeResponseBytes(response.bodyBytes);
-          final bodyTrim = decodedBody.trim();
-          final looksLikeHtml = bodyTrim.startsWith('<!DOCTYPE') ||
-              bodyTrim.startsWith('<html') ||
-              bodyTrim.startsWith('<HTML');
-          if (looksLikeHtml) {
-            // Some proxies redirect unknown GET routes to an HTML login page.
+          if (_looksLikeHtml(decodedBody)) {
+            // Proxies or admin dashboards redirect unknown GET routes to HTML /login.
             continue;
           }
           final serverTickets = _parseTicketList(decodedBody);
           final merged = _mergeServerAndLocal(serverTickets, cached);
           await _persistTickets(merged);
-          return TicketSyncResult(tickets: merged, fromServer: true);
+          return TicketSyncResult(
+            tickets: merged,
+            fromServer: true,
+            serverOnline: true,
+          );
         }
 
-        if (response.statusCode == 404 || response.statusCode == 405) {
+        if (response.statusCode == 404 ||
+            response.statusCode == 405 ||
+            response.statusCode == 302) {
           // Try next resilient candidate route before concluding listing is unavailable.
           continue;
         }
@@ -699,14 +712,59 @@ class TicketService {
         break;
       }
 
+      // Per-ticket lookup fallback when public list routes return 404/405/HTML:
+      // attempt `GET /api/tickets/:id?reporter_token=...` for synced IDs.
+      if (allNotFoundOrNotAllowed && remoteIds.isNotEmpty) {
+        final fetchedById = <BugTicket>[];
+        var anyPerTicketSuccess = false;
+        for (final id in remoteIds.take(12)) {
+          final itemUri = Uri.parse(
+            '$ticketsEndpoint/${Uri.encodeComponent(id)}',
+          ).replace(
+            queryParameters: <String, String>{'reporter_token': reporterToken},
+          );
+          final itemResp = await _getWithSafeRedirects(
+            client: client,
+            uri: itemUri,
+            headers: headers,
+            timeout: timeout,
+          );
+          if (itemResp.statusCode >= 200 && itemResp.statusCode < 300) {
+            final itemBody = decodeResponseBytes(itemResp.bodyBytes);
+            if (!_looksLikeHtml(itemBody)) {
+              final parsed = _parseSingleTicket(itemBody);
+              if (parsed != null) {
+                anyPerTicketSuccess = true;
+                fetchedById.add(parsed);
+              }
+            }
+          }
+        }
+        if (anyPerTicketSuccess) {
+          final merged = _mergeServerAndLocal(fetchedById, cached);
+          await _persistTickets(merged);
+          return TicketSyncResult(
+            tickets: merged,
+            fromServer: true,
+            serverOnline: true,
+          );
+        }
+      }
+
       if (allNotFoundOrNotAllowed) {
-        // The server currently supports POST /api/tickets & DELETE /api/tickets/:id
-        // without exposing a public GET listing endpoint yet, preserve local
-        // submitted tickets cleanly without showing a raw HTTP 404 error.
+        final healthOk = await _checkHealth(
+          client: client,
+          headers: headers,
+          timeout: const Duration(seconds: 4),
+        );
+        // Server accepts POST /api/tickets & PATCH/DELETE /api/tickets/:id while
+        // public GET ticket listing/lookup routes are not exposed yet; preserve
+        // cached submitted tickets cleanly without raw HTTP 404 errors.
         return TicketSyncResult(
           tickets: cached,
           fromServer: false,
           endpointUnsupported: true,
+          serverOnline: healthOk,
           errorMessage: cached.isEmpty
               ? null
               : 'A helyben mentett beküldött hibajegyeid láthatók (az élő állapot-szinkronizálás jelenleg nem elérhető a szerveren).',
@@ -788,17 +846,24 @@ class TicketService {
       queryParameters: <String, String>{'reporter_token': reporterToken},
     );
 
+    final headers = buildRequestHeaders(reporterToken);
     final ownClient = _injectedClient == null;
     final client = _injectedClient ?? http.Client();
     try {
-      final response = await client.delete(
-        uri,
-        headers: <String, String>{
-          'Accept': 'application/json',
-          'X-Client': 'Tinta-Naplo',
-          'X-Reporter-Token': reporterToken,
-        },
-      ).timeout(timeout);
+      var response = await client
+          .delete(uri, headers: headers)
+          .timeout(timeout);
+
+      if (response.statusCode == 405 || response.statusCode == 308) {
+        final trailingUri = Uri.parse(
+          '$ticketsEndpoint/${Uri.encodeComponent(cleanId)}/',
+        ).replace(
+          queryParameters: <String, String>{'reporter_token': reporterToken},
+        );
+        response = await client
+            .delete(trailingUri, headers: headers)
+            .timeout(timeout);
+      }
 
       final serverAccepted = (response.statusCode >= 200 &&
               response.statusCode < 300) ||
@@ -861,6 +926,79 @@ class TicketService {
     final cached = await loadCachedTickets();
     final remaining = cached.where((t) => t.id != ticketId).toList();
     await _persistTickets(remaining);
+  }
+
+  static bool _looksLikeHtml(String body) {
+    final lower = body.trimLeft().toLowerCase();
+    return lower.startsWith('<!doctype') || lower.startsWith('<html');
+  }
+
+  /// Sends a GET request while following same-origin non-`/login` redirects
+  /// manually so `X-Reporter-Token` and `Accept` headers are preserved, and
+  /// `/login` HTML redirects are treated safely as unsupported routes (404).
+  Future<http.Response> _getWithSafeRedirects({
+    required http.Client client,
+    required Uri uri,
+    required Map<String, String> headers,
+    required Duration timeout,
+    int maxRedirects = 2,
+  }) async {
+    var currentUri = uri;
+    late http.Response response;
+    for (int hop = 0; hop <= maxRedirects; hop++) {
+      response = await client.get(currentUri, headers: headers).timeout(timeout);
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        final location = response.headers['location'] ?? '';
+        if (location.isEmpty) break;
+        final nextUri = currentUri.resolve(location);
+        if (nextUri.path.contains('/login') || nextUri.host != currentUri.host) {
+          return http.Response('Redirected to login', 404);
+        }
+        currentUri = nextUri;
+        continue;
+      }
+      break;
+    }
+    return response;
+  }
+
+  Future<bool> _checkHealth({
+    required http.Client client,
+    required Map<String, String> headers,
+    required Duration timeout,
+  }) async {
+    try {
+      final healthResp = await client
+          .get(Uri.parse('$baseUrl/health'), headers: headers)
+          .timeout(timeout);
+      if (healthResp.statusCode >= 200 && healthResp.statusCode < 300) {
+        final decoded = jsonDecode(decodeResponseBytes(healthResp.bodyBytes));
+        return decoded is Map && decoded['ok'] == true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  BugTicket? _parseSingleTicket(String body) {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) {
+        final map = Map<String, dynamic>.from(decoded);
+        final inner = map['ticket'] ?? map['data'];
+        final target =
+            inner is Map ? Map<String, dynamic>.from(inner) : map;
+        if (target.containsKey('id') ||
+            target.containsKey('_id') ||
+            target.containsKey('ticket_id') ||
+            target.containsKey('ticketId') ||
+            target.containsKey('status')) {
+          return BugTicket.fromJson(target, syncedFromServer: true);
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   List<BugTicket> _parseTicketList(String body) {

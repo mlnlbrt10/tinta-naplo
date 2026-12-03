@@ -1622,6 +1622,20 @@ class KretaNotificationService {
     }
   }
 
+  static String resolveActiveNotificationIconPreset() {
+    if (UserProfilePrefs.activeFitymaModeEnabled) {
+      return 'icon_fityma';
+    }
+    final resolved = UserProfilePrefs.activeResolvedAppIconId.trim();
+    if (resolved.isNotEmpty && resolved != 'icon_normal') {
+      return resolved;
+    }
+    if (UserProfilePrefs.activeChristmasModeEnabled) {
+      return 'icon_christmas_cookies_red';
+    }
+    return resolved.isNotEmpty ? resolved : 'icon_normal';
+  }
+
   Future<void> showNotification({
     required int notificationId,
     required KretaNotificationCategory category,
@@ -1642,9 +1656,7 @@ class KretaNotificationService {
           'presentBanner': true,
           'presentList': true,
           'presentSound': true,
-          'appIconPreset': UserProfilePrefs.activeFitymaModeEnabled
-              ? 'icon_fityma'
-              : UserProfilePrefs.activeResolvedAppIconId,
+          'appIconPreset': resolveActiveNotificationIconPreset(),
           if (payload != null) 'payloadJson': payload.toJsonString(),
         },
       );
