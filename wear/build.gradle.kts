@@ -25,8 +25,8 @@ android {
         applicationId = "hu.mlnlbrt.tintanaplo"
         minSdk = 30
         targetSdk = 34
-        versionCode = 7003
-        versionName = "3.2"
+        versionCode = 7004
+        versionName = "4.0"
         resourceConfigurations += listOf("hu", "en")
     }
 
