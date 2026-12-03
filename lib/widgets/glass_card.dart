@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
@@ -825,26 +824,55 @@ class SoftGlassCard extends StatelessWidget {
     }
 
     // When Developer Options' "Real Liquid Glass" is enabled, render dense
-    // scrolling cards using `GlassContainer.card(surfaceStyle: GlassSurfaceStyle.solid)`
-    // for crisp high-contrast OLED readability and 120fps scrolling.
+    // scrolling cards with a lightweight translucent frosted-glass surface and
+    // subtle border highlight (zero BackdropFilter for locked 120fps scrolling).
     if (!isExpanded && TintaLiquidGlassManager.isRealGlassActive(activePrefs)) {
-      final solidColor = color ??
-          (isDark
-              ? (scheme.surface == Colors.black
-                  ? const Color(0xFF12141B)
-                  : const Color(0xFF191C24))
-              : Colors.white);
-      final solidCard = lgw.GlassContainer.card(
-        surfaceStyle: lgw.GlassSurfaceStyle.solid,
-        padding: padding,
-        shape: lgw.LiquidRoundedSuperellipse(
-          borderRadius: effectiveRadius.topLeft.x,
+      final baseTranslucent = isDark
+          ? Colors.white.withValues(alpha: 0.065)
+          : Colors.white.withValues(alpha: 0.72);
+      final translucentFill = color != null
+          ? Color.alphaBlend(
+              color!.withValues(
+                alpha: (color!.a * (isDark ? 0.16 : 0.22)).clamp(0.05, 0.20),
+              ),
+              baseTranslucent,
+            )
+          : baseTranslucent;
+      final translucentBorder = border ??
+          Border.all(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.12)
+                : Colors.black.withValues(alpha: 0.08),
+            width: 1.0,
+          );
+      final translucentCard = ClipRRect(
+        borderRadius: effectiveRadius,
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Container(
+              key: const ValueKey<String>('real-glass-translucent-card'),
+              padding: padding,
+              decoration: BoxDecoration(
+                color: translucentFill,
+                borderRadius: effectiveRadius,
+                border: translucentBorder,
+              ),
+              child: readabilityProtectedContent,
+            ),
+            Positioned.fill(
+              child: OpticalGlassSpecularRim(
+                borderRadius: effectiveRadius,
+                isDark: isDark,
+                intensity: 0.60,
+                accentTint: scheme.primary,
+              ),
+            ),
+          ],
         ),
-        color: solidColor,
-        child: readabilityProtectedContent,
       );
       return wrapLightweightStretch(
-        maybeWrapSnowCap(RepaintBoundary(child: solidCard)),
+        maybeWrapSnowCap(RepaintBoundary(child: translucentCard)),
       );
     }
 

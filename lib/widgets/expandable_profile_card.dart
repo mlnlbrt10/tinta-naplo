@@ -840,12 +840,15 @@ class _StreamlinedProfileModalSheetState
             fullStudentName: widget.student?.name,
           );
 
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(activePrefs);
     final menuTileBg = isDark
-        ? Colors.white.withValues(alpha: 0.05)
-        : const Color(0xFFF4F6F8);
+        ? Colors.white.withValues(alpha: isRealGlass ? 0.065 : 0.05)
+        : (isRealGlass
+            ? Colors.white.withValues(alpha: 0.72)
+            : const Color(0xFFF4F6F8));
     final menuTileBorder = isDark
-        ? Colors.white.withValues(alpha: 0.08)
-        : Colors.black.withValues(alpha: 0.06);
+        ? Colors.white.withValues(alpha: isRealGlass ? 0.12 : 0.08)
+        : Colors.black.withValues(alpha: isRealGlass ? 0.08 : 0.06);
     final maxSheetHeight =
         ((MediaQuery.sizeOf(context).height - bottomInset) * 0.86)
             .clamp(240.0, 820.0);

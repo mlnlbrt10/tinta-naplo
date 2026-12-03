@@ -14,26 +14,26 @@ import 'tinta_liquid_glass.dart';
 /// Impeller safety rules enforced throughout:
 /// - Never wrap `lgw.*` glass surfaces in Flutter `Opacity`, `AnimatedOpacity`,
 ///   `FadeTransition`, or `ClipRRect` (which breaks live backdrop sampling).
-/// - Calibrated smooth convex dome lens optics (`thickness: 16.0–20.0`,
-///   `refractiveIndex: 1.16–1.22`, `chromaticAberration: 0.28–0.38`,
-///   `lightIntensity: 1.65–1.95`, `ambientStrength: 0.50`, crisp `blur: 2.0–4.0`,
-///   top-left specular highlight angle, subtle bottom-right rim reflection,
-///   and `GlassQuality.premium` always forced) so lenses cleanly bend and
-///   magnify underlying live UI elements without UV-folding icon streaks.
+/// - Calibrated "Goldilocks" clear-glass refraction optics (`blur: 0.5–1.0`,
+///   `thickness: 14.5–16.5`, `refractiveIndex: 1.17–1.21`,
+///   `chromaticAberration: 0.32–0.42`, `lightIntensity: 1.70–1.95`,
+///   `ambientStrength: 0.48`, `glassColor` dark alpha `0.06`–`0.08`, and
+///   `GlassQuality.premium`) so underlying card borders and text remain razor-sharp
+///   and visibly curve at the glass perimeter with zero washout or UV mirroring.
 class RealLiquidGlassTheme {
   RealLiquidGlassTheme._();
 
   /// Upper-left 135-degree primary specular highlight angle matching `GlassDefaults.lightAngle`.
   static const double specularLightAngle = 0.75 * math.pi;
 
-  /// Smooth convex dome magnification for bottom navigation droplets (`1.08–1.12`).
-  static const double tabMagnification = 1.10;
+  /// Smooth dome magnification for bottom navigation droplets without UV mirroring.
+  static const double tabMagnification = 1.09;
 
-  /// Smooth convex dome magnification for inline/segmented bars (`1.08–1.12`).
-  static const double segmentedMagnification = 1.09;
+  /// Smooth dome magnification for inline/segmented bars.
+  static const double segmentedMagnification = 1.07;
 
-  /// Gentle edge pinch strength preventing Snell UV folding on compact icons.
-  static const double indicatorPinchStrength = 0.22;
+  /// Meniscus pinch strength curving only the outer lens perimeter cleanly.
+  static const double indicatorPinchStrength = 0.20;
 
   /// Springy, elastic jelly squeeze factor for interactive glass buttons/chips.
   static const double buttonStretch = 0.30;
@@ -77,18 +77,18 @@ class RealLiquidGlassTheme {
         (t.lightIntensity / LiquidGlassTuning.maxLightIntensity).clamp(0.0, 1.0);
 
     final thickness =
-        (thicknessOverride ?? (16.0 + refNorm * 4.0)).clamp(16.0, 20.0);
-    final ri = (1.16 + refNorm * 0.06).clamp(1.16, 1.22);
-    final dispersion = (0.28 + dispNorm * 0.10).clamp(0.28, 0.38);
-    final light = (1.65 + lightNorm * 0.30).clamp(1.65, 1.95);
+        (thicknessOverride ?? (14.5 + refNorm * 2.0)).clamp(14.5, 16.5);
+    final ri = (1.17 + refNorm * 0.04).clamp(1.17, 1.21);
+    final dispersion = (0.32 + dispNorm * 0.10).clamp(0.32, 0.42);
+    final light = (1.70 + lightNorm * 0.25).clamp(1.70, 1.95);
 
     final glassColor = tintColor != null
         ? (tintColor.a > 0.16
             ? tintColor.withValues(alpha: isDark ? 0.10 : 0.16)
             : tintColor)
         : (isDark
-            ? Colors.white.withValues(alpha: 0.08)
-            : Colors.white.withValues(alpha: 0.24));
+            ? Colors.white.withValues(alpha: 0.06)
+            : Colors.white.withValues(alpha: 0.22));
 
     return lgw.LiquidGlassSettings(
       glassColor: glassColor,
@@ -100,9 +100,9 @@ class RealLiquidGlassTheme {
       refractiveIndex: ri,
       saturation: saturationOverride ?? (isDark ? 1.40 : 1.25),
       glowIntensity: 0.90,
-      ambientStrength: 0.50,
+      ambientStrength: 0.48,
       ambientRim: ambientRimOverride ?? (isDark ? 0.48 : 0.34),
-      rimLight: rimLightOverride ?? (isDark ? 0.72 : 0.54),
+      rimLight: rimLightOverride ?? (isDark ? 0.76 : 0.56),
       rimShade: 0.0,
       rimShadeEnds: 0.0,
       fresnelStrength: fresnelOverride ?? 1.38,
@@ -116,23 +116,23 @@ class RealLiquidGlassTheme {
 
   /// App-wide classic-optics `GlassThemeData` tuned for `Real Liquid Glass` so
   /// any un-overridden `lgw.*` widget inherits `GlassQuality.premium` and
-  /// convex-dome wet-glass OLED depth.
+  /// crystal-clear Goldilocks water-like glass optics without blur washout.
   static lgw.GlassThemeData get themeData => const lgw.GlassThemeData(
         style: lgw.GlassStyle.classic,
         dark: lgw.GlassThemeVariant(
           quality: lgw.GlassQuality.premium,
           settings: lgw.GlassThemeSettings(
-            glassColor: Color(0x14FFFFFF),
-            thickness: 18.0,
-            blur: 3.0,
-            chromaticAberration: 0.33,
+            glassColor: Color(0x0FFFFFFF),
+            thickness: 15.5,
+            blur: 0.75,
+            chromaticAberration: 0.37,
             lightAngle: specularLightAngle,
-            lightIntensity: 1.80,
-            ambientStrength: 0.50,
+            lightIntensity: 1.82,
+            ambientStrength: 0.48,
             refractiveIndex: 1.19,
             saturation: 1.40,
             fresnelStrength: 1.38,
-            rimLight: 0.72,
+            rimLight: 0.76,
             rimShade: 0.0,
             rimShadeEnds: 0.0,
             specularSharpness: lgw.GlassSpecularSharpness.sharp,
@@ -142,17 +142,17 @@ class RealLiquidGlassTheme {
         light: lgw.GlassThemeVariant(
           quality: lgw.GlassQuality.premium,
           settings: lgw.GlassThemeSettings(
-            glassColor: Color(0x3DFFFFFF),
-            thickness: 18.0,
-            blur: 3.0,
-            chromaticAberration: 0.33,
+            glassColor: Color(0x38FFFFFF),
+            thickness: 15.5,
+            blur: 0.75,
+            chromaticAberration: 0.37,
             lightAngle: specularLightAngle,
-            lightIntensity: 1.80,
-            ambientStrength: 0.50,
+            lightIntensity: 1.82,
+            ambientStrength: 0.48,
             refractiveIndex: 1.19,
             saturation: 1.25,
             fresnelStrength: 1.38,
-            rimLight: 0.54,
+            rimLight: 0.56,
             rimShade: 0.0,
             rimShadeEnds: 0.0,
             specularSharpness: lgw.GlassSpecularSharpness.sharp,
@@ -161,9 +161,10 @@ class RealLiquidGlassTheme {
         ),
       );
 
-  /// Maps Developer Options live tuning (`LiquidGlassTuning`) into smooth
-  /// convex-dome optical `LiquidGlassSettings` for tracks, buttons, chips,
-  /// dialogs, and modal sheets.
+  /// Maps Developer Options live tuning (`LiquidGlassTuning`) into
+  /// crystal-clear "Goldilocks" `LiquidGlassSettings` (`blur: 0.5–1.0`,
+  /// `thickness: 14.5–16.5`, `refractiveIndex: 1.17–1.21`) for bars, pills,
+  /// buttons, chips, thumbs, dialogs, and modal sheets.
   static lgw.LiquidGlassSettings trackSettings({
     required Brightness brightness,
     LiquidGlassTuning? tuning,
@@ -173,7 +174,7 @@ class RealLiquidGlassTheme {
   }) {
     final t = tuning ?? TintaLiquidGlassManager.activeTuning;
     final blurNorm = (t.blur / LiquidGlassTuning.maxBlur).clamp(0.0, 1.0);
-    final blur = (blurOverride ?? (2.0 + blurNorm * 2.0)).clamp(2.0, 4.0);
+    final blur = (blurOverride ?? (0.5 + blurNorm * 0.5)).clamp(0.5, 1.0);
     return _buildOpticalSettings(
       brightness: brightness,
       tuning: t,
@@ -183,10 +184,38 @@ class RealLiquidGlassTheme {
     );
   }
 
-  /// Clear, convex-dome, glossy lens droplet optics (`blur: 0.0`,
-  /// `thickness: 16–20`, `refractiveIndex: 1.16–1.22`, `chromaticAberration:
-  /// 0.28–0.38`, `lightIntensity: 1.65–1.95`, `ambientStrength: 0.50`) with
-  /// bright top-left specular rim highlights across every pointer state.
+  /// Visible translucent capsule/circle settings for top Timetable controls and
+  /// active day lens (`Colors.white.withValues(alpha: 0.08)` dark fill, glossy
+  /// specular rim highlight, and Goldilocks refraction).
+  static lgw.LiquidGlassSettings topControlSettings({
+    required Brightness brightness,
+    LiquidGlassTuning? tuning,
+    Color? tintColor,
+  }) {
+    final isDark = brightness == Brightness.dark;
+    final effectiveTint = tintColor != null
+        ? Color.alphaBlend(
+            tintColor.withValues(alpha: isDark ? 0.12 : 0.16),
+            isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.white.withValues(alpha: 0.24),
+          )
+        : (isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.white.withValues(alpha: 0.24));
+    return trackSettings(
+      brightness: brightness,
+      tuning: tuning,
+      tintColor: effectiveTint,
+      blurOverride: 0.75,
+    );
+  }
+
+  /// Clear, Goldilocks water-like lens droplet optics (`blur: 0.0` at the outer
+  /// pass paired with `innerBlur: 0.75`, `thickness: 14.5–16.5`,
+  /// `refractiveIndex: 1.17–1.21`, `chromaticAberration: 0.32–0.42`,
+  /// `lightIntensity: 1.70–1.95`, `ambientStrength: 0.48`) with a crisp
+  /// wet-glass specular border highlight.
   static lgw.LiquidGlassSettings indicatorSettings({
     required Brightness brightness,
     LiquidGlassTuning? tuning,
@@ -198,11 +227,11 @@ class RealLiquidGlassTheme {
       tuning: tuning,
       tintColor: tintColor ??
           (isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : Colors.white.withValues(alpha: 0.24)),
+              ? Colors.white.withValues(alpha: 0.06)
+              : Colors.white.withValues(alpha: 0.22)),
       blur: 0.0,
       ambientRimOverride: isDark ? 0.52 : 0.36,
-      rimLightOverride: isDark ? 0.78 : 0.58,
+      rimLightOverride: isDark ? 0.80 : 0.60,
       fresnelOverride: 1.42,
       saturationOverride: isDark ? 1.42 : 1.26,
     );
@@ -377,7 +406,7 @@ class RealGlassChip extends StatelessWidget {
           settings: RealLiquidGlassTheme.trackSettings(
             brightness: brightness,
             tintColor: tint,
-            blurOverride: 2.8,
+            blurOverride: 0.75,
           ),
           child: Padding(
             padding: padding,
@@ -473,7 +502,7 @@ class RealGlassStepperButton extends StatelessWidget {
           settings: RealLiquidGlassTheme.trackSettings(
             brightness: brightness,
             tintColor: tintColor ?? scheme.primary.withValues(alpha: 0.08),
-            blurOverride: 2.6,
+            blurOverride: 0.70,
           ),
           child: Center(
             child: Icon(
@@ -546,9 +575,9 @@ class RealGlassDialog extends StatelessWidget {
                       settings: RealLiquidGlassTheme.trackSettings(
                         brightness: brightness,
                         tintColor: isDark
-                            ? Colors.white.withValues(alpha: 0.08)
+                            ? Colors.white.withValues(alpha: 0.06)
                             : Colors.white.withValues(alpha: 0.24),
-                        blurOverride: 3.6,
+                        blurOverride: 1.0,
                       ),
                       child: const SizedBox.expand(),
                     );
@@ -601,8 +630,8 @@ class RealGlassDialog extends StatelessWidget {
   }
 }
 
-/// High-contrast solid OLED dark surface for dense scrolling list cards when
-/// Real Liquid Glass is active (uses `GlassSurfaceStyle.solid` for 120fps).
+/// Lightweight translucent frosted-glass card surface for dense scrolling lists
+/// when Developer Options' "Real Liquid Glass" is active (locked at 120fps).
 class RealGlassSolidCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -619,11 +648,23 @@ class RealGlassSolidCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return lgw.GlassContainer.card(
-      surfaceStyle: lgw.GlassSurfaceStyle.solid,
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final fill = color ??
+        (isDark
+            ? Colors.white.withValues(alpha: 0.065)
+            : Colors.white.withValues(alpha: 0.72));
+    return Container(
       padding: padding,
-      shape: lgw.LiquidRoundedSuperellipse(borderRadius: borderRadius),
-      color: color,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.black.withValues(alpha: 0.08),
+          width: 1.0,
+        ),
+      ),
       child: child,
     );
   }

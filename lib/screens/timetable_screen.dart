@@ -1379,21 +1379,28 @@ class _TimetableScreenState extends State<TimetableScreen>
     required BoxBorder? border,
     required Widget child,
     VoidCallback? onTap,
+    Key? realGlassKey,
+    bool isCircular = false,
+    double? width,
+    double? height,
   }) {
     if (TintaLiquidGlassManager.isRealGlassActive(prefs)) {
       final brightness = Theme.of(context).brightness;
-      final shape = lgw.LiquidRoundedSuperellipse(
-        borderRadius: borderRadius.topLeft.x,
-      );
-      final settings = RealLiquidGlassTheme.trackSettings(
+      final shape = isCircular
+          ? const lgw.LiquidOval()
+          : const lgw.LiquidRoundedSuperellipse(borderRadius: 999);
+      final settings = RealLiquidGlassTheme.topControlSettings(
         brightness: brightness,
         tintColor: color,
       );
       final quality = RealLiquidGlassTheme.resolveQuality();
       if (onTap != null) {
         return lgw.GlassButton.custom(
+          key: realGlassKey,
           onTap: onTap,
-          useOwnLayer: false,
+          useOwnLayer: true,
+          width: width,
+          height: height,
           quality: quality,
           stretch: RealLiquidGlassTheme.buttonStretch,
           interactionScale: RealLiquidGlassTheme.buttonInteractionScale,
@@ -1406,7 +1413,10 @@ class _TimetableScreenState extends State<TimetableScreen>
         );
       }
       return lgw.GlassContainer(
-        useOwnLayer: false,
+        key: realGlassKey,
+        useOwnLayer: true,
+        width: width,
+        height: height,
         quality: quality,
         shape: shape,
         settings: settings,
@@ -1436,10 +1446,13 @@ class _TimetableScreenState extends State<TimetableScreen>
     required IconData icon,
     required VoidCallback onTap,
     bool compactWidth = false,
+    Key? realGlassKey,
   }) {
     final isDark = theme.brightness == Brightness.dark;
     final liquid = prefs.liquidGlassEnabled;
     final min = MinimalistTokens.of(prefs);
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(prefs);
+    final controlSize = min.enabled ? 32.0 : (compactWidth ? 36.0 : 38.0);
     final bubbleBorder = liquid
         ? Colors.white.withValues(alpha: isDark ? 0.20 : 0.48)
         : theme.dividerColor;
@@ -1448,20 +1461,142 @@ class _TimetableScreenState extends State<TimetableScreen>
       message: tooltip,
       child: _buildFloatingTopControlPill(
         prefs: prefs,
+        realGlassKey: realGlassKey,
+        isCircular: isRealGlass,
+        width: isRealGlass ? controlSize : null,
+        height: isRealGlass ? controlSize : null,
         color: null,
         onTap: onTap,
-        padding: min.enabled
-            ? const EdgeInsets.symmetric(horizontal: 7, vertical: 6)
-            : (compactWidth
-                ? const EdgeInsets.symmetric(horizontal: 7, vertical: 8)
-                : const EdgeInsets.symmetric(horizontal: 10, vertical: 9)),
+        padding: isRealGlass
+            ? EdgeInsets.zero
+            : (min.enabled
+                ? const EdgeInsets.symmetric(horizontal: 7, vertical: 6)
+                : (compactWidth
+                    ? const EdgeInsets.symmetric(horizontal: 7, vertical: 8)
+                    : const EdgeInsets.symmetric(horizontal: 10, vertical: 9))),
         borderRadius: BorderRadius.circular(min.enabled ? 11 : 20),
         border: Border.all(color: bubbleBorder, width: min.borderWidth),
-        child: Icon(
-          icon,
-          size: min.enabled ? 16 : (compactWidth ? 17 : 18),
-          color: scheme.onSurface,
+        child: Center(
+          child: Icon(
+            icon,
+            size: min.enabled ? 16 : (compactWidth ? 17 : 18),
+            color: scheme.onSurface,
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildRealGlassViewSwitcher({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required MinimalistTokens min,
+    required double height,
+  }) {
+    final isDark = theme.brightness == Brightness.dark;
+    final quality = RealLiquidGlassTheme.resolveQuality();
+    final switcherWidth = min.enabled ? 64.0 : 68.0;
+
+    return SizedBox(
+      width: switcherWidth,
+      height: height,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: lgw.GlassContainer(
+              key: const ValueKey<String>('real-glass-timetable-view-track'),
+              useOwnLayer: true,
+              quality: quality,
+              shape: const lgw.LiquidRoundedSuperellipse(borderRadius: 999),
+              settings: RealLiquidGlassTheme.topControlSettings(
+                brightness: theme.brightness,
+              ),
+              child: const SizedBox.expand(),
+            ),
+          ),
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: IgnorePointer(
+                child: AnimatedAlign(
+                  alignment: _isWeeklyMode
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: FractionallySizedBox(
+                    widthFactor: 0.5,
+                    heightFactor: 1.0,
+                    child: lgw.GlassContainer(
+                      key: const ValueKey<String>(
+                        'real-glass-timetable-view-droplet',
+                      ),
+                      useOwnLayer: true,
+                      quality: quality,
+                      shape: const lgw.LiquidOval(),
+                      settings: RealLiquidGlassTheme.indicatorSettings(
+                        brightness: theme.brightness,
+                        tintColor: scheme.primary.withValues(
+                          alpha: isDark ? 0.16 : 0.22,
+                        ),
+                      ),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Tooltip(
+                    message: uwu('Napi nézet'),
+                    child: GestureDetector(
+                      key: const ValueKey<String>(
+                        'real-glass-timetable-view-daily',
+                      ),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _setWeeklyMode(false),
+                      child: Center(
+                        child: Icon(
+                          Icons.view_day_rounded,
+                          size: 15,
+                          color: !_isWeeklyMode
+                              ? (isDark ? Colors.white : scheme.primary)
+                              : scheme.onSurface.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Tooltip(
+                    message: uwu('Heti nézet'),
+                    child: GestureDetector(
+                      key: const ValueKey<String>(
+                        'real-glass-timetable-view-weekly',
+                      ),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _setWeeklyMode(true),
+                      child: Center(
+                        child: Icon(
+                          Icons.view_week_rounded,
+                          size: 15,
+                          color: _isWeeklyMode
+                              ? (isDark ? Colors.white : scheme.primary)
+                              : scheme.onSurface.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1476,8 +1611,10 @@ class _TimetableScreenState extends State<TimetableScreen>
   ) {
     final isDark = theme.brightness == Brightness.dark;
     final liquid = effectivePrefs.liquidGlassEnabled;
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
     final min = MinimalistTokens.of(effectivePrefs);
     final compactWidth = MediaQuery.sizeOf(context).width < 410 && !min.enabled;
+    final controlSize = min.enabled ? 32.0 : (compactWidth ? 36.0 : 38.0);
     final selectedDay = DateTime(
       monday.year,
       monday.month,
@@ -1500,6 +1637,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           tooltip: 'Előző hét',
           icon: Icons.chevron_left_rounded,
           compactWidth: compactWidth,
+          realGlassKey: const ValueKey<String>('real-glass-timetable-prev-week'),
           onTap: () => _shiftWeek(-1),
         ),
         SizedBox(width: gap),
@@ -1508,6 +1646,9 @@ class _TimetableScreenState extends State<TimetableScreen>
             message: uwu('Dátum választása'),
             child: _buildFloatingTopControlPill(
               prefs: effectivePrefs,
+              realGlassKey:
+                  const ValueKey<String>('real-glass-timetable-week-pill'),
+              height: isRealGlass ? controlSize : null,
               color: null,
               onTap: _openDatePicker,
               padding: min.enabled
@@ -1558,6 +1699,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           tooltip: 'Következő hét',
           icon: Icons.chevron_right_rounded,
           compactWidth: compactWidth,
+          realGlassKey: const ValueKey<String>('real-glass-timetable-next-week'),
           onTap: () => _shiftWeek(1),
         ),
         SizedBox(width: gap),
@@ -1565,6 +1707,9 @@ class _TimetableScreenState extends State<TimetableScreen>
           message: uwu('Ugrás a mai napra'),
           child: _buildFloatingTopControlPill(
             prefs: effectivePrefs,
+            realGlassKey:
+                const ValueKey<String>('real-glass-timetable-today-pill'),
+            height: isRealGlass ? controlSize : null,
             onTap: _jumpToToday,
             color: isViewingToday
                 ? null
@@ -1606,37 +1751,45 @@ class _TimetableScreenState extends State<TimetableScreen>
           ),
         ),
         SizedBox(width: gap),
-        _buildFloatingTopControlPill(
-          prefs: effectivePrefs,
-          color: null,
-          padding: min.enabled
-              ? const EdgeInsets.symmetric(horizontal: 3, vertical: 3)
-              : (compactWidth
-                  ? const EdgeInsets.symmetric(horizontal: 3, vertical: 4)
-                  : const EdgeInsets.symmetric(horizontal: 5, vertical: 5)),
-          borderRadius: radius,
-          border: Border.all(color: pillBorder, width: min.borderWidth),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildCompactModeSegment(
-                scheme: scheme,
-                tooltip: uwu('Napi nézet'),
-                icon: Icons.view_day_rounded,
-                selected: !_isWeeklyMode,
-                onTap: () => _setWeeklyMode(false),
-              ),
-              const SizedBox(width: 2),
-              _buildCompactModeSegment(
-                scheme: scheme,
-                tooltip: uwu('Heti nézet'),
-                icon: Icons.view_week_rounded,
-                selected: _isWeeklyMode,
-                onTap: () => _setWeeklyMode(true),
-              ),
-            ],
+        if (isRealGlass)
+          _buildRealGlassViewSwitcher(
+            theme: theme,
+            scheme: scheme,
+            min: min,
+            height: controlSize,
+          )
+        else
+          _buildFloatingTopControlPill(
+            prefs: effectivePrefs,
+            color: null,
+            padding: min.enabled
+                ? const EdgeInsets.symmetric(horizontal: 3, vertical: 3)
+                : (compactWidth
+                    ? const EdgeInsets.symmetric(horizontal: 3, vertical: 4)
+                    : const EdgeInsets.symmetric(horizontal: 5, vertical: 5)),
+            borderRadius: radius,
+            border: Border.all(color: pillBorder, width: min.borderWidth),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildCompactModeSegment(
+                  scheme: scheme,
+                  tooltip: uwu('Napi nézet'),
+                  icon: Icons.view_day_rounded,
+                  selected: !_isWeeklyMode,
+                  onTap: () => _setWeeklyMode(false),
+                ),
+                const SizedBox(width: 2),
+                _buildCompactModeSegment(
+                  scheme: scheme,
+                  tooltip: uwu('Heti nézet'),
+                  icon: Icons.view_week_rounded,
+                  selected: _isWeeklyMode,
+                  onTap: () => _setWeeklyMode(true),
+                ),
+              ],
+            ),
           ),
-        ),
         SizedBox(width: gap),
         Tooltip(
           message: uwuLabel(
@@ -1645,6 +1798,11 @@ class _TimetableScreenState extends State<TimetableScreen>
           ),
           child: _buildFloatingTopControlPill(
             prefs: effectivePrefs,
+            realGlassKey:
+                const ValueKey<String>('real-glass-timetable-filter-btn'),
+            isCircular: isRealGlass,
+            width: isRealGlass ? controlSize : null,
+            height: isRealGlass ? controlSize : null,
             onTap: () {
               HapticFeedback.selectionClick();
               setState(() => _showFilterPanel = !_showFilterPanel);
@@ -1654,14 +1812,19 @@ class _TimetableScreenState extends State<TimetableScreen>
                     ? scheme.primary.withValues(alpha: isDark ? 0.28 : 0.18)
                     : scheme.primary)
                 : null,
-            padding: min.enabled
-                ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
-                : (compactWidth
-                    ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
-                    : const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 9,
-                      )),
+            padding: isRealGlass
+                ? EdgeInsets.zero
+                : (min.enabled
+                    ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
+                    : (compactWidth
+                        ? const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 8,
+                          )
+                        : const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 9,
+                          ))),
             borderRadius: radius,
             border: Border.all(
               color: _showFilterPanel
@@ -1671,20 +1834,22 @@ class _TimetableScreenState extends State<TimetableScreen>
                   : pillBorder,
               width: min.borderWidth,
             ),
-            child: Icon(
-              Icons.tune_rounded,
-              size: min.enabled ? 14 : 16,
-              color: _showFilterPanel
-                  ? (liquid
-                      ? (isDark ? Colors.white : scheme.primary)
-                      : scheme.onPrimary)
-                  : scheme.onSurface,
+            child: Center(
+              child: Icon(
+                Icons.tune_rounded,
+                size: min.enabled ? 14 : 16,
+                color: _showFilterPanel
+                    ? (liquid
+                        ? (isDark ? Colors.white : scheme.primary)
+                        : scheme.onPrimary)
+                    : scheme.onSurface,
+              ),
             ),
           ),
         ),
       ],
     );
-    if (!TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
+    if (!isRealGlass) {
       return controlsRow;
     }
     return ValueListenableBuilder<int>(
@@ -1694,11 +1859,11 @@ class _TimetableScreenState extends State<TimetableScreen>
         TintaLiquidGlassManager.syncTuningFromPrefs(effectivePrefs);
         return lgw.AdaptiveLiquidGlassLayer(
           key: const ValueKey<String>('real-glass-timetable-top-layer'),
-          settings: RealLiquidGlassTheme.trackSettings(
+          settings: RealLiquidGlassTheme.topControlSettings(
             brightness: theme.brightness,
           ),
           quality: RealLiquidGlassTheme.resolveQuality(),
-          blendAmount: 14.0,
+          blendAmount: 0.0,
           child: child!,
         );
       },
