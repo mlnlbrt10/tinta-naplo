@@ -2176,9 +2176,10 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                   horizontal: 5,
                   vertical: 4,
                 ),
-                magnification: 1.03,
-                indicatorPinchStrength: 0.40,
-                innerBlur: 4.0,
+                magnification: RealLiquidGlassTheme.segmentedMagnification,
+                indicatorPinchStrength:
+                    RealLiquidGlassTheme.indicatorPinchStrength,
+                innerBlur: 2.6,
                 enableBlend: true,
                 blendAmount: 12.0,
                 indicatorLens: RealLiquidGlassTheme.segmentedLensOptics,
@@ -2240,7 +2241,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                                 ),
                                 settings: RealLiquidGlassTheme.trackSettings(
                                   brightness: theme.brightness,
-                                  blurOverride: 4.5,
+                                  blurOverride: 2.8,
                                 ),
                                 child: const SizedBox.expand(),
                               ),
@@ -2268,7 +2269,8 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                         !_isRealGlassInteracting ? Colors.transparent : indColor,
                     settings: trackSettings,
                     indicatorSettings: indSettings,
-                    indicatorPinchStrength: 0.40,
+                    indicatorPinchStrength:
+                        RealLiquidGlassTheme.indicatorPinchStrength,
                     indicatorLens: RealLiquidGlassTheme.segmentedLensOptics,
                     indicatorExpansion: const EdgeInsets.symmetric(
                       horizontal: 4,

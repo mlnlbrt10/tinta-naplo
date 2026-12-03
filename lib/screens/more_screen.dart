@@ -10801,6 +10801,7 @@ class _MoreScreenState extends State<MoreScreen>
         ? const <SubjectAbsenceGroup>[]
         : _getMemoizedSubjectGroups(pageFilter, filtered, refLessons);
 
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(_currentPrefs);
     return ShaderMask(
       key: ValueKey<String>('attendance-list-fade-${pageFilter.name}'),
       blendMode: BlendMode.dstIn,
@@ -10812,6 +10813,18 @@ class _MoreScreenState extends State<MoreScreen>
           ).createShader(bounds);
         }
         final topStop = (14.0 / h).clamp(0.015, 0.08);
+        if (isRealGlass) {
+          return LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: <double>[0.0, topStop, 1.0],
+            colors: const <Color>[
+              Colors.transparent,
+              Colors.white,
+              Colors.white,
+            ],
+          ).createShader(bounds);
+        }
         final bottomStop = (1.0 - (40.0 / h)).clamp(0.84, 0.985);
         return LinearGradient(
           begin: Alignment.topCenter,

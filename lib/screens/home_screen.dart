@@ -2142,11 +2142,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       : 10.0)
                   : (mediaBottom +
                       (activePrefs.minimalistModeEnabled ? 8.0 : 12.0));
-              final bottomFade = hideChromeForLandscapeTimetable
-                  ? 0.0
-                  : (isIOSPlatform
-                      ? (dockHeight + dockBottomOffset + 18.0)
-                      : (88.0 + mediaBottom * 0.35));
+              final isRealGlass =
+                  TintaLiquidGlassManager.isRealGlassActive(activePrefs);
+              final bottomFade =
+                  (hideChromeForLandscapeTimetable || isRealGlass)
+                      ? 0.0
+                      : (isIOSPlatform
+                          ? (dockHeight + dockBottomOffset + 18.0)
+                          : (88.0 + mediaBottom * 0.35));
               return VerticalScrollEdgeFades(
                 prefs: activePrefs,
                 topHeaderHeight: 0.0,
@@ -2400,8 +2403,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               unselectedIconColor: inactiveIconColor,
               magnification: RealLiquidGlassTheme.tabMagnification,
               indicatorLens: RealLiquidGlassTheme.tabBarLensOptics,
-              indicatorPinchStrength: 0.40,
-              innerBlur: 4.5,
+              indicatorPinchStrength:
+                  RealLiquidGlassTheme.indicatorPinchStrength,
+              innerBlur: 2.6,
               enableBlend: true,
               blendAmount: 14.0,
               indicatorColor:
@@ -3345,7 +3349,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               min.horizontalPagePadding,
               min.enabled ? 2 : 4,
               min.horizontalPagePadding,
-              (min.enabled ? 76 : 108) + MediaQuery.paddingOf(context).bottom,
+              ((TintaLiquidGlassManager.isRealGlassActive(_activePrefs) ||
+                          !min.enabled)
+                      ? 108.0
+                      : 76.0) +
+                  MediaQuery.paddingOf(context).bottom,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,

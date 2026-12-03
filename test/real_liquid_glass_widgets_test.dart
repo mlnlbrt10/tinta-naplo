@@ -14,6 +14,7 @@ import 'package:tinta_naplo/services/kreta_client.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
 import 'package:tinta_naplo/widgets/animation_helpers.dart';
+import 'package:tinta_naplo/widgets/christmas_snowfall_overlay.dart';
 import 'package:tinta_naplo/widgets/expandable_profile_card.dart';
 import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
 import 'package:tinta_naplo/widgets/glass_card.dart';
@@ -90,7 +91,8 @@ void main() {
       );
     });
 
-    test('RealLiquidGlassTheme optics are calibrated for genuine refractive OLED glass',
+    test(
+        'RealLiquidGlassTheme optics are calibrated for convex-dome OLED glass without UV folding',
         () {
       expect(
         RealLiquidGlassTheme.resolveQuality(),
@@ -100,7 +102,15 @@ void main() {
       expect(RealLiquidGlassTheme.segmentedLensOptics.enabled, isFalse);
       expect(
         RealLiquidGlassTheme.tabMagnification,
-        inInclusiveRange(1.04, 1.07),
+        inInclusiveRange(1.08, 1.12),
+      );
+      expect(
+        RealLiquidGlassTheme.segmentedMagnification,
+        inInclusiveRange(1.08, 1.12),
+      );
+      expect(
+        RealLiquidGlassTheme.indicatorPinchStrength,
+        lessThanOrEqualTo(0.28),
       );
       expect(RealLiquidGlassTheme.buttonStretch, closeTo(0.30, 0.001));
       expect(
@@ -112,24 +122,30 @@ void main() {
         final track = RealLiquidGlassTheme.trackSettings(brightness: brightness);
         final indicator =
             RealLiquidGlassTheme.indicatorSettings(brightness: brightness);
-        expect(track.thickness, inInclusiveRange(28.0, 36.0));
-        expect(indicator.thickness, inInclusiveRange(28.0, 36.0));
-        expect(track.refractiveIndex, inInclusiveRange(1.38, 1.48));
-        expect(indicator.refractiveIndex, inInclusiveRange(1.38, 1.48));
-        expect(track.chromaticAberration, inInclusiveRange(0.35, 0.55));
-        expect(indicator.chromaticAberration, inInclusiveRange(0.35, 0.55));
-        expect(track.lightIntensity, inInclusiveRange(1.35, 1.65));
-        expect(indicator.lightIntensity, inInclusiveRange(1.35, 1.65));
-        expect(track.ambientStrength, closeTo(0.45, 0.001));
-        expect(indicator.ambientStrength, closeTo(0.45, 0.001));
-        expect(track.blur, inInclusiveRange(4.0, 8.0));
+        expect(track.thickness, inInclusiveRange(16.0, 20.0));
+        expect(indicator.thickness, inInclusiveRange(16.0, 20.0));
+        expect(track.refractiveIndex, inInclusiveRange(1.16, 1.22));
+        expect(indicator.refractiveIndex, inInclusiveRange(1.16, 1.22));
+        expect(track.chromaticAberration, inInclusiveRange(0.28, 0.38));
+        expect(indicator.chromaticAberration, inInclusiveRange(0.28, 0.38));
+        expect(track.lightIntensity, inInclusiveRange(1.65, 1.95));
+        expect(indicator.lightIntensity, inInclusiveRange(1.65, 1.95));
+        expect(
+          track.lightAngle,
+          closeTo(RealLiquidGlassTheme.specularLightAngle, 0.001),
+        );
+        expect(track.ambientStrength, closeTo(0.50, 0.001));
+        expect(indicator.ambientStrength, closeTo(0.50, 0.001));
+        expect(track.blur, inInclusiveRange(2.0, 4.0));
         expect(indicator.blur, equals(0.0));
-        expect(indicator.ambientRim, greaterThanOrEqualTo(0.28));
+        expect(track.rimLight, greaterThanOrEqualTo(0.50));
+        expect(track.ambientRim, greaterThanOrEqualTo(0.30));
+        expect(indicator.ambientRim, greaterThanOrEqualTo(0.34));
 
         // Subtle tinted body never turns opaque grey/black.
         if (brightness == Brightness.dark) {
-          expect(track.glassColor.a, lessThanOrEqualTo(0.16));
-          expect(indicator.glassColor.a, lessThanOrEqualTo(0.16));
+          expect(track.glassColor.a, inInclusiveRange(0.07, 0.09));
+          expect(indicator.glassColor.a, inInclusiveRange(0.07, 0.09));
         }
         final opaqueTinted = RealLiquidGlassTheme.trackSettings(
           brightness: brightness,
@@ -195,6 +211,46 @@ void main() {
         expect(find.byType(lgw.GlassSwitch), findsNothing);
         expect(find.byType(lgw.GlassSlider), findsNothing);
         expect(find.byType(lgw.GlassContainer), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Default Liquid Glass HomeScreen keeps VerticalScrollEdgeFades bottomFadeHeight untouched when devRealLiquidGlassEnabled is false',
+      (tester) async {
+        final prefs = const UserProfilePrefs(
+          liquidGlassEnabled: true,
+        ).withDevRealLiquidGlassEnabled(false);
+
+        await tester.pumpWidget(
+          _wrapWithProviders(
+            prefs: prefs,
+            child: HomeScreen(
+              initialSession: _demoSession(),
+              kretaClient: KretaClient(),
+              prefs: prefs,
+              onPrefsChanged: (_) {},
+              onLogout: () async {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+
+        final homeEdgeFades = tester.widget<VerticalScrollEdgeFades>(
+          find.descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(VerticalScrollEdgeFades),
+          ),
+        );
+        expect(homeEdgeFades.bottomFadeHeight, greaterThan(0.0));
+        expect(
+          find.byKey(const ValueKey<String>('real-glass-bottom-nav-bar')),
+          findsNothing,
+        );
+
+        await tester.pump(const Duration(seconds: 20));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 20));
+        expect(tester.takeException(), isNull);
       },
     );
   });
@@ -372,11 +428,29 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 350));
 
+        final homeScaffold = tester.widget<Scaffold>(
+          find.descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(Scaffold),
+          ),
+        );
+        expect(homeScaffold.extendBody, isTrue);
+
+        final homeEdgeFades = tester.widget<VerticalScrollEdgeFades>(
+          find.descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(VerticalScrollEdgeFades),
+          ),
+        );
+        expect(homeEdgeFades.bottomFadeHeight, equals(0.0));
+
         final navBarFinder =
             find.byKey(const ValueKey<String>('real-glass-bottom-nav-bar'));
         expect(navBarFinder, findsOneWidget);
         final glassBar = tester.widget<lgw.GlassTabBar>(navBarFinder);
-        expect(glassBar.magnification, inInclusiveRange(1.04, 1.07));
+        expect(glassBar.magnification, inInclusiveRange(1.08, 1.12));
+        expect(glassBar.innerBlur, inInclusiveRange(2.0, 4.0));
+        expect(glassBar.indicatorPinchStrength, lessThanOrEqualTo(0.28));
 
         final pageViewFinder =
             find.byKey(const ValueKey<String>('main-tabs-pageview'));

@@ -4802,7 +4802,8 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
         prefs: _prefs,
         topHeaderHeight: 0.0,
         topFeatherHeight: 26.0,
-        bottomFadeHeight: 36.0,
+        bottomFadeHeight:
+            TintaLiquidGlassManager.isRealGlassActive(_prefs) ? 0.0 : 36.0,
         scrollDrivenTopFeather: true,
         child: CustomScrollView(
         scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
