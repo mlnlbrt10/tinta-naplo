@@ -11010,7 +11010,11 @@ class _MoreScreenState extends State<MoreScreen>
             child: Container(
               padding: EdgeInsets.symmetric(vertical: min.enabled ? 10 : 18),
               decoration: BoxDecoration(
-                color: theme.cardTheme.color,
+                color: TintaLiquidGlassManager.isRealGlassActive(_currentPrefs)
+                    ? (theme.brightness == Brightness.dark
+                        ? Colors.white.withValues(alpha: 0.065)
+                        : Colors.white.withValues(alpha: 0.72))
+                    : theme.cardTheme.color,
                 borderRadius: min.enabled ? min.largeRadius : OledTheme.cardRadius,
                 border: OledTheme.isOledBorderlessCardMode(
                   _currentPrefs,

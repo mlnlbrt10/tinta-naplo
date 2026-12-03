@@ -92,7 +92,7 @@ void main() {
     });
 
     test(
-        'RealLiquidGlassTheme optics are calibrated for convex-dome OLED glass without UV folding',
+        'RealLiquidGlassTheme optics are calibrated for Goldilocks clear-glass refraction without blur washout or mirroring',
         () {
       expect(
         RealLiquidGlassTheme.resolveQuality(),
@@ -102,15 +102,15 @@ void main() {
       expect(RealLiquidGlassTheme.segmentedLensOptics.enabled, isFalse);
       expect(
         RealLiquidGlassTheme.tabMagnification,
-        inInclusiveRange(1.08, 1.12),
+        inInclusiveRange(1.07, 1.11),
       );
       expect(
         RealLiquidGlassTheme.segmentedMagnification,
-        inInclusiveRange(1.08, 1.12),
+        inInclusiveRange(1.05, 1.09),
       );
       expect(
         RealLiquidGlassTheme.indicatorPinchStrength,
-        lessThanOrEqualTo(0.28),
+        lessThanOrEqualTo(0.24),
       );
       expect(RealLiquidGlassTheme.buttonStretch, closeTo(0.30, 0.001));
       expect(
@@ -122,30 +122,36 @@ void main() {
         final track = RealLiquidGlassTheme.trackSettings(brightness: brightness);
         final indicator =
             RealLiquidGlassTheme.indicatorSettings(brightness: brightness);
-        expect(track.thickness, inInclusiveRange(16.0, 20.0));
-        expect(indicator.thickness, inInclusiveRange(16.0, 20.0));
-        expect(track.refractiveIndex, inInclusiveRange(1.16, 1.22));
-        expect(indicator.refractiveIndex, inInclusiveRange(1.16, 1.22));
-        expect(track.chromaticAberration, inInclusiveRange(0.28, 0.38));
-        expect(indicator.chromaticAberration, inInclusiveRange(0.28, 0.38));
-        expect(track.lightIntensity, inInclusiveRange(1.65, 1.95));
-        expect(indicator.lightIntensity, inInclusiveRange(1.65, 1.95));
+        final topControl =
+            RealLiquidGlassTheme.topControlSettings(brightness: brightness);
+        expect(track.thickness, inInclusiveRange(14.5, 16.5));
+        expect(indicator.thickness, inInclusiveRange(14.5, 16.5));
+        expect(topControl.thickness, inInclusiveRange(14.5, 16.5));
+        expect(track.refractiveIndex, inInclusiveRange(1.17, 1.21));
+        expect(indicator.refractiveIndex, inInclusiveRange(1.17, 1.21));
+        expect(topControl.refractiveIndex, inInclusiveRange(1.17, 1.21));
+        expect(track.chromaticAberration, inInclusiveRange(0.32, 0.42));
+        expect(indicator.chromaticAberration, inInclusiveRange(0.32, 0.42));
+        expect(track.lightIntensity, inInclusiveRange(1.70, 1.95));
+        expect(indicator.lightIntensity, inInclusiveRange(1.70, 1.95));
         expect(
           track.lightAngle,
           closeTo(RealLiquidGlassTheme.specularLightAngle, 0.001),
         );
-        expect(track.ambientStrength, closeTo(0.50, 0.001));
-        expect(indicator.ambientStrength, closeTo(0.50, 0.001));
-        expect(track.blur, inInclusiveRange(2.0, 4.0));
+        expect(track.ambientStrength, closeTo(0.48, 0.001));
+        expect(indicator.ambientStrength, closeTo(0.48, 0.001));
+        expect(track.blur, inInclusiveRange(0.5, 1.0));
+        expect(topControl.blur, inInclusiveRange(0.5, 1.0));
         expect(indicator.blur, equals(0.0));
-        expect(track.rimLight, greaterThanOrEqualTo(0.50));
-        expect(track.ambientRim, greaterThanOrEqualTo(0.30));
-        expect(indicator.ambientRim, greaterThanOrEqualTo(0.34));
+        expect(track.rimLight, greaterThanOrEqualTo(0.54));
+        expect(track.ambientRim, greaterThanOrEqualTo(0.32));
+        expect(indicator.ambientRim, greaterThanOrEqualTo(0.36));
 
-        // Subtle tinted body never turns opaque grey/black.
+        // Crystal-clear dark glass tint with visible capsule fill on top controls.
         if (brightness == Brightness.dark) {
-          expect(track.glassColor.a, inInclusiveRange(0.07, 0.09));
-          expect(indicator.glassColor.a, inInclusiveRange(0.07, 0.09));
+          expect(track.glassColor.a, inInclusiveRange(0.055, 0.075));
+          expect(indicator.glassColor.a, inInclusiveRange(0.055, 0.075));
+          expect(topControl.glassColor.a, inInclusiveRange(0.075, 0.09));
         }
         final opaqueTinted = RealLiquidGlassTheme.trackSettings(
           brightness: brightness,
@@ -304,6 +310,21 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        expect(
+          find.byKey(const ValueKey<String>('real-glass-segmented-capsule-track')),
+          findsNWidgets(2),
+        );
+        for (final trackBox in tester.widgetList<DecoratedBox>(
+          find.byKey(
+            const ValueKey<String>('real-glass-segmented-capsule-track'),
+          ),
+        )) {
+          final deco = trackBox.decoration as BoxDecoration;
+          expect(deco.color!.a, closeTo(0.06, 0.005));
+          final border = deco.border! as Border;
+          expect(border.top.width, equals(1.0));
+          expect(border.top.color.a, closeTo(0.12, 0.005));
+        }
         final segFinder = find.byType(lgw.GlassSegmentedControl);
         expect(segFinder, findsNWidgets(2));
         for (final seg
@@ -311,6 +332,9 @@ void main() {
           expect(seg.isScrollable, isFalse);
           expect(seg.backgroundColor, equals(Colors.transparent));
           expect(seg.quality, equals(lgw.GlassQuality.premium));
+          expect(seg.useOwnLayer, isFalse);
+          expect(seg.settings?.thickness, inInclusiveRange(14.5, 16.5));
+          expect(seg.settings?.blur, inInclusiveRange(0.5, 1.0));
         }
         expect(
           find.byKey(const ValueKey<String>('real-glass-segmented-resting-lens')),
@@ -358,10 +382,19 @@ void main() {
             find.byKey(const ValueKey<String>('real-glass-inline-capsule-bar'));
         expect(inlineFinder, findsOneWidget);
         final bar = tester.widget<lgw.GlassTabBar>(inlineFinder);
+        expect(bar.quality, equals(lgw.GlassQuality.premium));
+        expect(bar.backgroundQuality, equals(lgw.GlassQuality.premium));
+        expect(bar.enableBlend, isTrue);
+        expect(bar.innerBlur, inInclusiveRange(0.5, 1.0));
         expect(bar.settings, isNotNull);
+        expect(bar.settings!.thickness, inInclusiveRange(14.5, 16.5));
+        expect(bar.settings!.refractiveIndex, inInclusiveRange(1.17, 1.21));
+        expect(bar.settings!.blur, inInclusiveRange(0.5, 1.0));
         expect(bar.settings!.glassColor.a, greaterThan(0.05));
-        expect(bar.indicatorColor, isNotNull);
-        expect(bar.indicatorColor!.a, greaterThan(0.05));
+        expect(
+          find.byKey(const ValueKey<String>('real-glass-inline-resting-lens')),
+          findsOneWidget,
+        );
         expect(find.text('Sze'), findsAtLeastNWidgets(1));
         expect(tester.takeException(), isNull);
       },
@@ -396,9 +429,49 @@ void main() {
           find.byType(lgw.AdaptiveLiquidGlassLayer),
           findsAtLeastNWidgets(1),
         );
-        expect(find.byType(lgw.GlassButton), findsAtLeastNWidgets(3));
+        for (final ovalKey in const [
+          'real-glass-timetable-prev-week',
+          'real-glass-timetable-next-week',
+          'real-glass-timetable-filter-btn',
+        ]) {
+          final btn = tester.widget<lgw.GlassButton>(
+            find.byKey(ValueKey<String>(ovalKey)),
+          );
+          expect(btn.useOwnLayer, isTrue);
+          expect(btn.quality, equals(lgw.GlassQuality.premium));
+          expect(btn.shape, isA<lgw.LiquidOval>());
+          expect(btn.settings!.glassColor.a, inInclusiveRange(0.075, 0.09));
+        }
+        for (final pillKey in const [
+          'real-glass-timetable-week-pill',
+          'real-glass-timetable-today-pill',
+        ]) {
+          final btn = tester.widget<lgw.GlassButton>(
+            find.byKey(ValueKey<String>(pillKey)),
+          );
+          expect(btn.useOwnLayer, isTrue);
+          expect(btn.quality, equals(lgw.GlassQuality.premium));
+          expect(btn.shape, isA<lgw.LiquidRoundedSuperellipse>());
+        }
+        final viewTrack = tester.widget<lgw.GlassContainer>(
+          find.byKey(const ValueKey<String>('real-glass-timetable-view-track')),
+        );
+        expect(viewTrack.useOwnLayer, isTrue);
+        expect(viewTrack.quality, equals(lgw.GlassQuality.premium));
+        final viewDroplet = tester.widget<lgw.GlassContainer>(
+          find.byKey(
+            const ValueKey<String>('real-glass-timetable-view-droplet'),
+          ),
+        );
+        expect(viewDroplet.useOwnLayer, isTrue);
+        expect(viewDroplet.quality, equals(lgw.GlassQuality.premium));
+        expect(viewDroplet.shape, isA<lgw.LiquidOval>());
         expect(
           find.byKey(const ValueKey<String>('real-glass-inline-capsule-bar')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('real-glass-inline-resting-lens')),
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
@@ -448,9 +521,15 @@ void main() {
             find.byKey(const ValueKey<String>('real-glass-bottom-nav-bar'));
         expect(navBarFinder, findsOneWidget);
         final glassBar = tester.widget<lgw.GlassTabBar>(navBarFinder);
-        expect(glassBar.magnification, inInclusiveRange(1.08, 1.12));
-        expect(glassBar.innerBlur, inInclusiveRange(2.0, 4.0));
-        expect(glassBar.indicatorPinchStrength, lessThanOrEqualTo(0.28));
+        expect(glassBar.quality, equals(lgw.GlassQuality.premium));
+        expect(glassBar.backgroundQuality, equals(lgw.GlassQuality.premium));
+        expect(glassBar.enableBlend, isTrue);
+        expect(glassBar.settings?.thickness, inInclusiveRange(14.5, 16.5));
+        expect(glassBar.settings?.refractiveIndex, inInclusiveRange(1.17, 1.21));
+        expect(glassBar.settings?.blur, inInclusiveRange(0.5, 1.0));
+        expect(glassBar.magnification, inInclusiveRange(1.07, 1.11));
+        expect(glassBar.innerBlur, inInclusiveRange(0.5, 1.0));
+        expect(glassBar.indicatorPinchStrength, lessThanOrEqualTo(0.24));
 
         final pageViewFinder =
             find.byKey(const ValueKey<String>('main-tabs-pageview'));
@@ -560,14 +639,20 @@ void main() {
         expect(find.text('Real Action'), findsOneWidget);
         expect(find.text('Fallback'), findsNothing);
 
-        // Dense list card uses GlassContainer (solid style) with zero BackdropFilter.
-        expect(
-          find.descendant(
-            of: find.byKey(const ValueKey<String>('solid-oled-card')),
-            matching: find.byType(lgw.GlassContainer),
+        // Dense list card uses lightweight translucent frosted glass (never opaque fill) with zero BackdropFilter.
+        final translucentFinder = find.descendant(
+          of: find.byKey(const ValueKey<String>('solid-oled-card')),
+          matching: find.byKey(
+            const ValueKey<String>('real-glass-translucent-card'),
           ),
-          findsOneWidget,
         );
+        expect(translucentFinder, findsOneWidget);
+        final translucentContainer =
+            tester.widget<Container>(translucentFinder);
+        final translucentDeco =
+            translucentContainer.decoration! as BoxDecoration;
+        expect(translucentDeco.color!.a, inInclusiveRange(0.055, 0.085));
+        expect(translucentDeco.border, isNotNull);
         expect(
           find.descendant(
             of: find.byKey(const ValueKey<String>('solid-oled-card')),

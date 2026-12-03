@@ -945,8 +945,8 @@ class FrostedBottomSheetSurface extends StatelessWidget {
       );
     } else if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       final shaderTint = isDark
-          ? Colors.white.withValues(alpha: 0.08)
-          : Colors.white.withValues(alpha: 0.24);
+          ? Colors.white.withValues(alpha: 0.06)
+          : Colors.white.withValues(alpha: 0.22);
       // Keep the GlassContainer as a background sibling of `inner` (never wrapping
       // inner glass controls directly) and NEVER wrap in Opacity/FadeTransition/ClipRRect.
       card = Stack(
@@ -968,7 +968,7 @@ class FrostedBottomSheetSurface extends StatelessWidget {
                     settings: RealLiquidGlassTheme.trackSettings(
                       brightness: theme.brightness,
                       tintColor: shaderTint,
-                      blurOverride: (blurSigma * 0.45).clamp(2.4, 4.0),
+                      blurOverride: (blurSigma * 0.08).clamp(0.5, 1.0),
                     ),
                     child: const SizedBox.expand(),
                   );

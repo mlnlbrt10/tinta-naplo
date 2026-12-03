@@ -2159,136 +2159,203 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
             final indColor = RealLiquidGlassTheme.restingIndicatorColor(
               theme.brightness,
             );
-            if (useCapsuleTrack) {
-              return lgw.GlassTabBar.inline(
-                key: const ValueKey<String>('real-glass-inline-capsule-bar'),
-                selectedIndex: safeSelected,
-                onTabSelected: (idx) {
-                  HapticFeedback.selectionClick();
-                  widget.onSelected(idx);
-                },
-                horizontalPadding: 0,
-                verticalPadding: 0,
-                barHeight: math.max(widget.height, 42.0),
-                barBorderRadius: 999,
-                tabPadding: const EdgeInsets.symmetric(horizontal: 2),
-                indicatorExpansion: const EdgeInsets.symmetric(
-                  horizontal: 5,
-                  vertical: 4,
-                ),
-                magnification: RealLiquidGlassTheme.segmentedMagnification,
-                indicatorPinchStrength:
-                    RealLiquidGlassTheme.indicatorPinchStrength,
-                innerBlur: 2.6,
-                enableBlend: true,
-                blendAmount: 12.0,
-                indicatorLens: RealLiquidGlassTheme.segmentedLensOptics,
-                indicatorColor: indColor,
-                indicatorSettings: indSettings,
-                settings: RealLiquidGlassTheme.trackSettings(
-                  brightness: theme.brightness,
-                ),
-                selectedIconColor: activeTextColor,
-                unselectedIconColor: inactiveTextColor,
-                quality: quality,
-                backgroundQuality: quality,
-                tabs: [
-                  for (int i = 0; i < widget.items.length; i++)
-                    lgw.GlassTab(
-                      icon: buildSegmentContent(widget.items[i], i),
-                      semanticLabel: widget.items[i].label,
-                    ),
-                ],
-              );
-            }
-            final trackSettings = RealLiquidGlassTheme.trackSettings(
-              brightness: theme.brightness,
-            );
             final restingAlignX = widget.items.length <= 1
                 ? 0.0
                 : -1.0 + (2.0 * safeSelected / (widget.items.length - 1));
-            return Listener(
-              behavior: HitTestBehavior.translucent,
-              onPointerDown: (_) => _beginRealGlassInteraction(),
-              onPointerUp: (_) => _scheduleRealGlassSettle(),
-              onPointerCancel: (_) => _scheduleRealGlassSettle(),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  if (!_isRealGlassInteracting)
-                    Positioned.fill(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 3,
-                          vertical: 2,
-                        ),
-                        child: IgnorePointer(
-                          child: AnimatedAlign(
-                            alignment: Alignment(restingAlignX, 0.0),
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            child: FractionallySizedBox(
-                              widthFactor: 1.0 / widget.items.length,
-                              heightFactor: 1.0,
-                              child: lgw.GlassContainer(
-                                key: const ValueKey<String>(
-                                  'real-glass-segmented-resting-lens',
+            if (useCapsuleTrack) {
+              return Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (_) => _beginRealGlassInteraction(),
+                onPointerUp: (_) => _scheduleRealGlassSettle(),
+                onPointerCancel: (_) => _scheduleRealGlassSettle(),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    lgw.GlassTabBar.inline(
+                      key: const ValueKey<String>(
+                        'real-glass-inline-capsule-bar',
+                      ),
+                      selectedIndex: safeSelected,
+                      onTabSelected: (idx) {
+                        HapticFeedback.selectionClick();
+                        _beginRealGlassInteraction(autoSettle: true);
+                        widget.onSelected(idx);
+                      },
+                      horizontalPadding: 0,
+                      verticalPadding: 0,
+                      barHeight: math.max(widget.height, 42.0),
+                      barBorderRadius: 999,
+                      tabPadding: const EdgeInsets.symmetric(horizontal: 2),
+                      indicatorExpansion: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 4,
+                      ),
+                      magnification: RealLiquidGlassTheme.segmentedMagnification,
+                      indicatorPinchStrength:
+                          RealLiquidGlassTheme.indicatorPinchStrength,
+                      innerBlur: 0.75,
+                      enableBlend: true,
+                      blendAmount: 10.0,
+                      indicatorLens: RealLiquidGlassTheme.segmentedLensOptics,
+                      indicatorColor: !_isRealGlassInteracting
+                          ? Colors.transparent
+                          : indColor,
+                      indicatorSettings: indSettings,
+                      settings: RealLiquidGlassTheme.trackSettings(
+                        brightness: theme.brightness,
+                      ),
+                      selectedIconColor: activeTextColor,
+                      unselectedIconColor: inactiveTextColor,
+                      quality: quality,
+                      backgroundQuality: quality,
+                      tabs: [
+                        for (int i = 0; i < widget.items.length; i++)
+                          lgw.GlassTab(
+                            icon: buildSegmentContent(widget.items[i], i),
+                            semanticLabel: widget.items[i].label,
+                          ),
+                      ],
+                    ),
+                    if (!_isRealGlassInteracting)
+                      Positioned.fill(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 4,
+                          ),
+                          child: IgnorePointer(
+                            child: AnimatedAlign(
+                              alignment: Alignment(restingAlignX, 0.0),
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              child: FractionallySizedBox(
+                                widthFactor: 1.0 / widget.items.length,
+                                heightFactor: 1.0,
+                                child: lgw.GlassContainer(
+                                  key: const ValueKey<String>(
+                                    'real-glass-inline-resting-lens',
+                                  ),
+                                  useOwnLayer: true,
+                                  quality: quality,
+                                  shape: const lgw.LiquidRoundedSuperellipse(
+                                    borderRadius: 999,
+                                  ),
+                                  settings:
+                                      RealLiquidGlassTheme.topControlSettings(
+                                    brightness: theme.brightness,
+                                  ),
+                                  child: const SizedBox.expand(),
                                 ),
-                                useOwnLayer: true,
-                                quality: quality,
-                                shape: const lgw.LiquidRoundedSuperellipse(
-                                  borderRadius: 999,
-                                ),
-                                settings: RealLiquidGlassTheme.trackSettings(
-                                  brightness: theme.brightness,
-                                  blurOverride: 2.8,
-                                ),
-                                child: const SizedBox.expand(),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  lgw.GlassSegmentedControl(
-                    key: const ValueKey<String>('real-glass-segmented-bar'),
-                    selectedIndex: safeSelected,
-                    onSegmentSelected: (idx) {
-                      HapticFeedback.selectionClick();
-                      _beginRealGlassInteraction(autoSettle: true);
-                      widget.onSelected(idx);
-                    },
-                    height: math.max(widget.height, 36.0),
-                    borderRadius: 999,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 3,
-                      vertical: 2,
-                    ),
-                    backgroundColor: Colors.transparent,
-                    indicatorColor:
-                        !_isRealGlassInteracting ? Colors.transparent : indColor,
-                    settings: trackSettings,
-                    indicatorSettings: indSettings,
-                    indicatorPinchStrength:
-                        RealLiquidGlassTheme.indicatorPinchStrength,
-                    indicatorLens: RealLiquidGlassTheme.segmentedLensOptics,
-                    indicatorExpansion: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 4,
-                    ),
-                    selectedIconColor: activeTextColor,
-                    unselectedIconColor: inactiveTextColor,
-                    useOwnLayer: true,
-                    quality: quality,
-                    segments: [
-                      for (int i = 0; i < widget.items.length; i++)
-                        lgw.GlassSegment(
-                          icon: buildSegmentContent(widget.items[i], i),
-                          semanticLabel: widget.items[i].label,
-                        ),
-                    ],
+                  ],
+                ),
+              );
+            }
+            final trackSettings = RealLiquidGlassTheme.trackSettings(
+              brightness: theme.brightness,
+            );
+            return Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) => _beginRealGlassInteraction(),
+              onPointerUp: (_) => _scheduleRealGlassSettle(),
+              onPointerCancel: (_) => _scheduleRealGlassSettle(),
+              child: DecoratedBox(
+                key: const ValueKey<String>('real-glass-segmented-capsule-track'),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : Colors.black.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.12)
+                        : Colors.black.withValues(alpha: 0.10),
+                    width: 1.0,
                   ),
-                ],
+                ),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (!_isRealGlassInteracting)
+                      Positioned.fill(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 3,
+                            vertical: 2,
+                          ),
+                          child: IgnorePointer(
+                            child: AnimatedAlign(
+                              alignment: Alignment(restingAlignX, 0.0),
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutCubic,
+                              child: FractionallySizedBox(
+                                widthFactor: 1.0 / widget.items.length,
+                                heightFactor: 1.0,
+                                child: lgw.GlassContainer(
+                                  key: const ValueKey<String>(
+                                    'real-glass-segmented-resting-lens',
+                                  ),
+                                  useOwnLayer: true,
+                                  quality: quality,
+                                  shape: const lgw.LiquidRoundedSuperellipse(
+                                    borderRadius: 999,
+                                  ),
+                                  settings: RealLiquidGlassTheme.trackSettings(
+                                    brightness: theme.brightness,
+                                    blurOverride: 0.75,
+                                  ),
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    lgw.GlassSegmentedControl(
+                      key: const ValueKey<String>('real-glass-segmented-bar'),
+                      selectedIndex: safeSelected,
+                      onSegmentSelected: (idx) {
+                        HapticFeedback.selectionClick();
+                        _beginRealGlassInteraction(autoSettle: true);
+                        widget.onSelected(idx);
+                      },
+                      height: math.max(widget.height, 36.0),
+                      borderRadius: 999,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 3,
+                        vertical: 2,
+                      ),
+                      backgroundColor: Colors.transparent,
+                      indicatorColor: !_isRealGlassInteracting
+                          ? Colors.transparent
+                          : indColor,
+                      settings: trackSettings,
+                      indicatorSettings: indSettings,
+                      indicatorPinchStrength:
+                          RealLiquidGlassTheme.indicatorPinchStrength,
+                      indicatorLens: RealLiquidGlassTheme.segmentedLensOptics,
+                      indicatorExpansion: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
+                      ),
+                      selectedIconColor: activeTextColor,
+                      unselectedIconColor: inactiveTextColor,
+                      useOwnLayer: false,
+                      quality: quality,
+                      segments: [
+                        for (int i = 0; i < widget.items.length; i++)
+                          lgw.GlassSegment(
+                            icon: buildSegmentContent(widget.items[i], i),
+                            semanticLabel: widget.items[i].label,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             );
           },

@@ -377,41 +377,6 @@ class DeveloperOptionsMenuList extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
-            if (!prefs.mommyModeUnlocked) ...[
-              _DeveloperCategoryCard(
-                key: const ValueKey<String>('dev-hub-special-mode-unlock'),
-                prefs: prefs,
-                icon: Icons.lock_outline_rounded,
-                accent: const Color(0xFFE11D48),
-                title: uwu('Speciális mód feloldása'),
-                subtitle: uwu('Rejtett opciók elérése 6 számjegyű PIN-kóddal'),
-                onTap: () async {
-                  final unlocked = await showSpecialModePinDialog(
-                    context,
-                    prefs: prefs,
-                  );
-                  if (!unlocked || !context.mounted) return;
-                  final next = prefs.withMommyModeUnlocked(true);
-                  _applyDevPrefs(
-                    context,
-                    nextPrefs: next,
-                    onPrefsChanged: onPrefsChanged,
-                  );
-                  unawaited(TokenStorageService.saveMommyModeUnlocked(true));
-                  TintaToast.success(context, 'Speciális mód feloldva');
-                  _pushSubPage(
-                    context,
-                    DeveloperAppearanceSubPage(
-                      initialPrefs: next,
-                      onPrefsChanged: onPrefsChanged,
-                      customImagePicker: customImagePicker,
-                      backdropDirectoryProvider: backdropDirectoryProvider,
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 10),
-            ],
             _DeveloperCategoryCard(
               key: const ValueKey<String>('dev-hub-tile-appearance'),
               prefs: prefs,

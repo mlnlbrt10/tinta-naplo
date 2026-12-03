@@ -2405,9 +2405,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               indicatorLens: RealLiquidGlassTheme.tabBarLensOptics,
               indicatorPinchStrength:
                   RealLiquidGlassTheme.indicatorPinchStrength,
-              innerBlur: 2.6,
+              innerBlur: 0.75,
               enableBlend: true,
-              blendAmount: 14.0,
+              blendAmount: 10.0,
               indicatorColor:
                   RealLiquidGlassTheme.restingIndicatorColor(theme.brightness),
               settings: RealLiquidGlassTheme.trackSettings(

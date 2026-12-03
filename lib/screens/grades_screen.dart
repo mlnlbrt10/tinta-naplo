@@ -4832,7 +4832,12 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                             _prefs.minimalistModeEnabled ? 11 : 18,
                           ),
                           decoration: BoxDecoration(
-                            color: theme.cardTheme.color,
+                            color: TintaLiquidGlassManager.isRealGlassActive(
+                                    _prefs)
+                                ? (theme.brightness == Brightness.dark
+                                    ? Colors.white.withValues(alpha: 0.065)
+                                    : Colors.white.withValues(alpha: 0.72))
+                                : theme.cardTheme.color,
                             borderRadius: _prefs.minimalistModeEnabled
                                 ? MinimalistTokens.of(_prefs).largeRadius
                                 : OledTheme.largeRadius,

@@ -237,5 +237,35 @@ void main() {
       expect(await TokenStorageService.loadMommyModeUnlocked(), isFalse);
       expect(find.textContaining('Mommy'), findsNothing);
     });
+
+    testWidgets(
+      'DeveloperOptionsMenuList hub does NOT render redundant unlock or Zárolt funkciók entry',
+      (tester) async {
+        final prefs = const UserProfilePrefs();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: OledTheme.buildTheme(prefs: prefs),
+            home: Scaffold(
+              body: ListView(
+                children: [
+                  DeveloperOptionsMenuList(
+                    prefs: prefs,
+                    onPrefsChanged: (_) {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey<String>('dev-hub-special-mode-unlock')),
+          findsNothing,
+        );
+        expect(find.text('Speciális mód feloldása'), findsNothing);
+        expect(find.textContaining('Zárolt funkciók'), findsNothing);
+      },
+    );
   });
 }
