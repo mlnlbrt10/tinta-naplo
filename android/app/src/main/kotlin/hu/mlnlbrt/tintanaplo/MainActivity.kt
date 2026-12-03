@@ -160,20 +160,20 @@ open class MainActivity : FlutterActivity() {
 
             val builder = NotificationCompat.Builder(context, TRANSIT_NOTIFICATION_CHANNEL_ID)
                 .setSmallIcon(KretaNotificationDispatcher.resolveSmallIconRes(context))
-                .apply {
-                    KretaNotificationDispatcher.renderLargeIconBitmap(context)?.let { largeIcon ->
-                        setLargeIcon(largeIcon)
-                    }
-                }
                 .setContentTitle(title)
                 .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setAutoCancel(true)
                 .setContentIntent(openAppPending)
                 .addAction(0, "Megnyitás az appban", openAppPending)
                 .addAction(0, "MenetrendGO", menetrendPending)
+            KretaNotificationDispatcher.applySingleLeftIconStyle(
+                context = context,
+                builder = builder,
+                title = title,
+                body = body,
+            )
 
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -255,20 +255,14 @@ open class MainActivity : FlutterActivity() {
         inspectAndConsumeHomeWidgetIntent(intent, fromNewIntent = false)
         inspectAndConsumeNotificationIntent(intent, fromNewIntent = false)
         super.onCreate(savedInstanceState)
-        // Android 12+ SplashScreen API: cleanly fade out and remove the native
-        // splash icon view so it NEVER lingers overlaid on Flutter's first frame.
+        // Android 12+ SplashScreen API: remove the system splash icon view
+        // immediately on handoff so it NEVER double-overlays Flutter's first frame.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try {
                 splashScreen.setOnExitAnimationListener { splashScreenView ->
-                    splashScreenView.animate()
-                        .alpha(0f)
-                        .setDuration(150L)
-                        .withEndAction {
-                            try {
-                                splashScreenView.remove()
-                            } catch (_: Throwable) {}
-                        }
-                        .start()
+                    try {
+                        splashScreenView.remove()
+                    } catch (_: Throwable) {}
                 }
             } catch (_: Throwable) {}
         }

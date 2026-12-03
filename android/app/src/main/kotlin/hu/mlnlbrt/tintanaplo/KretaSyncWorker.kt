@@ -80,7 +80,10 @@ class KretaSyncWorker(
             val extras = profileJson?.optJSONObject("extras")
             if (extras?.optBoolean("demoModeEnabled", false) == true) return Result.success()
             val uwuOn = profileJson?.optBoolean("uwuModeEnabled", false) == true
-            mommyModeOn = !uwuOn && extras?.optBoolean("devMommyModeEnabled", false) == true
+            val mommyUnlocked =
+                prefs.getBoolean("flutter.mommy_mode_unlocked", false) &&
+                    extras?.optBoolean("mommy_mode_unlocked", false) == true
+            mommyModeOn = mommyUnlocked && !uwuOn && extras?.optBoolean("devMommyModeEnabled", false) == true
             mommyExplicitOn = mommyModeOn && extras?.optString("devMommyModeTier", "basic") == "explicit"
         }
 

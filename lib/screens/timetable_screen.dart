@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import '../providers/app_providers.dart';
 import 'more_screen.dart' show AbsenceWeeklyFrequencyCache;
@@ -19,6 +20,7 @@ import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/period_countdown_badge.dart';
 import '../widgets/skeleton_shimmer.dart';
@@ -1376,22 +1378,43 @@ class _TimetableScreenState extends State<TimetableScreen>
     required Color? color,
     required BoxBorder? border,
     required Widget child,
+    VoidCallback? onTap,
   }) {
     if (TintaLiquidGlassManager.isRealGlassActive(prefs)) {
-      return TintaLiquidGlassBox(
-        borderRadius: borderRadius,
-        padding: padding,
-        refractionHeight: 12.0,
-        blurSigma: 5.5,
+      final brightness = Theme.of(context).brightness;
+      final shape = lgw.LiquidRoundedSuperellipse(
+        borderRadius: borderRadius.topLeft.x,
+      );
+      final settings = RealLiquidGlassTheme.trackSettings(
+        brightness: brightness,
         tintColor: color,
-        enableStretch: true,
-        stretchScale: 1.04,
-        stretchFactor: 0.30,
+      );
+      final quality = RealLiquidGlassTheme.resolveQuality();
+      if (onTap != null) {
+        return lgw.GlassButton.custom(
+          onTap: onTap,
+          useOwnLayer: false,
+          quality: quality,
+          stretch: RealLiquidGlassTheme.buttonStretch,
+          interactionScale: RealLiquidGlassTheme.buttonInteractionScale,
+          shape: shape,
+          settings: settings,
+          child: Padding(
+            padding: padding,
+            child: child,
+          ),
+        );
+      }
+      return lgw.GlassContainer(
         useOwnLayer: false,
+        quality: quality,
+        shape: shape,
+        settings: settings,
+        padding: padding,
         child: child,
       );
     }
-    return SoftGlassCard(
+    final card = SoftGlassCard(
       prefs: prefs,
       color: color,
       padding: padding,
@@ -1399,6 +1422,10 @@ class _TimetableScreenState extends State<TimetableScreen>
       border: border,
       child: child,
     );
+    if (onTap != null) {
+      return TactileBounce(onTap: onTap, child: card);
+    }
+    return card;
   }
 
   Widget _buildWeekBubbleButton({
@@ -1419,23 +1446,21 @@ class _TimetableScreenState extends State<TimetableScreen>
 
     return Tooltip(
       message: tooltip,
-      child: TactileBounce(
+      child: _buildFloatingTopControlPill(
+        prefs: prefs,
+        color: null,
         onTap: onTap,
-        child: _buildFloatingTopControlPill(
-          prefs: prefs,
-          color: null,
-          padding: min.enabled
-              ? const EdgeInsets.symmetric(horizontal: 7, vertical: 6)
-              : (compactWidth
-                  ? const EdgeInsets.symmetric(horizontal: 7, vertical: 8)
-                  : const EdgeInsets.symmetric(horizontal: 10, vertical: 9)),
-          borderRadius: BorderRadius.circular(min.enabled ? 11 : 20),
-          border: Border.all(color: bubbleBorder, width: min.borderWidth),
-          child: Icon(
-            icon,
-            size: min.enabled ? 16 : (compactWidth ? 17 : 18),
-            color: scheme.onSurface,
-          ),
+        padding: min.enabled
+            ? const EdgeInsets.symmetric(horizontal: 7, vertical: 6)
+            : (compactWidth
+                ? const EdgeInsets.symmetric(horizontal: 7, vertical: 8)
+                : const EdgeInsets.symmetric(horizontal: 10, vertical: 9)),
+        borderRadius: BorderRadius.circular(min.enabled ? 11 : 20),
+        border: Border.all(color: bubbleBorder, width: min.borderWidth),
+        child: Icon(
+          icon,
+          size: min.enabled ? 16 : (compactWidth ? 17 : 18),
+          color: scheme.onSurface,
         ),
       ),
     );
@@ -1481,47 +1506,45 @@ class _TimetableScreenState extends State<TimetableScreen>
         Expanded(
           child: Tooltip(
             message: uwu('Dátum választása'),
-            child: TactileBounce(
+            child: _buildFloatingTopControlPill(
+              prefs: effectivePrefs,
+              color: null,
               onTap: _openDatePicker,
-              child: _buildFloatingTopControlPill(
-                prefs: effectivePrefs,
-                color: null,
-                padding: min.enabled
-                    ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
-                    : (compactWidth
-                        ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
-                        : const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 9,
-                          )),
-                borderRadius: radius,
-                border: Border.all(color: pillBorder, width: min.borderWidth),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.date_range_rounded,
-                        size: min.enabled ? 12 : (compactWidth ? 13 : 14),
-                        color: scheme.primary,
+              padding: min.enabled
+                  ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
+                  : (compactWidth
+                      ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
+                      : const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        )),
+              borderRadius: radius,
+              border: Border.all(color: pillBorder, width: min.borderWidth),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.date_range_rounded,
+                      size: min.enabled ? 12 : (compactWidth ? 13 : 14),
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      _formatCompactWeekRange(monday, endDay),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        fontSize: min.enabled
+                            ? 11
+                            : (compactWidth ? 13.0 : 12.5),
+                        color: scheme.onSurface,
                       ),
-                      const SizedBox(width: 4),
-                      Text(
-                        _formatCompactWeekRange(monday, endDay),
-                        maxLines: 1,
-                        softWrap: false,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          fontSize: min.enabled
-                              ? 11
-                              : (compactWidth ? 13.0 : 12.5),
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -1540,46 +1563,44 @@ class _TimetableScreenState extends State<TimetableScreen>
         SizedBox(width: gap),
         Tooltip(
           message: uwu('Ugrás a mai napra'),
-          child: TactileBounce(
+          child: _buildFloatingTopControlPill(
+            prefs: effectivePrefs,
             onTap: _jumpToToday,
-            child: _buildFloatingTopControlPill(
-              prefs: effectivePrefs,
+            color: isViewingToday
+                ? null
+                : (liquid
+                    ? scheme.primary.withValues(alpha: isDark ? 0.28 : 0.18)
+                    : scheme.primary),
+            padding: min.enabled
+                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+                : (compactWidth
+                    ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
+                    : const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 9,
+                      )),
+            borderRadius: radius,
+            border: Border.all(
               color: isViewingToday
-                  ? null
+                  ? pillBorder
                   : (liquid
-                      ? scheme.primary.withValues(alpha: isDark ? 0.28 : 0.18)
+                      ? scheme.primary.withValues(alpha: 0.65)
                       : scheme.primary),
-              padding: min.enabled
-                  ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
-                  : (compactWidth
-                      ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
-                      : const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 9,
-                        )),
-              borderRadius: radius,
-              border: Border.all(
+              width: min.borderWidth,
+            ),
+            child: Text(
+              'Ma',
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                fontSize: min.enabled ? 11 : 12,
+                fontWeight: FontWeight.w800,
+                height: 1.15,
                 color: isViewingToday
-                    ? pillBorder
+                    ? scheme.onSurface.withValues(alpha: 0.78)
                     : (liquid
-                        ? scheme.primary.withValues(alpha: 0.65)
-                        : scheme.primary),
-                width: min.borderWidth,
-              ),
-              child: Text(
-                'Ma',
-                maxLines: 1,
-                softWrap: false,
-                style: TextStyle(
-                  fontSize: min.enabled ? 11 : 12,
-                  fontWeight: FontWeight.w800,
-                  height: 1.15,
-                  color: isViewingToday
-                      ? scheme.onSurface.withValues(alpha: 0.78)
-                      : (liquid
-                          ? (isDark ? Colors.white : scheme.primary)
-                          : scheme.onPrimary),
-                ),
+                        ? (isDark ? Colors.white : scheme.primary)
+                        : scheme.onPrimary),
               ),
             ),
           ),
@@ -1622,44 +1643,42 @@ class _TimetableScreenState extends State<TimetableScreen>
             'Órarend beállítások',
             enabled: effectivePrefs.uwuModeEnabled,
           ),
-          child: TactileBounce(
+          child: _buildFloatingTopControlPill(
+            prefs: effectivePrefs,
             onTap: () {
               HapticFeedback.selectionClick();
               setState(() => _showFilterPanel = !_showFilterPanel);
             },
-            child: _buildFloatingTopControlPill(
-              prefs: effectivePrefs,
+            color: _showFilterPanel
+                ? (liquid
+                    ? scheme.primary.withValues(alpha: isDark ? 0.28 : 0.18)
+                    : scheme.primary)
+                : null,
+            padding: min.enabled
+                ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
+                : (compactWidth
+                    ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
+                    : const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 9,
+                      )),
+            borderRadius: radius,
+            border: Border.all(
               color: _showFilterPanel
                   ? (liquid
-                      ? scheme.primary.withValues(alpha: isDark ? 0.28 : 0.18)
+                      ? scheme.primary.withValues(alpha: 0.65)
                       : scheme.primary)
-                  : null,
-              padding: min.enabled
-                  ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
-                  : (compactWidth
-                      ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
-                      : const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 9,
-                        )),
-              borderRadius: radius,
-              border: Border.all(
-                color: _showFilterPanel
-                    ? (liquid
-                        ? scheme.primary.withValues(alpha: 0.65)
-                        : scheme.primary)
-                    : pillBorder,
-                width: min.borderWidth,
-              ),
-              child: Icon(
-                Icons.tune_rounded,
-                size: min.enabled ? 14 : 16,
-                color: _showFilterPanel
-                    ? (liquid
-                        ? (isDark ? Colors.white : scheme.primary)
-                        : scheme.onPrimary)
-                    : scheme.onSurface,
-              ),
+                  : pillBorder,
+              width: min.borderWidth,
+            ),
+            child: Icon(
+              Icons.tune_rounded,
+              size: min.enabled ? 14 : 16,
+              color: _showFilterPanel
+                  ? (liquid
+                      ? (isDark ? Colors.white : scheme.primary)
+                      : scheme.onPrimary)
+                  : scheme.onSurface,
             ),
           ),
         ),
@@ -1673,15 +1692,13 @@ class _TimetableScreenState extends State<TimetableScreen>
       child: controlsRow,
       builder: (context, _, child) {
         TintaLiquidGlassManager.syncTuningFromPrefs(effectivePrefs);
-        final settings = TintaLiquidGlassManager.activeTuning
-            .toRendererSettings(
-          brightness: theme.brightness,
-          refractionHeightOverride: 12.0,
-          frostOverride: 5.5,
-        );
-        return LiquidGlassLayer(
-          settings: settings,
-          fake: !TintaLiquidGlassManager.isShaderSupported,
+        return lgw.AdaptiveLiquidGlassLayer(
+          key: const ValueKey<String>('real-glass-timetable-top-layer'),
+          settings: RealLiquidGlassTheme.trackSettings(
+            brightness: theme.brightness,
+          ),
+          quality: RealLiquidGlassTheme.resolveQuality(),
+          blendAmount: 14.0,
           child: child!,
         );
       },
@@ -1888,13 +1905,15 @@ class _TimetableScreenState extends State<TimetableScreen>
     final min = MinimalistTokens.of(effectivePrefs);
     return LiquidBubbleTabBar(
       padding: EdgeInsets.zero,
-      height: min.enabled ? 31 : 40,
+      height: min.enabled ? 31 : 42,
       fontSize: min.enabled ? 10.5 : 12,
       itemPadding: min.enabled
           ? const EdgeInsets.symmetric(horizontal: 3, vertical: 3)
           : const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
       equalFlex: true,
       liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
+      realGlassStyle: RealGlassBarStyle.frostedCapsuleTrack,
+      realGlassSegmentHorizontalPadding: 3.0,
       pageController: _pageController,
       pageOffset: mondayPage.toDouble(),
       ignorePageController: _isAnimatingPage,

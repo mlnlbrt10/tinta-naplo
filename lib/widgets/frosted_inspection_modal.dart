@@ -6,6 +6,7 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import '../providers/app_providers.dart';
 import '../services/kreta_client.dart';
@@ -15,6 +16,7 @@ import '../utils/mommy_helper.dart';
 import '../utils/uwu_helper.dart';
 import 'animation_helpers.dart';
 import 'glass_card.dart';
+import 'real_liquid_glass.dart';
 import 'tinta_liquid_glass.dart';
 import 'period_countdown_badge.dart';
 import 'subject_icon.dart';
@@ -143,6 +145,7 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   final bool _barrierDismissible;
   final String? _barrierLabel;
   final bool _useSafeArea;
+  final bool enableDrag;
   double _dismissVelocityPxPerSec = 0.0;
 
   FloatingGlassSheetRoute({
@@ -151,6 +154,7 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
     bool barrierDismissible = true,
     String? barrierLabel,
     bool useSafeArea = true,
+    this.enableDrag = true,
     super.settings,
   })  : _barrierColor = barrierColor,
         _barrierDismissible = barrierDismissible,
@@ -184,24 +188,27 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
   ) {
-    final Widget inner = _FloatingSheetDragDismissWrapper(
-      onDismiss: (velocityY) async {
-        _dismissVelocityPxPerSec = velocityY;
-        if (isCurrent && navigator != null) {
-          final popped = await navigator!.maybePop();
-          if (!popped) {
-            _dismissVelocityPxPerSec = 0.0;
-          }
-          return popped;
-        }
-        _dismissVelocityPxPerSec = 0.0;
-        return false;
-      },
-      child: Material(
-        type: MaterialType.transparency,
-        child: builder(context),
-      ),
+    final Widget rawChild = Material(
+      type: MaterialType.transparency,
+      child: builder(context),
     );
+    final Widget inner = enableDrag
+        ? _FloatingSheetDragDismissWrapper(
+            onDismiss: (velocityY) async {
+              _dismissVelocityPxPerSec = velocityY;
+              if (isCurrent && navigator != null) {
+                final popped = await navigator!.maybePop();
+                if (!popped) {
+                  _dismissVelocityPxPerSec = 0.0;
+                }
+                return popped;
+              }
+              _dismissVelocityPxPerSec = 0.0;
+              return false;
+            },
+            child: rawChild,
+          )
+        : rawChild;
     // Keep Align inside buildPage so ModalRoute._subtreeKey spans the full
     // viewport and Hero measures the true bottom-sheet badge coordinates.
     Widget page = Align(
@@ -720,6 +727,7 @@ Future<T?> showFloatingGlassSheet<T>({
   bool barrierDismissible = true,
   bool useSafeArea = true,
   bool useRootNavigator = false,
+  bool enableDrag = true,
   UserProfilePrefs? prefs,
 }) {
   return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
@@ -735,6 +743,7 @@ Future<T?> showFloatingGlassSheet<T>({
             solidLightAlpha: 0.42,
           ),
       useSafeArea: useSafeArea,
+      enableDrag: enableDrag,
     ),
   );
 }
@@ -936,29 +945,34 @@ class FrostedBottomSheetSurface extends StatelessWidget {
       );
     } else if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       final shaderTint = isDark
-          ? (scheme.surface == Colors.black
-              ? const Color(0xFF121620).withValues(alpha: 0.22)
-              : scheme.surface.withValues(alpha: 0.22))
-          : Colors.white.withValues(alpha: 0.34);
+          ? Colors.white.withValues(alpha: 0.06)
+          : Colors.white.withValues(alpha: 0.24);
+      // Keep the GlassContainer as a background sibling of `inner` (never wrapping
+      // inner glass controls directly) and NEVER wrap in Opacity/FadeTransition/ClipRRect.
       card = Stack(
         fit: StackFit.passthrough,
         clipBehavior: Clip.none,
         children: [
           Positioned.fill(
             child: IgnorePointer(
-              child: TintaLiquidGlassBox(
-                borderRadius: radius,
-                refractionHeight: 20.0,
-                blurSigma: (blurSigma * 0.72).clamp(6.0, 12.0),
-                tintColor: shaderTint,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.10),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-                child: const SizedBox.expand(),
+              child: ValueListenableBuilder<int>(
+                valueListenable: TintaLiquidGlassManager.revision,
+                builder: (context, _, __) {
+                  return lgw.GlassContainer(
+                    key: const ValueKey<String>('real-glass-sheet-surface'),
+                    useOwnLayer: true,
+                    quality: RealLiquidGlassTheme.resolveQuality(),
+                    shape: lgw.LiquidRoundedSuperellipse(
+                      borderRadius: topRadius,
+                    ),
+                    settings: RealLiquidGlassTheme.trackSettings(
+                      brightness: theme.brightness,
+                      tintColor: shaderTint,
+                      blurOverride: (blurSigma * 0.65).clamp(4.0, 8.0),
+                    ),
+                    child: const SizedBox.expand(),
+                  );
+                },
               ),
             ),
           ),
@@ -1120,6 +1134,29 @@ class PopupTopCloseButton extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
+    final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
+    if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
+      return lgw.GlassButton.custom(
+        onTap: onTap,
+        width: size,
+        height: size,
+        useOwnLayer: true,
+        quality: RealLiquidGlassTheme.resolveQuality(),
+        stretch: RealLiquidGlassTheme.buttonStretch,
+        interactionScale: RealLiquidGlassTheme.buttonInteractionScale,
+        shape: const lgw.LiquidOval(),
+        settings: RealLiquidGlassTheme.trackSettings(
+          brightness: theme.brightness,
+        ),
+        child: Center(
+          child: Icon(
+            Icons.close_rounded,
+            size: iconSize,
+            color: scheme.onSurface.withValues(alpha: 0.86),
+          ),
+        ),
+      );
+    }
     return TactileBounce(
       onTap: onTap,
       child: SizedBox(
@@ -1161,8 +1198,35 @@ class PopupBottomCloseButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final fill = accentColor ?? scheme.primary;
+    final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
+    if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
+      final isDark = theme.brightness == Brightness.dark;
+      return lgw.GlassButton.custom(
+        onTap: onTap,
+        height: 46,
+        useOwnLayer: true,
+        quality: RealLiquidGlassTheme.resolveQuality(),
+        stretch: RealLiquidGlassTheme.buttonStretch,
+        interactionScale: RealLiquidGlassTheme.buttonInteractionScale,
+        shape: const lgw.LiquidRoundedSuperellipse(borderRadius: 16),
+        settings: RealLiquidGlassTheme.trackSettings(
+          brightness: theme.brightness,
+          tintColor: fill.withValues(alpha: isDark ? 0.08 : 0.14),
+        ),
+        child: Center(
+          child: Text(
+            uwuLabel(label, enabled: uwuEnabled),
+            style: TextStyle(
+              color: isDark ? Colors.white : scheme.onSurface,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      );
+    }
     return TactileBounce(
       onTap: onTap,
       child: Container(

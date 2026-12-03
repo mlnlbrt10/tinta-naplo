@@ -374,6 +374,14 @@ class SettingsProvider extends ChangeNotifier {
     await updatePrefs(next);
   }
 
+  /// Unlocks or re-locks Mommy mód behind the SHA-256 PIN gate and persists the
+  /// standalone `mommy_mode_unlocked` flag in [SharedPreferences].
+  Future<void> setMommyModeUnlocked(bool unlocked) async {
+    final next = prefs.withMommyModeUnlocked(unlocked);
+    await updatePrefs(next);
+    await TokenStorageService.saveMommyModeUnlocked(unlocked);
+  }
+
   /// Updates the active Mommy mód intensity tier (`Alap` vs `Explicit mommy 18+`).
   Future<void> setDevMommyModeTier(
     MommyModeTier tier, {

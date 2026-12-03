@@ -39,6 +39,7 @@ import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/period_countdown_badge.dart'
     show isInactivePlaceholderLesson, isLessonCancelled, sanitizeKretaString;
+import '../widgets/real_liquid_glass.dart';
 import '../widgets/skeleton_shimmer.dart';
 import '../widgets/subject_icon.dart';
 import '../widgets/tinta_liquid_glass.dart';
@@ -1362,12 +1363,15 @@ Widget _buildOmissionFilterChips({
   }
 
   final selectedIdx = _AttendanceFilter.values.indexOf(selected);
+  final isRealGlass = TintaLiquidGlassManager.isRealGlassActive();
   return LiquidBubbleTabBar(
     padding: padding,
     height: 40,
-    fontSize: 12.5,
+    fontSize: isRealGlass ? 11.5 : 12.5,
     itemPadding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
     liquidGlassEnabled: liquidGlassEnabled,
+    realGlassStyle: RealGlassBarStyle.borderlessLens,
+    realGlassSegmentHorizontalPadding: 5.0,
     pageController: pageController,
     ignorePageController: ignorePageController,
     selectedIndex: selectedIdx < 0 ? 0 : selectedIdx,
@@ -1375,7 +1379,7 @@ Widget _buildOmissionFilterChips({
       for (final f in _AttendanceFilter.values)
         LiquidBubbleTabItem(
           label: uwuLabel(f.label),
-          icon: iconFor(f),
+          icon: isRealGlass ? null : iconFor(f),
         ),
     ],
     onSelected: (idx) => onSelected(_AttendanceFilter.values[idx]),
@@ -3936,23 +3940,73 @@ class _MoreScreenState extends State<MoreScreen>
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          TextButton(
-                            onPressed: () => Navigator.of(dialogContext).pop(),
-                            child: const Text('Mégse'),
+                          RealGlassActionButton(
+                            prefs: _currentPrefs,
+                            onTap: () => Navigator.of(dialogContext).pop(),
+                            borderRadius: 999,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            fallback: TextButton(
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(),
+                              child: const Text('Mégse'),
+                            ),
+                            child: Text(
+                              'Mégse',
+                              style: TextStyle(
+                                color:
+                                    Theme.of(dialogContext).colorScheme.onSurface,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                           const SizedBox(width: 8),
-                          FilledButton(
-                            onPressed: () {
+                          RealGlassActionButton(
+                            prefs: _currentPrefs,
+                            borderRadius: 999,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 9,
+                            ),
+                            tintColor: Theme.of(dialogContext)
+                                .colorScheme
+                                .primary
+                                .withValues(alpha: 0.32),
+                            onTap: () {
                               final cleaned = controller.text
                                   .trim()
                                   .replaceAll('#', '')
                                   .toUpperCase();
                               if (RegExp(r'^[0-9A-F]{6}$').hasMatch(cleaned)) {
-                                final parsed = int.parse('FF$cleaned', radix: 16);
+                                final parsed =
+                                    int.parse('FF$cleaned', radix: 16);
                                 Navigator.of(dialogContext).pop(parsed);
                               }
                             },
-                            child: const Text('Alkalmaz'),
+                            fallback: FilledButton(
+                              onPressed: () {
+                                final cleaned = controller.text
+                                    .trim()
+                                    .replaceAll('#', '')
+                                    .toUpperCase();
+                                if (RegExp(r'^[0-9A-F]{6}$').hasMatch(cleaned)) {
+                                  final parsed =
+                                      int.parse('FF$cleaned', radix: 16);
+                                  Navigator.of(dialogContext).pop(parsed);
+                                }
+                              },
+                              child: const Text('Alkalmaz'),
+                            ),
+                            child: Text(
+                              'Alkalmaz',
+                              style: TextStyle(
+                                color:
+                                    Theme.of(dialogContext).colorScheme.onSurface,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -4115,9 +4169,26 @@ class _MoreScreenState extends State<MoreScreen>
                   const SizedBox(height: 16),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: FilledButton(
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      child: const Text('Rendben'),
+                    child: RealGlassActionButton(
+                      prefs: _currentPrefs,
+                      onTap: () => Navigator.of(dialogContext).pop(),
+                      borderRadius: 999,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      tintColor: scheme.primary.withValues(alpha: 0.32),
+                      fallback: FilledButton(
+                        onPressed: () => Navigator.of(dialogContext).pop(),
+                        child: const Text('Rendben'),
+                      ),
+                      child: Text(
+                        'Rendben',
+                        style: TextStyle(
+                          color: scheme.onSurface,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
                   ),
                   if (closeMode.showBottomButton) ...[
@@ -4242,8 +4313,15 @@ class _MoreScreenState extends State<MoreScreen>
                               final name = file.path.split('/').last;
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 6),
-                                child: OutlinedButton.icon(
-                                  onPressed: () {
+                                child: RealGlassActionButton(
+                                  prefs: _currentPrefs,
+                                  borderRadius: 14,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  expandWidth: true,
+                                  onTap: () {
                                     try {
                                       final content = file.readAsStringSync();
                                       jsonController.text = content;
@@ -4256,13 +4334,49 @@ class _MoreScreenState extends State<MoreScreen>
                                       );
                                     }
                                   },
-                                  icon: const Icon(
-                                    Icons.insert_drive_file_rounded,
-                                    size: 16,
+                                  fallback: OutlinedButton.icon(
+                                    onPressed: () {
+                                      try {
+                                        final content = file.readAsStringSync();
+                                        jsonController.text = content;
+                                        pathController.text = file.path;
+                                        setModalState(() => errorMsg = null);
+                                      } catch (e) {
+                                        setModalState(
+                                          () => errorMsg =
+                                              'Nem sikerült beolvasni: $e',
+                                        );
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.insert_drive_file_rounded,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      name,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
-                                  label: Text(
-                                    name,
-                                    overflow: TextOverflow.ellipsis,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.insert_drive_file_rounded,
+                                        size: 16,
+                                        color: scheme.primary,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          name,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: scheme.onSurface,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               );
@@ -4323,14 +4437,38 @@ class _MoreScreenState extends State<MoreScreen>
                           Row(
                             mainAxisAlignment: MainAxisAlignment.end,
                             children: [
-                              TextButton(
-                                onPressed: () =>
-                                    Navigator.of(dialogContext).pop(),
-                                child: const Text('Mégse'),
+                              RealGlassActionButton(
+                                prefs: _currentPrefs,
+                                onTap: () => Navigator.of(dialogContext).pop(),
+                                borderRadius: 999,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                fallback: TextButton(
+                                  onPressed: () =>
+                                      Navigator.of(dialogContext).pop(),
+                                  child: const Text('Mégse'),
+                                ),
+                                child: Text(
+                                  'Mégse',
+                                  style: TextStyle(
+                                    color: scheme.onSurface,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                               ),
                               const SizedBox(width: 8),
-                              FilledButton.icon(
-                                onPressed: () {
+                              RealGlassActionButton(
+                                prefs: _currentPrefs,
+                                borderRadius: 999,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 10,
+                                ),
+                                tintColor:
+                                    scheme.primary.withValues(alpha: 0.32),
+                                onTap: () {
                                   try {
                                     String raw = jsonController.text.trim();
                                     if (raw.isEmpty &&
@@ -4350,8 +4488,51 @@ class _MoreScreenState extends State<MoreScreen>
                                     );
                                   }
                                 },
-                                icon: const Icon(Icons.restore_rounded, size: 18),
-                                label: const Text('Visszaállítás'),
+                                fallback: FilledButton.icon(
+                                  onPressed: () {
+                                    try {
+                                      String raw = jsonController.text.trim();
+                                      if (raw.isEmpty &&
+                                          pathController.text
+                                              .trim()
+                                              .isNotEmpty) {
+                                        raw = File(pathController.text.trim())
+                                            .readAsStringSync();
+                                      }
+                                      final parsed = UserProfilePrefs
+                                          .fromExportJsonString(raw);
+                                      Navigator.of(dialogContext).pop(parsed);
+                                    } catch (e) {
+                                      setModalState(
+                                        () => errorMsg =
+                                            'Érvénytelen JSON formátum: $e',
+                                      );
+                                    }
+                                  },
+                                  icon: const Icon(
+                                    Icons.restore_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Visszaállítás'),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.restore_rounded,
+                                      size: 18,
+                                      color: scheme.primary,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Visszaállítás',
+                                      style: TextStyle(
+                                        color: scheme.onSurface,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
@@ -4539,6 +4720,8 @@ class _MoreScreenState extends State<MoreScreen>
     final msgNotifier = ValueNotifier<KretaMessage>(msg.copyWith(isRead: true));
     final loadingNotifier = ValueNotifier<bool>(shouldFetchDetails);
     final downloadingIdNotifier = ValueNotifier<String?>(null);
+    final scrollController = ScrollController();
+    final headerDragOffsetNotifier = ValueNotifier<double>(0.0);
     var sheetClosed = false;
 
     if (shouldFetchDetails) {
@@ -4570,6 +4753,7 @@ class _MoreScreenState extends State<MoreScreen>
     showFloatingGlassSheet<void>(
       context: context,
       prefs: _currentPrefs,
+      enableDrag: false,
       barrierColor: resolveSoftBlurBarrierColor(context, prefs: _currentPrefs),
       builder: (sheetContext) {
         final theme = Theme.of(sheetContext);
@@ -4609,13 +4793,55 @@ class _MoreScreenState extends State<MoreScreen>
                         return ValueListenableBuilder<bool>(
                           valueListenable: loadingNotifier,
                           builder: (context, isLoadingDetails, _) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.fromLTRB(22, 12, 14, 12),
-                                  child: Column(
+                            return ValueListenableBuilder<double>(
+                              valueListenable: headerDragOffsetNotifier,
+                              builder: (context, dragDy, sheetColumn) {
+                                return Transform.translate(
+                                  offset: Offset(0, dragDy),
+                                  child: sheetColumn,
+                                );
+                              },
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  // Dedicated top header drag handle so swiping
+                                  // down on the header dismisses the modal
+                                  // without blocking body vertical scrolling.
+                                  GestureDetector(
+                                    key: const ValueKey<String>(
+                                      'message-detail-drag-handle',
+                                    ),
+                                    behavior: HitTestBehavior.opaque,
+                                    onVerticalDragUpdate: (details) {
+                                      final next =
+                                          (headerDragOffsetNotifier.value +
+                                                  details.delta.dy)
+                                              .clamp(0.0, 220.0);
+                                      headerDragOffsetNotifier.value = next;
+                                    },
+                                    onVerticalDragEnd: (details) {
+                                      final vy =
+                                          details.velocity.pixelsPerSecond.dy;
+                                      if (headerDragOffsetNotifier.value >
+                                              78.0 ||
+                                          vy > 520.0) {
+                                        HapticFeedback.selectionClick();
+                                        Navigator.of(sheetContext).maybePop();
+                                      } else {
+                                        headerDragOffsetNotifier.value = 0.0;
+                                      }
+                                    },
+                                    onVerticalDragCancel: () {
+                                      headerDragOffsetNotifier.value = 0.0;
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        22,
+                                        12,
+                                        14,
+                                        12,
+                                      ),
+                                      child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
@@ -4761,9 +4987,10 @@ class _MoreScreenState extends State<MoreScreen>
                                                       .pop(),
                                             ),
                                           ],
-                                        ],
-                                      ),
-                                    ],
+                                          ],
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                                 Divider(
@@ -4772,52 +4999,66 @@ class _MoreScreenState extends State<MoreScreen>
                                   color: hairline,
                                 ),
                                 Expanded(
-                                  child: SingleChildScrollView(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      22,
-                                      14,
-                                      22,
-                                      28,
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        if (isLoadingDetails) ...[
-                                          ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                            child:
-                                                const LinearProgressIndicator(
-                                              minHeight: 3,
+                                  child: Scrollbar(
+                                    controller: scrollController,
+                                    child: SingleChildScrollView(
+                                      key: const ValueKey<String>(
+                                        'message-detail-scroll-view',
+                                      ),
+                                      controller: scrollController,
+                                      physics:
+                                          const AlwaysScrollableScrollPhysics(
+                                        parent: ClampingScrollPhysics(),
+                                      ),
+                                      padding: const EdgeInsets.fromLTRB(
+                                        22,
+                                        14,
+                                        22,
+                                        28,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          if (isLoadingDetails) ...[
+                                            ClipRRect(
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                              child:
+                                                  const LinearProgressIndicator(
+                                                minHeight: 3,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 14),
+                                          ],
+                                          Container(
+                                            padding: const EdgeInsets.all(16),
+                                            decoration: BoxDecoration(
+                                              color: scheme.surfaceContainerHigh,
+                                              borderRadius:
+                                                  OledTheme.cardRadius,
+                                              border: Border.all(
+                                                color: theme.dividerColor,
+                                              ),
+                                            ),
+                                            child: SelectionArea(
+                                              child: Text(
+                                                current.cleanBody.isNotEmpty
+                                                    ? uwu(current.cleanBody)
+                                                    : uwu(
+                                                        isLoadingDetails
+                                                            ? 'Üzenet tartalmának betöltése...'
+                                                            : 'Üres üzenetszöveg.',
+                                                      ),
+                                                style: theme
+                                                    .textTheme.bodyMedium
+                                                    ?.copyWith(
+                                                  height: 1.45,
+                                                  color: scheme.onSurface,
+                                                ),
+                                              ),
                                             ),
                                           ),
-                                          const SizedBox(height: 14),
-                                        ],
-                                        Container(
-                                          padding: const EdgeInsets.all(16),
-                                          decoration: BoxDecoration(
-                                            color: scheme.surfaceContainerHigh,
-                                            borderRadius: OledTheme.cardRadius,
-                                            border: Border.all(
-                                              color: theme.dividerColor,
-                                            ),
-                                          ),
-                                          child: SelectableText(
-                                            current.cleanBody.isNotEmpty
-                                                ? uwu(current.cleanBody)
-                                                : uwu(
-                                                    isLoadingDetails
-                                                        ? 'Üzenet tartalmának betöltése...'
-                                                        : 'Üres üzenetszöveg.',
-                                                  ),
-                                            style: theme.textTheme.bodyMedium
-                                                ?.copyWith(
-                                              height: 1.45,
-                                              color: scheme.onSurface,
-                                            ),
-                                          ),
-                                        ),
                                         if (current.attachments.isNotEmpty ||
                                             (current.hasAttachments &&
                                                 isLoadingDetails)) ...[
@@ -4976,8 +5217,18 @@ class _MoreScreenState extends State<MoreScreen>
                                             ],
                                             Expanded(
                                               flex: 2,
-                                              child: FilledButton.icon(
-                                                onPressed: () {
+                                              child: RealGlassActionButton(
+                                                prefs: _currentPrefs,
+                                                borderRadius: 16,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 14,
+                                                  vertical: 12,
+                                                ),
+                                                tintColor: scheme.primary
+                                                    .withValues(alpha: 0.30),
+                                                expandWidth: true,
+                                                onTap: () {
                                                   Navigator.of(sheetContext)
                                                       .pop();
                                                   _openMessageComposerDialog(
@@ -4990,12 +5241,57 @@ class _MoreScreenState extends State<MoreScreen>
                                                         : 'Re: ${current.subject}',
                                                   );
                                                 },
-                                                icon: const Icon(
-                                                  Icons.reply_rounded,
-                                                  size: 18,
+                                                fallback: FilledButton.icon(
+                                                  onPressed: () {
+                                                    Navigator.of(sheetContext)
+                                                        .pop();
+                                                    _openMessageComposerDialog(
+                                                      initialRecipient:
+                                                          current.sender,
+                                                      initialSubject: current
+                                                              .subject
+                                                              .startsWith('Re:')
+                                                          ? current.subject
+                                                          : 'Re: ${current.subject}',
+                                                    );
+                                                  },
+                                                  icon: const Icon(
+                                                    Icons.reply_rounded,
+                                                    size: 18,
+                                                  ),
+                                                  label: Text(
+                                                    uwuLabel('Válasz küldése'),
+                                                  ),
                                                 ),
-                                                label: Text(
-                                                  uwuLabel('Válasz küldése'),
+                                                child: Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                      Icons.reply_rounded,
+                                                      size: 18,
+                                                      color: scheme.primary,
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    Flexible(
+                                                      child: Text(
+                                                        uwuLabel(
+                                                          'Válasz küldése',
+                                                        ),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          color:
+                                                              scheme.onSurface,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
                                                 ),
                                               ),
                                             ),
@@ -5005,8 +5301,10 @@ class _MoreScreenState extends State<MoreScreen>
                                     ),
                                   ),
                                 ),
-                              ],
-                            );
+                              ),
+                            ],
+                          ),
+                        );
                           },
                         );
                       },
@@ -5021,6 +5319,8 @@ class _MoreScreenState extends State<MoreScreen>
     ).whenComplete(() {
       sheetClosed = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        scrollController.dispose();
+        headerDragOffsetNotifier.dispose();
         msgNotifier.dispose();
         loadingNotifier.dispose();
         downloadingIdNotifier.dispose();
@@ -5270,76 +5570,133 @@ class _MoreScreenState extends State<MoreScreen>
                           Row(
                             mainAxisAlignment: MainAxisAlignment.end,
                             children: [
-                              TextButton(
-                                onPressed: isSending
+                              RealGlassActionButton(
+                                prefs: _currentPrefs,
+                                borderRadius: 999,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                onTap: isSending
                                     ? null
                                     : () => Navigator.of(dialogContext).pop(),
+                                fallback: TextButton(
+                                  onPressed: isSending
+                                      ? null
+                                      : () => Navigator.of(dialogContext).pop(),
+                                  child: Text(
+                                    uwuLabel(
+                                      'Mégse',
+                                      enabled: _currentPrefs.uwuModeEnabled,
+                                    ),
+                                  ),
+                                ),
                                 child: Text(
                                   uwuLabel(
                                     'Mégse',
                                     enabled: _currentPrefs.uwuModeEnabled,
                                   ),
+                                  style: TextStyle(
+                                    color: scheme.onSurface,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              FilledButton.icon(
-                                onPressed: isSending
-                                    ? null
-                                    : () async {
-                                        final recip =
-                                            recipientController.text.trim();
-                                        final subj =
-                                            subjectController.text.trim();
-                                        final body = bodyController.text.trim();
-                                        if (recip.isEmpty ||
-                                            subj.isEmpty ||
-                                            body.isEmpty) {
-                                          return;
-                                        }
-                                        setModalState(() => isSending = true);
-                                        KretaClient? tempClient;
-                                        try {
-                                          final client = widget.kretaClient ??
-                                              (tempClient = KretaClient());
-                                          final created =
-                                              await client.sendMessage(
-                                            widget.session,
-                                            recipient: recip,
-                                            subject: subj,
-                                            body: body,
-                                            senderName: widget.student?.name ??
-                                                _currentPrefs.nickname ??
-                                                widget.session.userName ??
-                                                '',
-                                          );
-                                          if (dialogContext.mounted) {
-                                            Navigator.of(dialogContext)
-                                                .pop(created);
-                                          }
-                                        } catch (_) {
-                                          if (dialogContext.mounted) {
-                                            setModalState(
-                                                () => isSending = false);
-                                            TintaToast.error(
-                                              dialogContext,
-                                              uwu(
-                                                'Üzenet küldése sikertelen',
-                                                enabled:
-                                                    _currentPrefs.uwuModeEnabled,
-                                              ),
-                                            );
-                                          }
-                                        } finally {
-                                          tempClient?.close();
-                                        }
-                                      },
-                                icon: const Icon(Icons.send_rounded, size: 18),
-                                label: Text(
-                                  uwuLabel(
-                                    isSending ? 'Küldés...' : 'Küldés',
-                                    enabled: _currentPrefs.uwuModeEnabled,
-                                  ),
-                                ),
+                              Builder(
+                                builder: (_) {
+                                  Future<void> submitDraft() async {
+                                    final recip =
+                                        recipientController.text.trim();
+                                    final subj = subjectController.text.trim();
+                                    final body = bodyController.text.trim();
+                                    if (recip.isEmpty ||
+                                        subj.isEmpty ||
+                                        body.isEmpty) {
+                                      return;
+                                    }
+                                    setModalState(() => isSending = true);
+                                    KretaClient? tempClient;
+                                    try {
+                                      final client = widget.kretaClient ??
+                                          (tempClient = KretaClient());
+                                      final created = await client.sendMessage(
+                                        widget.session,
+                                        recipient: recip,
+                                        subject: subj,
+                                        body: body,
+                                        senderName: widget.student?.name ??
+                                            _currentPrefs.nickname ??
+                                            widget.session.userName ??
+                                            '',
+                                      );
+                                      if (dialogContext.mounted) {
+                                        Navigator.of(dialogContext).pop(created);
+                                      }
+                                    } catch (_) {
+                                      if (dialogContext.mounted) {
+                                        setModalState(() => isSending = false);
+                                        TintaToast.error(
+                                          dialogContext,
+                                          uwu(
+                                            'Üzenet küldése sikertelen',
+                                            enabled:
+                                                _currentPrefs.uwuModeEnabled,
+                                          ),
+                                        );
+                                      }
+                                    } finally {
+                                      tempClient?.close();
+                                    }
+                                  }
+
+                                  return RealGlassActionButton(
+                                    prefs: _currentPrefs,
+                                    borderRadius: 999,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 10,
+                                    ),
+                                    tintColor:
+                                        scheme.primary.withValues(alpha: 0.32),
+                                    onTap: isSending ? null : submitDraft,
+                                    fallback: FilledButton.icon(
+                                      onPressed: isSending ? null : submitDraft,
+                                      icon: const Icon(
+                                        Icons.send_rounded,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        uwuLabel(
+                                          isSending ? 'Küldés...' : 'Küldés',
+                                          enabled: _currentPrefs.uwuModeEnabled,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.send_rounded,
+                                          size: 18,
+                                          color: scheme.primary,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          uwuLabel(
+                                            isSending ? 'Küldés...' : 'Küldés',
+                                            enabled:
+                                                _currentPrefs.uwuModeEnabled,
+                                          ),
+                                          style: TextStyle(
+                                            color: scheme.onSurface,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
                               ),
                             ],
                           ),
@@ -6660,29 +7017,59 @@ class _MoreScreenState extends State<MoreScreen>
           ),
         ],
         if (settings.onAddAccount != null)
-          OutlinedButton(
-            key: const ValueKey<String>('more-add-account-btn'),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: OledTheme.cardRadius,
-              ),
-            ),
-            onPressed: () async {
+          RealGlassActionButton(
+            buttonKey: const ValueKey<String>('more-add-account-btn'),
+            prefs: activePrefs,
+            borderRadius: 18,
+            expandWidth: true,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            onTap: () async {
               HapticFeedback.selectionClick();
               await settings.onAddAccount!();
             },
+            fallback: OutlinedButton(
+              key: const ValueKey<String>('more-add-account-btn'),
+              style: OutlinedButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: OledTheme.cardRadius,
+                ),
+              ),
+              onPressed: () async {
+                HapticFeedback.selectionClick();
+                await settings.onAddAccount!();
+              },
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.person_add_alt_1_rounded),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      uwu('+ Fiók hozzáadása'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.person_add_alt_1_rounded),
+                Icon(Icons.person_add_alt_1_rounded, color: scheme.primary),
                 const SizedBox(width: 10),
                 Flexible(
                   child: Text(
                     uwu('+ Fiók hozzáadása'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurface,
+                    ),
                   ),
                 ),
               ],
@@ -6690,16 +7077,13 @@ class _MoreScreenState extends State<MoreScreen>
           ),
       ],
       const SizedBox(height: 12),
-      FilledButton(
-        style: FilledButton.styleFrom(
-          backgroundColor: const Color(0xFFC62828),
-          foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: OledTheme.cardRadius,
-          ),
-        ),
-        onPressed: () async {
+      RealGlassActionButton(
+        prefs: activePrefs,
+        borderRadius: 18,
+        expandWidth: true,
+        tintColor: const Color(0xFFC62828),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        onTap: () async {
           final rootNav = Navigator.of(context, rootNavigator: true);
           final hadOtherAccounts = savedAccounts.length > 1;
           try {
@@ -6718,10 +7102,58 @@ class _MoreScreenState extends State<MoreScreen>
             rootNav.pushNamedAndRemoveUntil('/login', (route) => false);
           }
         },
+        fallback: FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFC62828),
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: OledTheme.cardRadius,
+            ),
+          ),
+          onPressed: () async {
+            final rootNav = Navigator.of(context, rootNavigator: true);
+            final hadOtherAccounts = savedAccounts.length > 1;
+            try {
+              await TokenStorageService.recordLogoutReason(
+                caller: 'MoreScreen.logoutButton',
+                reason: 'Felhasználó által indított kijelentkezés',
+              );
+              if (!hadOtherAccounts) {
+                await TokenStorageService.setPreviousLoginMarker(false);
+              }
+              await Future.sync(widget.onLogout);
+            } catch (_) {}
+            final stillHasAccounts =
+                (settings?.savedAccounts.isNotEmpty ?? false);
+            if (rootNav.mounted && !stillHasAccounts) {
+              rootNav.pushNamedAndRemoveUntil('/login', (route) => false);
+            }
+          },
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.logout_rounded),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  uwu(
+                    savedAccounts.length > 1
+                        ? 'Aktív fiók kijelentkeztetése'
+                        : 'Kijelentkezés (beállítások megtartásával)',
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.logout_rounded),
+            const Icon(Icons.logout_rounded, color: Colors.white),
             const SizedBox(width: 10),
             Flexible(
               child: Text(
@@ -6732,7 +7164,10 @@ class _MoreScreenState extends State<MoreScreen>
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w800),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
               ),
             ),
           ],
@@ -7622,7 +8057,8 @@ class _MoreScreenState extends State<MoreScreen>
                                 ),
                               ],
                             ),
-                            Slider(
+                            LiquidGlassSlider(
+                              prefs: prefs,
                               value: prefs.cardOpacity.clamp(0.0, 1.0),
                               min: 0.0,
                               max: 1.0,
@@ -7653,7 +8089,8 @@ class _MoreScreenState extends State<MoreScreen>
                                 ),
                               ],
                             ),
-                            Slider(
+                            LiquidGlassSlider(
+                              prefs: prefs,
                               value: prefs.cardBlurSigma.clamp(2.0, 8.0),
                               min: 2,
                               max: 8,
@@ -9044,24 +9481,60 @@ class _MoreScreenState extends State<MoreScreen>
       Row(
         children: [
           Expanded(
-            child: FilledButton.tonal(
-              key: const ValueKey<String>('settings-export-json-btn'),
-              onPressed: _exportSettingsJson,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 52),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 14,
+            child: RealGlassActionButton(
+              buttonKey: const ValueKey<String>('settings-export-json-btn'),
+              prefs: activePrefs,
+              expandWidth: true,
+              height: 52,
+              borderRadius: 16,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 14,
+              ),
+              onTap: _exportSettingsJson,
+              fallback: FilledButton.tonal(
+                key: const ValueKey<String>('settings-export-json-btn'),
+                onPressed: _exportSettingsJson,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 52),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 14,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                 ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.download_rounded, size: 19),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          uwuLabel(
+                            'Exportálás (JSON)',
+                            enabled: activePrefs.uwuModeEnabled,
+                          ),
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.download_rounded, size: 19),
+                  Icon(Icons.download_rounded, size: 19, color: scheme.primary),
                   const SizedBox(width: 10),
                   Flexible(
                     child: FittedBox(
@@ -9072,9 +9545,10 @@ class _MoreScreenState extends State<MoreScreen>
                           enabled: activePrefs.uwuModeEnabled,
                         ),
                         maxLines: 1,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
                         ),
                       ),
                     ),
@@ -9085,24 +9559,65 @@ class _MoreScreenState extends State<MoreScreen>
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: FilledButton(
-              key: const ValueKey<String>('settings-import-json-btn'),
-              onPressed: _importSettingsJson,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 52),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 14,
+            child: RealGlassActionButton(
+              buttonKey: const ValueKey<String>('settings-import-json-btn'),
+              prefs: activePrefs,
+              expandWidth: true,
+              height: 52,
+              borderRadius: 16,
+              tintColor: scheme.primary,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 14,
+              ),
+              onTap: _importSettingsJson,
+              fallback: FilledButton(
+                key: const ValueKey<String>('settings-import-json-btn'),
+                onPressed: _importSettingsJson,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 52),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 14,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                 ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.upload_file_rounded, size: 19),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          uwuLabel(
+                            'Importálás (JSON)',
+                            enabled: activePrefs.uwuModeEnabled,
+                          ),
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.upload_file_rounded, size: 19),
+                  Icon(
+                    Icons.upload_file_rounded,
+                    size: 19,
+                    color: scheme.primary,
+                  ),
                   const SizedBox(width: 10),
                   Flexible(
                     child: FittedBox(
@@ -9113,9 +9628,10 @@ class _MoreScreenState extends State<MoreScreen>
                           enabled: activePrefs.uwuModeEnabled,
                         ),
                         maxLines: 1,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
                         ),
                       ),
                     ),
@@ -9682,8 +10198,10 @@ class _MoreScreenState extends State<MoreScreen>
               ),
             ],
           ),
-          Slider(
-            key: const ValueKey<String>('menetrend-walking-speed-slider'),
+          LiquidGlassSlider(
+            sliderKey:
+                const ValueKey<String>('menetrend-walking-speed-slider'),
+            prefs: activePrefs,
             value: currentSpeed,
             min: 3.0,
             max: 8.0,
@@ -9780,17 +10298,14 @@ class _MoreScreenState extends State<MoreScreen>
               ),
             ],
           ),
-          Slider(
+          LiquidGlassSlider(
+            prefs: activePrefs,
             value: activePrefs.transitAlertBufferMinutes
                 .clamp(1, 20)
                 .toDouble(),
             min: 1,
             max: 20,
             divisions: 19,
-            label: uwuLabel(
-              '${activePrefs.transitAlertBufferMinutes} perc',
-              enabled: activePrefs.uwuModeEnabled,
-            ),
             onChanged: (v) => _updatePrefs(
               activePrefs.copyWith(transitAlertBufferMinutes: v.round()),
             ),
@@ -9800,8 +10315,15 @@ class _MoreScreenState extends State<MoreScreen>
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () async {
+                  child: RealGlassActionButton(
+                    prefs: activePrefs,
+                    expandWidth: true,
+                    borderRadius: 16,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    onTap: () async {
                       HapticFeedback.lightImpact();
                       await MenetrendService.requestNotificationPermissions();
                       final mins = _currentPrefs.transitAlertBufferMinutes > 0
@@ -9813,30 +10335,111 @@ class _MoreScreenState extends State<MoreScreen>
                             '07:09-es járat (Bodajk -> Székesfehérvár) • ${_currentPrefs.walkingDurationMinutes}p séta az állomásra',
                       );
                     },
-                    icon: const Icon(Icons.notifications_active_rounded, size: 17),
-                    label: Text(
-                      uwuLabel(
-                        'Teszt értesítés',
-                        enabled: activePrefs.uwuModeEnabled,
+                    fallback: OutlinedButton.icon(
+                      onPressed: () async {
+                        HapticFeedback.lightImpact();
+                        await MenetrendService.requestNotificationPermissions();
+                        final mins = _currentPrefs.transitAlertBufferMinutes > 0
+                            ? _currentPrefs.transitAlertBufferMinutes
+                            : 5;
+                        await MenetrendService.showImmediateNotification(
+                          title: 'Indulás $mins perc múlva • S150',
+                          body:
+                              '07:09-es járat (Bodajk -> Székesfehérvár) • ${_currentPrefs.walkingDurationMinutes}p séta az állomásra',
+                        );
+                      },
+                      icon:
+                          const Icon(Icons.notifications_active_rounded, size: 17),
+                      label: Text(
+                        uwuLabel(
+                          'Teszt értesítés',
+                          enabled: activePrefs.uwuModeEnabled,
+                        ),
+                        style: const TextStyle(fontSize: 12),
                       ),
-                      style: const TextStyle(fontSize: 12),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.notifications_active_rounded,
+                          size: 17,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            uwuLabel(
+                              'Teszt értesítés',
+                              enabled: activePrefs.uwuModeEnabled,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: () {
+                  child: RealGlassActionButton(
+                    prefs: activePrefs,
+                    expandWidth: true,
+                    borderRadius: 16,
+                    tintColor: scheme.primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    onTap: () {
                       HapticFeedback.lightImpact();
                       MenetrendService.openInMenetrendGo();
                     },
-                    icon: const Icon(Icons.open_in_new_rounded, size: 17),
-                    label: Text(
-                      uwuLabel(
-                        'MenetrendGO',
-                        enabled: activePrefs.uwuModeEnabled,
+                    fallback: FilledButton.tonalIcon(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        MenetrendService.openInMenetrendGo();
+                      },
+                      icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                      label: Text(
+                        uwuLabel(
+                          'MenetrendGO',
+                          enabled: activePrefs.uwuModeEnabled,
+                        ),
+                        style: const TextStyle(fontSize: 12),
                       ),
-                      style: const TextStyle(fontSize: 12),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.open_in_new_rounded,
+                          size: 17,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            uwuLabel(
+                              'MenetrendGO',
+                              enabled: activePrefs.uwuModeEnabled,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -10028,17 +10631,53 @@ class _MoreScreenState extends State<MoreScreen>
                   ),
                   SizedBox(height: min.enabled ? 8 : 14),
                   // B5: Prominent "Összes hiányzás megtekintése" button
-                  FilledButton.tonal(
-                    onPressed: _openAllOmissionsScreen,
-                    style: FilledButton.styleFrom(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: min.enabled ? 8 : 14,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(
-                          min.enabled ? 10 : 18,
+                  RealGlassActionButton(
+                    prefs: _currentPrefs,
+                    onTap: _openAllOmissionsScreen,
+                    borderRadius: min.enabled ? 10 : 18,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: min.enabled ? 9 : 13,
+                    ),
+                    tintColor: scheme.primary.withValues(
+                      alpha: theme.brightness == Brightness.dark ? 0.22 : 0.28,
+                    ),
+                    fallback: FilledButton.tonal(
+                      onPressed: _openAllOmissionsScreen,
+                      style: FilledButton.styleFrom(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: min.enabled ? 8 : 14,
                         ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            min.enabled ? 10 : 18,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.list_alt_rounded,
+                            size: min.enabled ? 15 : 18,
+                          ),
+                          const SizedBox(width: 10),
+                          Flexible(
+                            child: Text(
+                              uwu(
+                                'Összes hiányzás megtekintése',
+                                enabled: _currentPrefs.uwuModeEnabled,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: min.enabled ? 12 : 14,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     child: Row(
@@ -10047,6 +10686,7 @@ class _MoreScreenState extends State<MoreScreen>
                         Icon(
                           Icons.list_alt_rounded,
                           size: min.enabled ? 15 : 18,
+                          color: scheme.primary,
                         ),
                         const SizedBox(width: 10),
                         Flexible(
@@ -10060,6 +10700,7 @@ class _MoreScreenState extends State<MoreScreen>
                             style: TextStyle(
                               fontSize: min.enabled ? 12 : 14,
                               fontWeight: FontWeight.w800,
+                              color: scheme.onSurface,
                             ),
                           ),
                         ),
@@ -10423,31 +11064,69 @@ class _MoreScreenState extends State<MoreScreen>
                             ],
                           ),
                         ),
-                        FilledButton.tonalIcon(
-                          onPressed: () => _openMessageComposerDialog(),
-                          style: min.enabled
-                              ? FilledButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 6,
-                                  ),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                )
-                              : null,
-                          icon: Icon(
-                            Icons.edit_rounded,
-                            size: min.enabled ? 14 : 16,
+                        RealGlassActionButton(
+                          buttonKey: const ValueKey<String>(
+                            'messages-new-message-btn',
                           ),
-                          label: Text(
-                            uwuLabel(
-                              'Új üzenet',
-                              enabled: _currentPrefs.uwuModeEnabled,
+                          prefs: _currentPrefs,
+                          borderRadius: 16,
+                          tintColor: scheme.primary,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: min.enabled ? 10 : 14,
+                            vertical: min.enabled ? 6 : 9,
+                          ),
+                          onTap: () => _openMessageComposerDialog(),
+                          fallback: FilledButton.tonalIcon(
+                            key: const ValueKey<String>(
+                              'messages-new-message-btn',
                             ),
+                            onPressed: () => _openMessageComposerDialog(),
                             style: min.enabled
-                                ? const TextStyle(fontSize: 12)
+                                ? FilledButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  )
                                 : null,
+                            icon: Icon(
+                              Icons.edit_rounded,
+                              size: min.enabled ? 14 : 16,
+                            ),
+                            label: Text(
+                              uwuLabel(
+                                'Új üzenet',
+                                enabled: _currentPrefs.uwuModeEnabled,
+                              ),
+                              style: min.enabled
+                                  ? const TextStyle(fontSize: 12)
+                                  : null,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.edit_rounded,
+                                size: min.enabled ? 14 : 16,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                uwuLabel(
+                                  'Új üzenet',
+                                  enabled: _currentPrefs.uwuModeEnabled,
+                                ),
+                                style: TextStyle(
+                                  fontSize: min.enabled ? 12 : 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -10458,13 +11137,15 @@ class _MoreScreenState extends State<MoreScreen>
                     padding: EdgeInsets.symmetric(
                       horizontal: min.enabled ? 11 : 18,
                     ),
-                    height: min.enabled ? 32 : 40,
+                    height: min.enabled ? 34 : 40,
                     fontSize: min.enabled ? 11.5 : 12.5,
                     itemPadding: const EdgeInsets.symmetric(
                       horizontal: 6,
                       vertical: 4,
                     ),
                     equalFlex: true,
+                    realGlassStyle: RealGlassBarStyle.borderlessLens,
+                    realGlassSegmentHorizontalPadding: 6.0,
                     liquidGlassEnabled: liquidGlass,
                     pageController: _messagesPageController,
                     ignorePageController: _isAnimatingMessagesPage,
@@ -10494,26 +11175,67 @@ class _MoreScreenState extends State<MoreScreen>
                         horizontal: min.enabled ? 11 : 18,
                       ),
                       child: SizedBox(
-                        height: min.enabled ? 32 : 38,
-                        child: OutlinedButton.icon(
-                          key: const ValueKey<String>(
+                        height: min.enabled ? 34 : 40,
+                        child: RealGlassActionButton(
+                          buttonKey: const ValueKey<String>(
                             'messages-mark-all-read-btn',
                           ),
-                          onPressed:
-                              _markingAllRead ? null : _markAllMessagesAsRead,
-                          icon: Icon(
-                            Icons.done_all_rounded,
-                            size: min.enabled ? 15 : 17,
+                          prefs: _currentPrefs,
+                          expandWidth: true,
+                          borderRadius: 16,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
                           ),
-                          label: Text(
-                            uwuLabel(
-                              'Összes megjelölése olvasottként (${unreadMessages.length})',
-                              enabled: _currentPrefs.uwuModeEnabled,
+                          onTap:
+                              _markingAllRead ? null : _markAllMessagesAsRead,
+                          fallback: OutlinedButton.icon(
+                            key: const ValueKey<String>(
+                              'messages-mark-all-read-btn',
                             ),
-                            style: TextStyle(
-                              fontSize: min.enabled ? 11.5 : 12.5,
-                              fontWeight: FontWeight.w800,
+                            onPressed:
+                                _markingAllRead ? null : _markAllMessagesAsRead,
+                            icon: Icon(
+                              Icons.done_all_rounded,
+                              size: min.enabled ? 15 : 17,
                             ),
+                            label: Text(
+                              uwuLabel(
+                                'Összes megjelölése olvasottként (${unreadMessages.length})',
+                                enabled: _currentPrefs.uwuModeEnabled,
+                              ),
+                              style: TextStyle(
+                                fontSize: min.enabled ? 11.5 : 12.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.done_all_rounded,
+                                size: min.enabled ? 15 : 17,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  uwuLabel(
+                                    'Összes megjelölése olvasottként (${unreadMessages.length})',
+                                    enabled: _currentPrefs.uwuModeEnabled,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: min.enabled ? 11.5 : 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -11029,16 +11751,64 @@ class _MoreScreenState extends State<MoreScreen>
               ),
             ],
           ),
-          Slider(
-            value: clamped,
-            min: min,
-            max: max,
-            divisions: divisions > 0 ? divisions : null,
-            activeColor: color,
-            onChanged: (v) => onChanged(snap005(v)),
-            onChangeEnd:
-                onChangeEnd == null ? null : (v) => onChangeEnd(snap005(v)),
-          ),
+          TintaLiquidGlassManager.isRealGlassActive(_currentPrefs)
+              ? Row(
+                  children: [
+                    RealGlassStepperButton(
+                      prefs: _currentPrefs,
+                      icon: Icons.remove_rounded,
+                      size: 32,
+                      tintColor: color,
+                      onTap: clamped > min
+                          ? () {
+                              final next = snap005(clamped - 0.05);
+                              onChanged(next);
+                              onChangeEnd?.call(next);
+                            }
+                          : null,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: LiquidGlassSlider(
+                        prefs: _currentPrefs,
+                        value: clamped,
+                        min: min,
+                        max: max,
+                        divisions: divisions > 0 ? divisions : null,
+                        activeColor: color,
+                        onChanged: (v) => onChanged(snap005(v)),
+                        onChangeEnd: onChangeEnd == null
+                            ? null
+                            : (v) => onChangeEnd(snap005(v)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    RealGlassStepperButton(
+                      prefs: _currentPrefs,
+                      icon: Icons.add_rounded,
+                      size: 32,
+                      tintColor: color,
+                      onTap: clamped < max
+                          ? () {
+                              final next = snap005(clamped + 0.05);
+                              onChanged(next);
+                              onChangeEnd?.call(next);
+                            }
+                          : null,
+                    ),
+                  ],
+                )
+              : LiquidGlassSlider(
+                  prefs: _currentPrefs,
+                  value: clamped,
+                  min: min,
+                  max: max,
+                  divisions: divisions > 0 ? divisions : null,
+                  activeColor: color,
+                  onChanged: (v) => onChanged(snap005(v)),
+                  onChangeEnd:
+                      onChangeEnd == null ? null : (v) => onChangeEnd(snap005(v)),
+                ),
         ],
       ),
     );
@@ -13005,23 +13775,55 @@ class _CalendarSyncSettingsSectionState
                     Row(
                       children: [
                         Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () {
+                          child: RealGlassActionButton(
+                            prefs: widget.profilePrefs,
+                            expandWidth: true,
+                            borderRadius: 14,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            onTap: () {
                               HapticFeedback.selectionClick();
                               Navigator.of(sheetCtx).pop(category.defaultArgb);
                             },
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
+                            fallback: OutlinedButton.icon(
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                Navigator.of(sheetCtx).pop(category.defaultArgb);
+                              },
+                              style: OutlinedButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              icon: const Icon(Icons.restore_rounded, size: 17),
+                              label: Text(
+                                uwuLabel(
+                                  'Alapértelmezett',
+                                  enabled: widget.profilePrefs.uwuModeEnabled,
+                                ),
                               ),
                             ),
-                            icon: const Icon(Icons.restore_rounded, size: 17),
-                            label: Text(
-                              uwuLabel(
-                                'Alapértelmezett',
-                                enabled: widget.profilePrefs.uwuModeEnabled,
-                              ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.restore_rounded,
+                                  size: 17,
+                                  color: scheme.primary,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  uwuLabel(
+                                    'Alapértelmezett',
+                                    enabled: widget.profilePrefs.uwuModeEnabled,
+                                  ),
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -13446,37 +14248,94 @@ class _CalendarSyncSettingsSectionState
             }).toList(),
           ),
           const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _busy ? null : _syncNowManual,
-            icon: _busy
-                ? const SizedBox(
+          RealGlassActionButton(
+            prefs: widget.profilePrefs,
+            expandWidth: true,
+            borderRadius: 16,
+            tintColor: scheme.primary,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            onTap: _busy ? null : _syncNowManual,
+            fallback: FilledButton.icon(
+              onPressed: _busy ? null : _syncNowManual,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.sync_rounded, size: 18),
+              label: Text(
+                uwuLabel(
+                  'Szinkronizálás most',
+                  enabled: widget.profilePrefs.uwuModeEnabled,
+                ),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (_busy)
+                  const SizedBox(
                     width: 16,
                     height: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.sync_rounded, size: 18),
-            label: Text(
-              uwuLabel(
-                'Szinkronizálás most',
-                enabled: widget.profilePrefs.uwuModeEnabled,
-              ),
+                else
+                  Icon(Icons.sync_rounded, size: 18, color: scheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  uwuLabel(
+                    'Szinkronizálás most',
+                    enabled: widget.profilePrefs.uwuModeEnabled,
+                  ),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
         if (_settings.enabled || _settings.trackedEventCount > 0) ...[
           const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : _clearAllManual,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: scheme.error,
-              side: BorderSide(color: scheme.error.withValues(alpha: 0.5)),
-            ),
-            icon: const Icon(Icons.delete_sweep_rounded, size: 18),
-            label: Text(
-              uwuLabel(
-                'Szinkronizált események törlése',
-                enabled: widget.profilePrefs.uwuModeEnabled,
+          RealGlassActionButton(
+            prefs: widget.profilePrefs,
+            expandWidth: true,
+            borderRadius: 16,
+            tintColor: scheme.error,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            onTap: _busy ? null : _clearAllManual,
+            fallback: OutlinedButton.icon(
+              onPressed: _busy ? null : _clearAllManual,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: scheme.error,
+                side: BorderSide(color: scheme.error.withValues(alpha: 0.5)),
               ),
+              icon: const Icon(Icons.delete_sweep_rounded, size: 18),
+              label: Text(
+                uwuLabel(
+                  'Szinkronizált események törlése',
+                  enabled: widget.profilePrefs.uwuModeEnabled,
+                ),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.delete_sweep_rounded, size: 18, color: scheme.error),
+                const SizedBox(width: 8),
+                Text(
+                  uwuLabel(
+                    'Szinkronizált események törlése',
+                    enabled: widget.profilePrefs.uwuModeEnabled,
+                  ),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.error,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -13922,12 +14781,42 @@ class _AppearanceLiveActivitySectionState
                   ),
                 ),
                 const SizedBox(height: 8),
-                FilledButton.tonalIcon(
-                  onPressed: () => HomeWidgetSyncService.instance
+                RealGlassActionButton(
+                  prefs: widget.prefs,
+                  expandWidth: true,
+                  borderRadius: 16,
+                  tintColor: scheme.primary,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  onTap: () => HomeWidgetSyncService.instance
                       .openPromotedNotificationSettings(),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                  label: Text(
-                    uwuLabel('Now Bar engedélyezése', enabled: uwuOn),
+                  fallback: FilledButton.tonalIcon(
+                    onPressed: () => HomeWidgetSyncService.instance
+                        .openPromotedNotificationSettings(),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: Text(
+                      uwuLabel('Now Bar engedélyezése', enabled: uwuOn),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.open_in_new_rounded,
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        uwuLabel('Now Bar engedélyezése', enabled: uwuOn),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -13938,21 +14827,56 @@ class _AppearanceLiveActivitySectionState
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              key: const ValueKey<String>(
+            child: RealGlassActionButton(
+              buttonKey: const ValueKey<String>(
                 'appearance-live-activity-refresh-btn',
               ),
-              onPressed: _refreshing ? null : _refreshNow,
-              icon: _refreshing
-                  ? const SizedBox(
+              prefs: widget.prefs,
+              borderRadius: 16,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              onTap: _refreshing ? null : _refreshNow,
+              fallback: OutlinedButton.icon(
+                key: const ValueKey<String>(
+                  'appearance-live-activity-refresh-btn',
+                ),
+                onPressed: _refreshing ? null : _refreshNow,
+                icon: _refreshing
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 16),
+                label: Text(
+                  uwuLabel('Élő értesítés frissítése most', enabled: uwuOn),
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_refreshing)
+                    const SizedBox(
                       width: 14,
                       height: 14,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.refresh_rounded, size: 16),
-              label: Text(
-                uwuLabel('Élő értesítés frissítése most', enabled: uwuOn),
-                style: const TextStyle(fontSize: 12.5),
+                  else
+                    Icon(
+                      Icons.refresh_rounded,
+                      size: 16,
+                      color: scheme.primary,
+                    ),
+                  const SizedBox(width: 8),
+                  Text(
+                    uwuLabel('Élő értesítés frissítése most', enabled: uwuOn),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

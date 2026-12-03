@@ -335,6 +335,7 @@ class BugReportService {
           try {
             final request = http.MultipartRequest('POST', endpointUri)
               ..headers['Accept'] = 'application/json'
+              ..headers['User-Agent'] = 'TintaNaplo-App'
               ..headers['X-Client'] = 'Tinta-Naplo'
               ..fields['reporter'] = reporter
               ..fields['category'] = category
