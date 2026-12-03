@@ -448,7 +448,9 @@ void main() {
 
     testWidgets('Selecting Explicit mommy triggers 18+ age confirmation gate before activation', (tester) async {
       final settings = SettingsProvider(
-        initialPrefs: const UserProfilePrefs().withDevMommyModeEnabled(true),
+        initialPrefs: const UserProfilePrefs()
+            .withMommyModeUnlocked(true)
+            .withDevMommyModeEnabled(true),
       );
       final theme = ThemeProvider(settings);
       final commute = CommuteProvider(settings);

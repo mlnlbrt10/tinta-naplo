@@ -4,6 +4,7 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import 'providers/app_providers.dart';
 import 'screens/home_screen.dart';
@@ -20,23 +21,40 @@ import 'theme/oled_theme.dart';
 import 'utils/platform_support.dart';
 import 'utils/uwu_helper.dart';
 import 'widgets/christmas_snowfall_overlay.dart';
+import 'widgets/real_liquid_glass.dart';
 import 'widgets/tinta_liquid_glass.dart';
 import 'widgets/tinta_toast.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const TintaNaploApp());
+  await lgw.LiquidGlassWidgets.initialize();
+  String? initialSplashIconKey;
+  try {
+    initialSplashIconKey = await DynamicIconService.getActiveAlias().timeout(
+      const Duration(milliseconds: 80),
+      onTimeout: () => null,
+    );
+  } catch (_) {}
+  runApp(
+    lgw.LiquidGlassWidgets.wrap(
+      theme: RealLiquidGlassTheme.themeData,
+      child: TintaNaploApp(initialSplashIconKey: initialSplashIconKey),
+      brightnessResolver: Theme.maybeBrightnessOf,
+    ),
+  );
   unawaited(TintaLiquidGlassManager.precache());
 }
 
 class TintaNaploApp extends StatefulWidget {
   final TokenStorageService? tokenStorage;
   final KretaClient? kretaClient;
+  final String? initialSplashIconKey;
 
   const TintaNaploApp({
     super.key,
     this.tokenStorage,
     this.kretaClient,
+    this.initialSplashIconKey,
   });
 
   @override
@@ -63,11 +81,11 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   UserProfilePrefs get _prefs => _settingsProvider.prefs;
   bool _isRestoringSession = true;
   bool _splashVisible = true;
-  String? _nativeSplashIconKey;
+  late String? _nativeSplashIconKey = widget.initialSplashIconKey;
 
   late final AnimationController _splashExitController = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 280),
+    duration: const Duration(milliseconds: 250),
   );
   late final CurvedAnimation _splashExitCurve = CurvedAnimation(
     parent: _splashExitController,
@@ -75,12 +93,6 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   );
   late final Animation<double> _splashOpacity =
       Tween<double>(begin: 1.0, end: 0.0).animate(_splashExitCurve);
-  late final Animation<double> _splashScale =
-      Tween<double>(begin: 1.0, end: 1.07).animate(_splashExitCurve);
-  late final Animation<double> _contentOpacity =
-      Tween<double>(begin: 0.0, end: 1.0).animate(_splashExitCurve);
-  late final Animation<double> _contentScale =
-      Tween<double>(begin: 0.97, end: 1.0).animate(_splashExitCurve);
 
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
@@ -251,17 +263,19 @@ class _TintaNaploAppState extends State<TintaNaploApp>
       }
     }();
 
-    // Fire native active-icon lookup without ever blocking startup.
-    unawaited(
-      DynamicIconService.getActiveAlias().then((alias) {
-        if (alias != null && alias.trim().isNotEmpty && mounted) {
-          _nativeSplashIconKey = alias.trim();
-          if (_isRestoringSession) {
-            _set(() {});
+    // Fire native active-icon lookup only if not already resolved before runApp().
+    if (_nativeSplashIconKey == null || _nativeSplashIconKey!.isEmpty) {
+      unawaited(
+        DynamicIconService.getActiveAlias().then((alias) {
+          if (alias != null && alias.trim().isNotEmpty && mounted) {
+            _nativeSplashIconKey = alias.trim();
+            if (_isRestoringSession) {
+              _set(() {});
+            }
           }
-        }
-      }).catchError((_) {}),
-    );
+        }).catchError((_) {}),
+      );
+    }
 
     final results = await Future.wait<Object?>([
       sessionFuture,
@@ -813,40 +827,27 @@ class _TintaNaploAppState extends State<TintaNaploApp>
       key: const ValueKey<String>('tinta-adaptive-splash'),
       backgroundColor: const Color(0xFF000000),
       body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Container(
-            key: ValueKey<String>('tinta-splash-icon-${preset.id}'),
-            width: 96,
-            height: 96,
-            decoration: BoxDecoration(
-              color: preset.backgroundColor,
-              borderRadius: BorderRadius.circular(26),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.14),
-                width: 1,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.55),
-                  blurRadius: 24,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(25),
-              child: Image.asset(
-                preset.assetPath,
-                width: 96,
-                height: 96,
-                fit: BoxFit.cover,
-                filterQuality: FilterQuality.medium,
-                errorBuilder: (_, __, ___) => Icon(
-                  preset.icon,
-                  color: preset.primaryColor,
-                  size: 46,
-                ),
+        child: Container(
+          key: ValueKey<String>('tinta-splash-icon-${preset.id}'),
+          width: 108,
+          height: 108,
+          decoration: BoxDecoration(
+            color: preset.backgroundColor,
+            borderRadius: BorderRadius.circular(28),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(28),
+            child: Image.asset(
+              preset.assetPath,
+              width: 108,
+              height: 108,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, __, ___) => Icon(
+                preset.icon,
+                color: preset.primaryColor,
+                size: 48,
               ),
             ),
           ),
@@ -898,20 +899,11 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     return Stack(
       fit: StackFit.expand,
       children: [
-        FadeTransition(
-          opacity: _contentOpacity,
-          child: ScaleTransition(
-            scale: _contentScale,
-            child: mainContent,
-          ),
-        ),
+        mainContent,
         IgnorePointer(
           child: FadeTransition(
             opacity: _splashOpacity,
-            child: ScaleTransition(
-              scale: _splashScale,
-              child: _buildAdaptiveSplashView(),
-            ),
+            child: _buildAdaptiveSplashView(),
           ),
         ),
       ],

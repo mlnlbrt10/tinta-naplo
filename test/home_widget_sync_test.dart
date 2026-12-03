@@ -219,7 +219,7 @@ void main() {
         addTearDown(bridge.detach);
         const realChannel = MethodChannel('hu.mlnlbrt.tintanaplo/home_widget');
         final realCalls = <MethodCall>[];
-        var realCanPromote = false;
+        const realCanPromote = false;
         var openedPromotion = false;
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(realChannel, (MethodCall call) async {

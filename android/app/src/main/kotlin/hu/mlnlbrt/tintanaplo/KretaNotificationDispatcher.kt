@@ -17,7 +17,9 @@ import android.graphics.Shader
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -50,9 +52,13 @@ object KretaNotificationDispatcher {
     fun isMommyModeEnabled(context: Context): Boolean {
         return runCatching {
             val prefs = context.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("flutter.mommy_mode_unlocked", false)) return false
             val raw = prefs.getString(KEY_PROFILE_PREFS, null) ?: return false
             val obj = JSONObject(raw)
-            obj.optJSONObject("extras")?.optBoolean("devMommyModeEnabled", false) == true
+            if (obj.optBoolean("uwuModeEnabled", false)) return false
+            val extras = obj.optJSONObject("extras") ?: return false
+            extras.optBoolean("mommy_mode_unlocked", false) &&
+                extras.optBoolean("devMommyModeEnabled", false)
         }.getOrDefault(false)
     }
 
@@ -61,12 +67,33 @@ object KretaNotificationDispatcher {
     @Volatile
     private var cachedLargeIconBitmap: Bitmap? = null
 
-    fun resolveSmallIconRes(context: Context): Int {
+    /**
+     * Strictly returns the clean monochrome status-bar silhouette icon (`R.drawable.ic_notification`)
+     * for standard notifications so the status bar badge stays consistent.
+     */
+    fun resolveSmallIconRes(@Suppress("UNUSED_PARAMETER") context: Context): Int {
+        return R.drawable.ic_notification
+    }
+
+    /**
+     * Returns the monochrome silhouette icon for Now Bar / Live Updates.
+     */
+    fun resolveLiveActivitySmallIconRes(context: Context): Int {
         return if (isChristmasModeEnabled(context)) {
             R.drawable.ic_notification_christmas
         } else {
             R.drawable.ic_notification
         }
+    }
+
+    private fun isGenericDefaultIconKey(rawKey: String?): Boolean {
+        val clean = rawKey?.trim().orEmpty()
+        return clean.isEmpty() ||
+            clean == "default" ||
+            clean == "icon_normal" ||
+            clean == "normal" ||
+            clean == ".MainActivityNormal" ||
+            clean == "MainActivityNormal"
     }
 
     private fun mipmapForIconKey(rawKey: String?): Int? {
@@ -97,16 +124,14 @@ object KretaNotificationDispatcher {
         iconPresetOverride: String? = null,
     ): Int {
         val trimmedOverride = iconPresetOverride?.trim().orEmpty()
-        val isGenericDefaultOverride = trimmedOverride.isEmpty() ||
-            trimmedOverride == "default"
-        if (!isGenericDefaultOverride) {
+        if (!isGenericDefaultIconKey(trimmedOverride)) {
             mipmapForIconKey(trimmedOverride)?.let { return it }
         }
 
         runCatching {
             val iconPrefs = context.getSharedPreferences("tinta_icon_prefs", Context.MODE_PRIVATE)
             val savedAlias = iconPrefs.getString("active_icon_alias", null)
-            if (!savedAlias.isNullOrBlank() && savedAlias != ".MainActivityNormal") {
+            if (!isGenericDefaultIconKey(savedAlias)) {
                 mipmapForIconKey(savedAlias)?.let { return it }
             }
         }
@@ -140,7 +165,7 @@ object KretaNotificationDispatcher {
                     return R.mipmap.ic_launcher_fityma
                 }
                 val preset = json.optString("appIconPreset", "")
-                if (preset.isNotBlank() && preset != "default") {
+                if (!isGenericDefaultIconKey(preset)) {
                     mipmapForIconKey(preset)?.let { return it }
                 }
                 if (json.optBoolean("christmasModeEnabled", false)) {
@@ -156,6 +181,52 @@ object KretaNotificationDispatcher {
         }
 
         return R.mipmap.ic_launcher
+    }
+
+    /**
+     * Resolves an accent tint matching the currently active launcher icon.
+     */
+    fun resolveAccentTintColor(
+        context: Context,
+        iconPresetOverride: String? = null,
+    ): Int {
+        return when (resolveActiveLauncherIconRes(context, iconPresetOverride)) {
+            R.mipmap.icon_christmas_cookies_red -> 0xFF901D0A.toInt()
+            R.mipmap.icon_christmas_cookies_oled -> 0xFFB91C1C.toInt()
+            R.mipmap.ic_launcher_fityma -> 0xFFD97706.toInt()
+            else -> 0xFF1E293B.toInt()
+        }
+    }
+
+    /**
+     * Renders ONLY a single adaptive-squircle active launcher icon on the LEFT
+     * side of the notification (via [NotificationCompat.MessagingStyle] + [Person])
+     * and explicitly clears `.setLargeIcon(null)` so Android 12+ / One UI never
+     * displays duplicate left (default black) + right (Christmas) app icons.
+     */
+    fun applySingleLeftIconStyle(
+        context: Context,
+        builder: NotificationCompat.Builder,
+        title: String,
+        body: String,
+        iconPresetOverride: String? = null,
+    ) {
+        val squircleBitmap = renderLargeIconBitmap(context, iconPresetOverride)
+        builder.setLargeIcon(null as Bitmap?)
+        builder.setColor(resolveAccentTintColor(context, iconPresetOverride))
+        if (squircleBitmap != null) {
+            val sender = Person.Builder()
+                .setName(title.ifBlank { "Tinta Napló" })
+                .setKey("tinta_active_app_icon")
+                .setIcon(IconCompat.createWithBitmap(squircleBitmap))
+                .build()
+            val msgStyle = NotificationCompat.MessagingStyle(sender)
+                .setGroupConversation(false)
+                .addMessage(body, System.currentTimeMillis(), sender)
+            builder.setStyle(msgStyle)
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        }
     }
 
     /**
@@ -419,18 +490,19 @@ object KretaNotificationDispatcher {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(resolveSmallIconRes(context))
-            .apply {
-                renderLargeIconBitmap(context, iconPresetOverride)?.let { largeIcon ->
-                    setLargeIcon(largeIcon)
-                }
-            }
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setAutoCancel(true)
             .setContentIntent(pending)
+        applySingleLeftIconStyle(
+            context = context,
+            builder = builder,
+            title = title,
+            body = body,
+            iconPresetOverride = iconPresetOverride,
+        )
 
         runCatching {
             manager.notify(notificationId, builder.build())

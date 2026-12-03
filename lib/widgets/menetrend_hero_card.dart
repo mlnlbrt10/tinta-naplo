@@ -13,6 +13,7 @@ import 'animation_helpers.dart';
 import 'edge_fade_horizontal_scroll.dart';
 import 'frosted_inspection_modal.dart';
 import 'glass_card.dart';
+import 'real_liquid_glass.dart';
 
 /// Home wrapper for the MenetrendGO card. Outside morning/afternoon commute
 /// windows or when zero catchable departures remain, renders [SizedBox.shrink]
@@ -1009,29 +1010,51 @@ class _MenetrendDetailsModalSheetState
                                     final isSel = alt.scheduledDeparture ==
                                             trip.scheduledDeparture &&
                                         safeAlt == safeLine;
-                                    return ChoiceChip(
-                                      label: Text(
-                                        '$safeAlt (${alt.departureTimeFormatted})',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: isSel
-                                              ? theme.colorScheme.onPrimary
-                                              : onSurface,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                      ),
+                                    return RealGlassChip(
+                                      prefs: activePrefs,
                                       selected: isSel,
-                                      selectedColor: primary,
-                                      backgroundColor: surfaceElevated,
-                                      onSelected: (_) {
+                                      accentColor: primary,
+                                      onTap: () {
                                         setState(() {
                                           _selectedTrip = alt;
                                           _stopsExpanded = false;
                                         });
                                       },
+                                      label: Text(
+                                        '$safeAlt (${alt.departureTimeFormatted})',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: isSel ? primary : onSurface,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                      fallback: ChoiceChip(
+                                        label: Text(
+                                          '$safeAlt (${alt.departureTimeFormatted})',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: isSel
+                                                ? theme.colorScheme.onPrimary
+                                                : onSurface,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                        selected: isSel,
+                                        selectedColor: primary,
+                                        backgroundColor: surfaceElevated,
+                                        onSelected: (_) {
+                                          setState(() {
+                                            _selectedTrip = alt;
+                                            _stopsExpanded = false;
+                                          });
+                                        },
+                                      ),
                                     );
                                   }).toList(),
                                 ),
@@ -1146,35 +1169,73 @@ class _MenetrendDetailsModalSheetState
                                       SizedBox(
                                         width: double.infinity,
                                         height: 47,
-                                        child: FilledButton.icon(
-                                          onPressed: () =>
+                                        child: RealGlassActionButton(
+                                          prefs: activePrefs,
+                                          expandWidth: true,
+                                          height: 47,
+                                          borderRadius: 14,
+                                          tintColor: primary,
+                                          onTap: () =>
                                               MenetrendService.openInMenetrendGo(
                                             trip: trip,
                                             evaluation: activeEval,
                                             prefs: activePrefs,
                                           ),
-                                          icon: const Icon(
-                                            Icons.open_in_new_rounded,
-                                            size: 17,
+                                          fallback: FilledButton.icon(
+                                            onPressed: () =>
+                                                MenetrendService.openInMenetrendGo(
+                                              trip: trip,
+                                              evaluation: activeEval,
+                                              prefs: activePrefs,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.open_in_new_rounded,
+                                              size: 17,
+                                            ),
+                                            label: Text(
+                                              uwuLabel(
+                                                'Megnyitás MenetrendGO-ban',
+                                                enabled:
+                                                    activePrefs.uwuModeEnabled,
+                                              ),
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 13.5,
+                                              ),
+                                            ),
+                                            style: FilledButton.styleFrom(
+                                              backgroundColor: primary,
+                                              foregroundColor:
+                                                  theme.colorScheme.onPrimary,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
+                                              ),
+                                            ),
                                           ),
-                                          label: Text(
-                                            uwuLabel(
-                                              'Megnyitás MenetrendGO-ban',
-                                              enabled: activePrefs.uwuModeEnabled,
-                                            ),
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 13.5,
-                                            ),
-                                          ),
-                                          style: FilledButton.styleFrom(
-                                            backgroundColor: primary,
-                                            foregroundColor:
-                                                theme.colorScheme.onPrimary,
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(14),
-                                            ),
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                Icons.open_in_new_rounded,
+                                                size: 17,
+                                                color: primary,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                uwuLabel(
+                                                  'Megnyitás MenetrendGO-ban',
+                                                  enabled: activePrefs
+                                                      .uwuModeEnabled,
+                                                ),
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 13.5,
+                                                  color: onSurface,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ),
@@ -1183,14 +1244,37 @@ class _MenetrendDetailsModalSheetState
                                       const SizedBox(height: 8),
                                       SizedBox(
                                         width: double.infinity,
-                                        child: TextButton(
-                                          onPressed: () =>
+                                        child: RealGlassActionButton(
+                                          prefs: activePrefs,
+                                          expandWidth: true,
+                                          borderRadius: 14,
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 11,
+                                          ),
+                                          onTap: () =>
                                               Navigator.of(context).pop(),
-                                          child: Text(
-                                            uwuLabel(
-                                              'Bezárás',
-                                              enabled:
-                                                  activePrefs.uwuModeEnabled,
+                                          fallback: TextButton(
+                                            onPressed: () =>
+                                                Navigator.of(context).pop(),
+                                            child: Text(
+                                              uwuLabel(
+                                                'Bezárás',
+                                                enabled:
+                                                    activePrefs.uwuModeEnabled,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Center(
+                                            child: Text(
+                                              uwuLabel(
+                                                'Bezárás',
+                                                enabled:
+                                                    activePrefs.uwuModeEnabled,
+                                              ),
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                color: onSurface,
+                                              ),
                                             ),
                                           ),
                                         ),

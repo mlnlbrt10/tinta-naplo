@@ -365,6 +365,7 @@ class UserProfilePrefs {
   static bool activeMinimalistModeEnabled = false;
   static bool activeDemoModeEnabled = false;
   static bool activeFitymaModeEnabled = false;
+  static bool activeMommyModeUnlocked = false;
   static bool activeDevMommyModeEnabled = false;
   static MommyModeTier activeDevMommyModeTier = MommyModeTier.basic;
   static bool activeChristmasModeEnabled = false;
@@ -412,6 +413,7 @@ class UserProfilePrefs {
     activeMinimalistModeEnabled = effective.minimalistModeEnabled;
     activeDemoModeEnabled = effective.demoModeEnabled;
     activeFitymaModeEnabled = effective.fitymaModeEnabled;
+    activeMommyModeUnlocked = effective.mommyModeUnlocked;
     activeDevMommyModeEnabled = effective.devMommyModeEnabled;
     activeDevMommyModeTier = effective.devMommyModeTier;
     activeChristmasModeEnabled = effective.christmasModeEnabled;
@@ -421,6 +423,7 @@ class UserProfilePrefs {
     activeCustomSkin = effective.customSkinConfig;
     UwuHelper.isEnabled = effective.uwuModeEnabled;
     UwuHelper.isFitymaEnabled = effective.fitymaModeEnabled;
+    MommyHelper.isUnlocked = effective.mommyModeUnlocked;
     MommyHelper.isEnabled =
         effective.devMommyModeEnabled && !effective.uwuModeEnabled;
     MommyHelper.activeTier = effective.devMommyModeTier;
@@ -591,10 +594,16 @@ class UserProfilePrefs {
   UserProfilePrefs withFitymaMode(bool enabled) =>
       withExtra('fitymaModeEnabled', enabled);
 
+  /// Persisted unlock gate for Mommy mód tiers ("Alap" & "Explicit mommy").
+  bool get mommyModeUnlocked => extras['mommy_mode_unlocked'] == true;
+
   /// Developer Options: App-wide playful "Mommy mód" copy & reactions.
-  /// Mutually exclusive with [uwuModeEnabled]: enabling one disables the other.
+  /// Remains strictly inactive while [mommyModeUnlocked] is `false` and is
+  /// mutually exclusive with [uwuModeEnabled].
   bool get devMommyModeEnabled =>
-      extras['devMommyModeEnabled'] == true && !uwuModeEnabled;
+      mommyModeUnlocked &&
+      extras['devMommyModeEnabled'] == true &&
+      !uwuModeEnabled;
 
   /// Active Mommy mód tier (`Alap` vs `Explicit mommy (18+)`).
   MommyModeTier get devMommyModeTier =>
@@ -607,11 +616,22 @@ class UserProfilePrefs {
   bool get isDevMommyExplicitActive =>
       devMommyModeEnabled && devMommyModeTier == MommyModeTier.explicit;
 
-  UserProfilePrefs withDevMommyModeEnabled(bool enabled) {
+  UserProfilePrefs withMommyModeUnlocked(bool unlocked) {
     final nextExtras = Map<String, dynamic>.from(extras)
-      ..['devMommyModeEnabled'] = enabled;
+      ..['mommy_mode_unlocked'] = unlocked;
+    if (!unlocked) {
+      nextExtras['devMommyModeEnabled'] = false;
+      nextExtras['devMommyModeTier'] = MommyModeTier.basic.key;
+    }
+    return copyWith(extras: nextExtras);
+  }
+
+  UserProfilePrefs withDevMommyModeEnabled(bool enabled) {
+    final effectiveEnabled = enabled && mommyModeUnlocked;
+    final nextExtras = Map<String, dynamic>.from(extras)
+      ..['devMommyModeEnabled'] = effectiveEnabled;
     return copyWith(
-      uwuModeEnabled: enabled ? false : uwuModeEnabled,
+      uwuModeEnabled: effectiveEnabled ? false : uwuModeEnabled,
       extras: nextExtras,
     );
   }
@@ -3014,6 +3034,27 @@ class TokenStorageService {
     }
   }
 
+  static const String sharedPrefsMommyUnlockedKey = 'mommy_mode_unlocked';
+
+  /// Reads the standalone unlock flag for Mommy mód from [SharedPreferences].
+  static Future<bool> loadMommyModeUnlocked() async {
+    try {
+      final sp = await _safeSharedPrefs();
+      return sp?.getBool(sharedPrefsMommyUnlockedKey) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Persists [unlocked] into [SharedPreferences] under [sharedPrefsMommyUnlockedKey].
+  static Future<void> saveMommyModeUnlocked(bool unlocked) async {
+    try {
+      final sp = await _safeSharedPrefs();
+      if (sp == null) return;
+      await sp.setBool(sharedPrefsMommyUnlockedKey, unlocked);
+    } catch (_) {}
+  }
+
   /// Persists [prefs] immediately into [SharedPreferences] so UI rebuilds and
   /// restarts see updates synchronously without awaiting slow secure-storage I/O.
   static Future<void> saveProfilePrefsToSharedPrefs(
@@ -3022,6 +3063,7 @@ class TokenStorageService {
     try {
       final sp = await _safeSharedPrefs();
       if (sp == null) return;
+      await sp.setBool(sharedPrefsMommyUnlockedKey, prefs.mommyModeUnlocked);
       await sp.setString(sharedPrefsProfileKey, jsonEncode(prefs.toJson()));
     } catch (_) {
       // Ignore in headless unit tests where platform channels are unmocked.
@@ -3033,21 +3075,26 @@ class TokenStorageService {
     try {
       final sp = await _safeSharedPrefs();
       if (sp == null) return null;
+      final unlockedFlag = sp.getBool(sharedPrefsMommyUnlockedKey) ?? false;
       final raw = sp.getString(sharedPrefsProfileKey);
       if (raw == null || raw.isEmpty) return null;
       final decoded = jsonDecode(raw);
+      UserProfilePrefs? loaded;
       if (decoded is Map<String, dynamic>) {
-        final loaded = UserProfilePrefs.fromJson(decoded);
-        UserProfilePrefs.syncActiveGlobals(loaded);
-        return loaded;
+        loaded = UserProfilePrefs.fromJson(decoded);
+      } else if (decoded is Map) {
+        loaded = UserProfilePrefs.fromJson(Map<String, dynamic>.from(decoded));
       }
-      if (decoded is Map) {
-        final loaded = UserProfilePrefs.fromJson(
-          Map<String, dynamic>.from(decoded),
-        );
-        UserProfilePrefs.syncActiveGlobals(loaded);
-        return loaded;
+      if (loaded == null) return null;
+      if (!unlockedFlag &&
+          (loaded.mommyModeUnlocked ||
+              loaded.extras['devMommyModeEnabled'] == true)) {
+        loaded = loaded.withMommyModeUnlocked(false);
+      } else if (unlockedFlag && !loaded.mommyModeUnlocked) {
+        loaded = loaded.withMommyModeUnlocked(true);
       }
+      UserProfilePrefs.syncActiveGlobals(loaded);
+      return loaded;
     } catch (_) {}
     return null;
   }

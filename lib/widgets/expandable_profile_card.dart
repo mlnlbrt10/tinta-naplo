@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:path_provider/path_provider.dart';
 
 import '../providers/app_providers.dart';
@@ -23,6 +24,7 @@ import 'animation_helpers.dart';
 import 'bug_report_sheet.dart';
 import 'frosted_inspection_modal.dart';
 import 'glass_card.dart';
+import 'real_liquid_glass.dart';
 import 'tinta_liquid_glass.dart';
 import 'tinta_toast.dart';
 
@@ -104,6 +106,51 @@ class ProfileTopBarAvatar extends StatelessWidget {
       ),
     );
 
+    if (isRealGlass) {
+      return Padding(
+        padding: EdgeInsets.only(right: isMinimalist ? 10 : 14),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            lgw.GlassButton.custom(
+              onTap: onTap,
+              width: avatarDiameter,
+              height: avatarDiameter,
+              useOwnLayer: true,
+              quality: RealLiquidGlassTheme.resolveQuality(),
+              stretch: RealLiquidGlassTheme.buttonStretch,
+              interactionScale: RealLiquidGlassTheme.buttonInteractionScale,
+              shape: const lgw.LiquidOval(),
+              settings: RealLiquidGlassTheme.trackSettings(
+                brightness: Theme.of(context).brightness,
+              ),
+              child: Center(child: avatarCore),
+            ),
+            if (prefs.christmasModeEnabled)
+              Positioned(
+                top: -3,
+                right: -3,
+                child: IgnorePointer(
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: OledTheme.christmasGreenPine,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.4),
+                    ),
+                    child: const Icon(
+                      Icons.ac_unit_rounded,
+                      size: 9,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
     return Padding(
       padding: EdgeInsets.only(right: isMinimalist ? 10 : 14),
       child: TactileBounce(
@@ -111,23 +158,7 @@ class ProfileTopBarAvatar extends StatelessWidget {
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            if (isRealGlass)
-              SizedBox.square(
-                dimension: avatarDiameter,
-                child: TintaLiquidGlassBox(
-                  borderRadius: BorderRadius.circular(999),
-                  refractionHeight: 10.0,
-                  blurSigma: 4.5,
-                  enableStretch: true,
-                  stretchScale: 1.06,
-                  tintColor: Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFF141822).withValues(alpha: 0.16)
-                      : Colors.white.withValues(alpha: 0.28),
-                  child: Center(child: avatarCore),
-                ),
-              )
-            else
-              avatarCore,
+            avatarCore,
             if (prefs.christmasModeEnabled)
               Positioned(
                 top: -3,
@@ -460,15 +491,39 @@ class _StreamlinedProfileModalSheetState
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              FilledButton(
-                                key: const ValueKey<String>(
+                              RealGlassActionButton(
+                                prefs: activePrefs,
+                                buttonKey: const ValueKey<String>(
                                   'profile-nickname-save-btn',
                                 ),
-                                onPressed: () => commitNickname(),
+                                onTap: () => commitNickname(),
+                                borderRadius: 999,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 9,
+                                ),
+                                tintColor:
+                                    scheme.primary.withValues(alpha: 0.32),
+                                fallback: FilledButton(
+                                  key: const ValueKey<String>(
+                                    'profile-nickname-save-btn',
+                                  ),
+                                  onPressed: () => commitNickname(),
+                                  child: Text(
+                                    uwuLabel(
+                                      'Mentés',
+                                      enabled: activePrefs.uwuModeEnabled,
+                                    ),
+                                  ),
+                                ),
                                 child: Text(
                                   uwuLabel(
                                     'Mentés',
                                     enabled: activePrefs.uwuModeEnabled,
+                                  ),
+                                  style: TextStyle(
+                                    color: scheme.onSurface,
+                                    fontWeight: FontWeight.w800,
                                   ),
                                 ),
                               ),
@@ -1098,17 +1153,6 @@ class _StreamlinedProfileModalSheetState
                   ),
                 ],
                 const SizedBox(height: 16),
-                if (!isDemo) ...[
-                  _buildMultiAccountSection(
-                    context: context,
-                    theme: theme,
-                    scheme: scheme,
-                    activePrefs: activePrefs,
-                    menuTileBg: menuTileBg,
-                    menuTileBorder: menuTileBorder,
-                  ),
-                  const SizedBox(height: 10),
-                ],
               if (isAndroidPlatform && _wearStatus.isConnected) ...[
                 Container(
                   key: const ValueKey<String>('profile-wear-sync-card'),
@@ -1242,212 +1286,6 @@ class _StreamlinedProfileModalSheetState
         ),
       ),
     ),
-    );
-  }
-
-  Widget _buildMultiAccountSection({
-    required BuildContext context,
-    required ThemeData theme,
-    required ColorScheme scheme,
-    required UserProfilePrefs activePrefs,
-    required Color menuTileBg,
-    required Color menuTileBorder,
-  }) {
-    final scope = AppProvidersScope.maybeOf(context);
-    final settings = scope?.settings;
-    final accounts = settings?.savedAccounts ?? const <SavedKretaAccount>[];
-    final currentKey = TokenStorageService.accountKeyForSession(widget.session);
-    final canSwitch = settings?.onSwitchAccount != null;
-    final canRemove = settings?.onRemoveAccount != null;
-
-    if (accounts.length <= 1) {
-      return const SizedBox.shrink();
-    }
-
-    return Container(
-      key: const ValueKey<String>('profile-accounts-section'),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: menuTileBg,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: menuTileBorder, width: 1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.switch_account_rounded,
-                size: 16,
-                color: scheme.primary,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  uwuLabel(
-                    'Fiókok (${accounts.length})',
-                    enabled: activePrefs.uwuModeEnabled,
-                  ),
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: scheme.onSurface.withValues(alpha: 0.78),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          for (final acc in accounts) ...[
-            Builder(
-              builder: (ctx) {
-                final isActive = acc.accountKey == currentKey;
-                final acctNick = activePrefs.nicknameForAccount(acc.accountKey);
-                final acctPhoto =
-                    _resolveValidPhotoFile(activePrefs, accountKey: acc.accountKey);
-                final displayName = (acctNick?.trim().isNotEmpty == true)
-                    ? acctNick!.trim()
-                    : ((acc.studentName?.trim().isNotEmpty == true)
-                        ? acc.studentName!.trim()
-                        : (acc.session.userName?.trim().isNotEmpty == true
-                            ? acc.session.userName!.trim()
-                            : acc.session.instituteCode));
-                final subtitle =
-                    (acc.instituteName?.trim().isNotEmpty == true)
-                        ? acc.instituteName!.trim()
-                        : acc.session.instituteCode;
-                return Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: InkWell(
-                    key: ValueKey<String>(
-                      'profile-account-tile-${acc.accountKey}',
-                    ),
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: isActive || !canSwitch
-                        ? null
-                        : () async {
-                            HapticFeedback.selectionClick();
-                            final nav = Navigator.of(context);
-                            nav.pop();
-                            await settings?.onSwitchAccount
-                                ?.call(acc.accountKey);
-                          },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isActive
-                            ? scheme.primary.withValues(alpha: 0.14)
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: isActive
-                              ? scheme.primary.withValues(alpha: 0.36)
-                              : menuTileBorder,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 15,
-                            backgroundColor: isActive
-                                ? scheme.primary
-                                : scheme.onSurface.withValues(alpha: 0.12),
-                            backgroundImage:
-                                acctPhoto != null ? FileImage(acctPhoto) : null,
-                            child: acctPhoto == null
-                                ? Text(
-                                    displayName.isNotEmpty
-                                        ? displayName.characters.first
-                                            .toUpperCase()
-                                        : '?',
-                                    style: theme.textTheme.labelMedium?.copyWith(
-                                      fontWeight: FontWeight.w900,
-                                      color: isActive
-                                          ? Colors.white
-                                          : scheme.onSurface,
-                                    ),
-                                  )
-                                : null,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  uwuLabel(
-                                    displayName,
-                                    enabled: activePrefs.uwuModeEnabled,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelLarge?.copyWith(
-                                    fontWeight: isActive
-                                        ? FontWeight.w900
-                                        : FontWeight.w700,
-                                    color: scheme.onSurface,
-                                  ),
-                                ),
-                                Text(
-                                  uwuLabel(
-                                    subtitle,
-                                    enabled: activePrefs.uwuModeEnabled,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: scheme.onSurface
-                                        .withValues(alpha: 0.62),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (isActive)
-                            Icon(
-                              Icons.check_circle_rounded,
-                              size: 18,
-                              color: scheme.primary,
-                            )
-                          else if (canRemove)
-                            IconButton(
-                              key: ValueKey<String>(
-                                'profile-remove-account-${acc.accountKey}',
-                              ),
-                              tooltip: uwuLabel(
-                                'Fiók eltávolítása',
-                                enabled: activePrefs.uwuModeEnabled,
-                              ),
-                              visualDensity: VisualDensity.compact,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 30,
-                                minHeight: 30,
-                              ),
-                              icon: Icon(
-                                Icons.close_rounded,
-                                size: 16,
-                                color: scheme.error.withValues(alpha: 0.8),
-                              ),
-                              onPressed: () async {
-                                HapticFeedback.lightImpact();
-                                await settings?.onRemoveAccount
-                                    ?.call(acc.accountKey);
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ],
-        ],
-      ),
     );
   }
 

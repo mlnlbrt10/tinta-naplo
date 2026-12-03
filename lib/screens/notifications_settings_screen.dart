@@ -12,6 +12,7 @@ import '../utils/uwu_helper.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/edge_fade_horizontal_scroll.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_toast.dart';
 
@@ -348,11 +349,33 @@ class _NotificationsSettingsScreenState
         context,
         title: uwu('Értesítések', enabled: uwuOn),
         actions: [
-          TextButton.icon(
-            key: const ValueKey<String>('notifications-reset-all-btn'),
-            onPressed: _resetAllToDefaults,
-            icon: const Icon(Icons.restart_alt_rounded, size: 18),
-            label: Text(uwuLabel('Alaphelyzet', enabled: uwuOn)),
+          RealGlassActionButton(
+            buttonKey: const ValueKey<String>('notifications-reset-all-btn'),
+            prefs: activePrefs,
+            borderRadius: 999,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            onTap: _resetAllToDefaults,
+            fallback: TextButton.icon(
+              key: const ValueKey<String>('notifications-reset-all-btn'),
+              onPressed: _resetAllToDefaults,
+              icon: const Icon(Icons.restart_alt_rounded, size: 18),
+              label: Text(uwuLabel('Alaphelyzet', enabled: uwuOn)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.restart_alt_rounded,
+                    size: 18, color: scheme.primary),
+                const SizedBox(width: 6),
+                Text(
+                  uwuLabel('Alaphelyzet', enabled: uwuOn),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -426,9 +449,26 @@ class _NotificationsSettingsScreenState
                           ),
                         ),
                         const SizedBox(width: 8),
-                        FilledButton.tonal(
-                          onPressed: _requestPermission,
-                          child: Text(uwuLabel('Engedély', enabled: uwuOn)),
+                        RealGlassActionButton(
+                          prefs: activePrefs,
+                          borderRadius: 14,
+                          tintColor: scheme.primary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 9,
+                          ),
+                          onTap: _requestPermission,
+                          fallback: FilledButton.tonal(
+                            onPressed: _requestPermission,
+                            child: Text(uwuLabel('Engedély', enabled: uwuOn)),
+                          ),
+                          child: Text(
+                            uwuLabel('Engedély', enabled: uwuOn),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurface,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -489,11 +529,12 @@ class _NotificationsSettingsScreenState
                           children: [15, 30, 60].map((mins) {
                             final selected =
                                 _config.backgroundIntervalMinutes == mins;
-                            return ChoiceChip(
-                              label: Text('$mins perc'),
+                            return RealGlassChip(
+                              prefs: activePrefs,
                               selected: selected,
-                              onSelected: _config.masterEnabled
-                                  ? (_) {
+                              accentColor: scheme.primary,
+                              onTap: _config.masterEnabled
+                                  ? () {
                                       HapticFeedback.selectionClick();
                                       _commitConfig(
                                         _config.copyWith(
@@ -502,29 +543,83 @@ class _NotificationsSettingsScreenState
                                       );
                                     }
                                   : null,
+                              label: Text(
+                                '$mins perc',
+                                style: TextStyle(
+                                  fontWeight: selected
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                ),
+                              ),
+                              fallback: ChoiceChip(
+                                label: Text('$mins perc'),
+                                selected: selected,
+                                onSelected: _config.masterEnabled
+                                    ? (_) {
+                                        HapticFeedback.selectionClick();
+                                        _commitConfig(
+                                          _config.copyWith(
+                                            backgroundIntervalMinutes: mins,
+                                          ),
+                                        );
+                                      }
+                                    : null,
+                              ),
                             );
                           }).toList(),
                         ),
                       ],
                       const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        key: const ValueKey<String>(
+                      RealGlassActionButton(
+                        buttonKey: const ValueKey<String>(
                           'notifications-global-test-btn',
                         ),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 14,
+                        prefs: activePrefs,
+                        expandWidth: true,
+                        borderRadius: 16,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
+                        onTap: () =>
+                            _sendTest(KretaNotificationCategory.newGrade),
+                        fallback: OutlinedButton.icon(
+                          key: const ValueKey<String>(
+                            'notifications-global-test-btn',
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 14,
+                            ),
+                          ),
+                          onPressed: () =>
+                              _sendTest(KretaNotificationCategory.newGrade),
+                          icon: const Icon(Icons.send_rounded, size: 17),
+                          label: Text(
+                            uwuLabel(
+                              'Teszt értesítés küldése',
+                              enabled: uwuOn,
+                            ),
                           ),
                         ),
-                        onPressed: () =>
-                            _sendTest(KretaNotificationCategory.newGrade),
-                        icon: const Icon(Icons.send_rounded, size: 17),
-                        label: Text(
-                          uwuLabel(
-                            'Teszt értesítés küldése',
-                            enabled: uwuOn,
-                          ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.send_rounded,
+                                size: 17, color: scheme.primary),
+                            const SizedBox(width: 8),
+                            Text(
+                              uwuLabel(
+                                'Teszt értesítés küldése',
+                                enabled: uwuOn,
+                              ),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -805,8 +900,11 @@ class _NotificationsSettingsScreenState
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  ChoiceChip(
-                    key: const ValueKey<String>('notification-grade-tab-default'),
+                  RealGlassChip(
+                    prefs: activePrefs,
+                    selected: _selectedGradeTab == null,
+                    accentColor: scheme.primary,
+                    onTap: () => _selectGradeTab(null),
                     label: Text(
                       uwuLabel('Alapértelmezett', enabled: uwuOn),
                       style: const TextStyle(
@@ -814,8 +912,20 @@ class _NotificationsSettingsScreenState
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    selected: _selectedGradeTab == null,
-                    onSelected: (_) => _selectGradeTab(null),
+                    fallback: ChoiceChip(
+                      key: const ValueKey<String>(
+                        'notification-grade-tab-default',
+                      ),
+                      label: Text(
+                        uwuLabel('Alapértelmezett', enabled: uwuOn),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      selected: _selectedGradeTab == null,
+                      onSelected: (_) => _selectGradeTab(null),
+                    ),
                   ),
                   const SizedBox(width: 6),
                   for (final g in const [5, 4, 3, 2, 1]) ...[
@@ -826,17 +936,11 @@ class _NotificationsSettingsScreenState
                         final hasCustom = catConfig.hasCustomGradeTemplate(g);
                         return Padding(
                           padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            key: ValueKey<String>('notification-grade-tab-$g'),
+                          child: RealGlassChip(
+                            prefs: activePrefs,
                             selected: isSel,
-                            selectedColor: gColor.withValues(alpha: 0.22),
-                            side: BorderSide(
-                              color: isSel
-                                  ? gColor
-                                  : (hasCustom
-                                      ? gColor.withValues(alpha: 0.55)
-                                      : theme.dividerColor),
-                            ),
+                            accentColor: gColor,
+                            onTap: () => _selectGradeTab(g),
                             label: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -860,7 +964,42 @@ class _NotificationsSettingsScreenState
                                 ],
                               ],
                             ),
-                            onSelected: (_) => _selectGradeTab(g),
+                            fallback: ChoiceChip(
+                              key: ValueKey<String>('notification-grade-tab-$g'),
+                              selected: isSel,
+                              selectedColor: gColor.withValues(alpha: 0.22),
+                              side: BorderSide(
+                                color: isSel
+                                    ? gColor
+                                    : (hasCustom
+                                        ? gColor.withValues(alpha: 0.55)
+                                        : theme.dividerColor),
+                              ),
+                              label: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '$g',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      color: isSel ? gColor : scheme.onSurface,
+                                    ),
+                                  ),
+                                  if (hasCustom) ...[
+                                    const SizedBox(width: 4),
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        color: gColor,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              onSelected: (_) => _selectGradeTab(g),
+                            ),
                           ),
                         );
                       },
@@ -1077,31 +1216,101 @@ class _NotificationsSettingsScreenState
           Row(
             children: [
               Expanded(
-                child: OutlinedButton.icon(
-                  key: ValueKey<String>(
+                child: RealGlassActionButton(
+                  buttonKey: ValueKey<String>(
                     'notification-test-${category.keyName}',
                   ),
-                  onPressed: () => _sendTest(category),
-                  icon: const Icon(Icons.notifications_none_rounded, size: 16),
-                  label: Text(
-                    uwuLabel('Teszt', enabled: uwuOn),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  prefs: activePrefs,
+                  expandWidth: true,
+                  borderRadius: 16,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 9,
+                  ),
+                  onTap: () => _sendTest(category),
+                  fallback: OutlinedButton.icon(
+                    key: ValueKey<String>(
+                      'notification-test-${category.keyName}',
+                    ),
+                    onPressed: () => _sendTest(category),
+                    icon: const Icon(Icons.notifications_none_rounded, size: 16),
+                    label: Text(
+                      uwuLabel('Teszt', enabled: uwuOn),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.notifications_none_rounded,
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          uwuLabel('Teszt', enabled: uwuOn),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: TextButton.icon(
-                  key: ValueKey<String>(
+                child: RealGlassActionButton(
+                  buttonKey: ValueKey<String>(
                     'notification-reset-${category.keyName}',
                   ),
-                  onPressed: () => _resetCategoryToDefault(category),
-                  icon: const Icon(Icons.restart_alt_rounded, size: 16),
-                  label: Text(
-                    uwuLabel('Alaphelyzet', enabled: uwuOn),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  prefs: activePrefs,
+                  expandWidth: true,
+                  borderRadius: 16,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 9,
+                  ),
+                  onTap: () => _resetCategoryToDefault(category),
+                  fallback: TextButton.icon(
+                    key: ValueKey<String>(
+                      'notification-reset-${category.keyName}',
+                    ),
+                    onPressed: () => _resetCategoryToDefault(category),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                    label: Text(
+                      uwuLabel('Alaphelyzet', enabled: uwuOn),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.restart_alt_rounded,
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          uwuLabel('Alaphelyzet', enabled: uwuOn),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

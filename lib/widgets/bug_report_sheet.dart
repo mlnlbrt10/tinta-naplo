@@ -15,6 +15,8 @@ import '../theme/oled_theme.dart';
 import '../utils/uwu_helper.dart';
 import 'frosted_inspection_modal.dart';
 import 'glass_card.dart';
+import 'real_liquid_glass.dart';
+import 'tinta_liquid_glass.dart';
 import 'tinta_toast.dart';
 
 /// Opens the privacy-masked in-app bug report & ticket tracker bottom sheet.
@@ -355,30 +357,86 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
   }) async {
     final confirmed = await showDialog<bool>(
       context: detailSheetContext,
-      builder: (dialogCtx) => AlertDialog(
-        title: Text(
-          uwu('Hibajegy törlése'),
-          style: const TextStyle(fontWeight: FontWeight.w800),
-        ),
-        content: Text(
-          uwu('Biztosan törlöd ezt a hibajegyet?'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(false),
-            child: Text(uwu('Mégse')),
+      builder: (dialogCtx) {
+        final dScheme = Theme.of(dialogCtx).colorScheme;
+        return RealGlassDialog(
+          prefs: widget.prefs,
+          title: Text(
+            uwu('Hibajegy törlése'),
+            style: const TextStyle(fontWeight: FontWeight.w800),
           ),
-          FilledButton(
-            key: const ValueKey<String>('bug-ticket-delete-confirm'),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogCtx).colorScheme.error,
-              foregroundColor: Theme.of(dialogCtx).colorScheme.onError,
+          content: Text(
+            uwu('Biztosan törlöd ezt a hibajegyet?'),
+          ),
+          actions: [
+            RealGlassActionButton(
+              prefs: widget.prefs,
+              borderRadius: 999,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              onTap: () => Navigator.of(dialogCtx).pop(false),
+              fallback: TextButton(
+                onPressed: () => Navigator.of(dialogCtx).pop(false),
+                child: Text(uwu('Mégse')),
+              ),
+              child: Text(
+                uwu('Mégse'),
+                style: TextStyle(
+                  color: dScheme.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: Text(uwu('Törlés')),
+            RealGlassActionButton(
+              buttonKey: const ValueKey<String>('bug-ticket-delete-confirm'),
+              prefs: widget.prefs,
+              borderRadius: 999,
+              tintColor: dScheme.error,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+              onTap: () => Navigator.of(dialogCtx).pop(true),
+              fallback: FilledButton(
+                key: const ValueKey<String>('bug-ticket-delete-confirm'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: dScheme.error,
+                  foregroundColor: dScheme.onError,
+                ),
+                onPressed: () => Navigator.of(dialogCtx).pop(true),
+                child: Text(uwu('Törlés')),
+              ),
+              child: Text(
+                uwu('Törlés'),
+                style: TextStyle(
+                  color: dScheme.error,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+          fallback: AlertDialog(
+            title: Text(
+              uwu('Hibajegy törlése'),
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            content: Text(
+              uwu('Biztosan törlöd ezt a hibajegyet?'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogCtx).pop(false),
+                child: Text(uwu('Mégse')),
+              ),
+              FilledButton(
+                key: const ValueKey<String>('bug-ticket-delete-confirm'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: dScheme.error,
+                  foregroundColor: dScheme.onError,
+                ),
+                onPressed: () => Navigator.of(dialogCtx).pop(true),
+                child: Text(uwu('Törlés')),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
     if (confirmed != true) return;
 
@@ -698,26 +756,56 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
                     ),
                   ],
                   const SizedBox(height: 16),
-                  OutlinedButton.icon(
-                    key: const ValueKey<String>('bug-ticket-delete-btn'),
-                    onPressed: () => _confirmAndDeleteTicket(
+                  RealGlassActionButton(
+                    buttonKey: const ValueKey<String>('bug-ticket-delete-btn'),
+                    prefs: widget.prefs,
+                    expandWidth: true,
+                    borderRadius: 18,
+                    tintColor: scheme.error,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    onTap: () => _confirmAndDeleteTicket(
                       ticket,
                       detailSheetContext: detailCtx,
                     ),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: scheme.error,
-                      side: BorderSide(
-                        color: scheme.error.withValues(alpha: 0.52),
+                    fallback: OutlinedButton.icon(
+                      key: const ValueKey<String>('bug-ticket-delete-btn'),
+                      onPressed: () => _confirmAndDeleteTicket(
+                        ticket,
+                        detailSheetContext: detailCtx,
                       ),
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: scheme.error,
+                        side: BorderSide(
+                          color: scheme.error.withValues(alpha: 0.52),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                      ),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      label: Text(
+                        uwu('Hibajegy törlése'),
+                        style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: Text(
-                      uwu('Hibajegy törlése'),
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.delete_outline_rounded,
+                          size: 18,
+                          color: scheme.error,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          uwu('Hibajegy törlése'),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: scheme.error,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -855,6 +943,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
     final ticketLabel = _tickets.isNotEmpty
         ? uwu('Beküldött hibajegyeim (${_tickets.length})')
         : uwu('Beküldött hibajegyeim');
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(widget.prefs);
 
     Widget buildSegment({
       required Key key,
@@ -863,6 +952,49 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
       required IconData icon,
     }) {
       final selected = _activeTab == index;
+      if (isRealGlass) {
+        return Expanded(
+          child: RealGlassActionButton(
+            buttonKey: key,
+            prefs: widget.prefs,
+            expandWidth: true,
+            borderRadius: 14,
+            tintColor: selected
+                ? scheme.primary
+                : Colors.white.withValues(alpha: 0.02),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            onTap: () => _switchTab(index),
+            fallback: const SizedBox.shrink(),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 15,
+                  color: selected
+                      ? scheme.primary
+                      : scheme.onSurface.withValues(alpha: 0.65),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: selected
+                          ? scheme.primary
+                          : scheme.onSurface.withValues(alpha: 0.78),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+
       return Expanded(
         child: GestureDetector(
           key: key,
@@ -912,8 +1044,12 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(16),
+        color: isRealGlass
+            ? scheme.onSurface.withValues(
+                alpha: theme.brightness == Brightness.dark ? 0.08 : 0.06,
+              )
+            : scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
         children: [
@@ -958,7 +1094,16 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
           runSpacing: 8,
           children: BugReportService.categories.map((cat) {
             final selected = _selectedCategory == cat;
-            return ChoiceChip(
+            return RealGlassChip(
+              prefs: widget.prefs,
+              selected: selected,
+              accentColor: scheme.primary,
+              onTap: _isSubmitting
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _selectedCategory = cat);
+                    },
               label: Text(
                 uwu(cat),
                 style: TextStyle(
@@ -966,13 +1111,22 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
                   fontSize: 12.5,
                 ),
               ),
-              selected: selected,
-              onSelected: _isSubmitting
-                  ? null
-                  : (_) {
-                      HapticFeedback.selectionClick();
-                      setState(() => _selectedCategory = cat);
-                    },
+              fallback: ChoiceChip(
+                label: Text(
+                  uwu(cat),
+                  style: TextStyle(
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    fontSize: 12.5,
+                  ),
+                ),
+                selected: selected,
+                onSelected: _isSubmitting
+                    ? null
+                    : (_) {
+                        HapticFeedback.selectionClick();
+                        setState(() => _selectedCategory = cat);
+                      },
+              ),
             );
           }).toList(),
         ),
@@ -1034,25 +1188,75 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            FilledButton.tonalIcon(
-              onPressed: _isSubmitting
-                  ? null
-                  : () => _pickMedia(isVideo: false),
-              icon: const Icon(
-                Icons.add_photo_alternate_outlined,
-                size: 18,
+            RealGlassActionButton(
+              prefs: widget.prefs,
+              borderRadius: 16,
+              tintColor: scheme.primary,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              onTap: _isSubmitting ? null : () => _pickMedia(isVideo: false),
+              fallback: FilledButton.tonalIcon(
+                onPressed: _isSubmitting
+                    ? null
+                    : () => _pickMedia(isVideo: false),
+                icon: const Icon(
+                  Icons.add_photo_alternate_outlined,
+                  size: 18,
+                ),
+                label: Text(uwu('Képernyőkép csatolása')),
               ),
-              label: Text(uwu('Képernyőkép csatolása')),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.add_photo_alternate_outlined,
+                    size: 18,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    uwu('Képernyőkép csatolása'),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            FilledButton.tonalIcon(
-              onPressed: _isSubmitting
-                  ? null
-                  : () => _pickMedia(isVideo: true),
-              icon: const Icon(
-                Icons.video_library_outlined,
-                size: 18,
+            RealGlassActionButton(
+              prefs: widget.prefs,
+              borderRadius: 16,
+              tintColor: scheme.primary,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              onTap: _isSubmitting ? null : () => _pickMedia(isVideo: true),
+              fallback: FilledButton.tonalIcon(
+                onPressed: _isSubmitting
+                    ? null
+                    : () => _pickMedia(isVideo: true),
+                icon: const Icon(
+                  Icons.video_library_outlined,
+                  size: 18,
+                ),
+                label: Text(uwu('Képernyőfelvétel csatolása')),
               ),
-              label: Text(uwu('Képernyőfelvétel csatolása')),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.video_library_outlined,
+                    size: 18,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    uwu('Képernyőfelvétel csatolása'),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -1192,38 +1396,92 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: () => _copyFallbackDetails(
+                RealGlassActionButton(
+                  prefs: widget.prefs,
+                  expandWidth: true,
+                  borderRadius: 16,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  onTap: () => _copyFallbackDetails(
                     reporter: maskedReporter,
                     osVersion: osVersion,
                     themeMode: themeMode,
                   ),
-                  icon: const Icon(Icons.copy_rounded, size: 16),
-                  label: Text(uwu('Részletek másolása')),
+                  fallback: OutlinedButton.icon(
+                    onPressed: () => _copyFallbackDetails(
+                      reporter: maskedReporter,
+                      osVersion: osVersion,
+                      themeMode: themeMode,
+                    ),
+                    icon: const Icon(Icons.copy_rounded, size: 16),
+                    label: Text(uwu('Részletek másolása')),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.copy_rounded, size: 16, color: scheme.primary),
+                      const SizedBox(width: 8),
+                      Text(
+                        uwu('Részletek másolása'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
         ],
         const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: _isSubmitting
+        RealGlassActionButton(
+          prefs: widget.prefs,
+          expandWidth: true,
+          borderRadius: 22,
+          tintColor: scheme.primary,
+          padding: const EdgeInsets.symmetric(vertical: 15),
+          onTap: _isSubmitting
               ? null
               : () => _submit(
                     reporter: maskedReporter,
                     osVersion: osVersion,
                     themeMode: themeMode,
                   ),
-          icon: const Icon(Icons.send_rounded, size: 18),
-          style: FilledButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 15),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
+          fallback: FilledButton.icon(
+            onPressed: _isSubmitting
+                ? null
+                : () => _submit(
+                      reporter: maskedReporter,
+                      osVersion: osVersion,
+                      themeMode: themeMode,
+                    ),
+            icon: const Icon(Icons.send_rounded, size: 18),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 15),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
+            ),
+            label: Text(
+              uwu('Küldés'),
+              style: const TextStyle(fontWeight: FontWeight.w900),
             ),
           ),
-          label: Text(
-            uwu('Küldés'),
-            style: const TextStyle(fontWeight: FontWeight.w900),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.send_rounded, size: 18, color: scheme.primary),
+              const SizedBox(width: 8),
+              Text(
+                uwu('Küldés'),
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -1251,11 +1509,35 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
                 ),
               ),
             ),
-            TextButton.icon(
-              key: const ValueKey<String>('bug-tickets-refresh-btn'),
-              onPressed: _ticketsLoading ? null : _syncTicketsFromServer,
-              icon: _ticketsLoading
-                  ? SizedBox(
+            RealGlassActionButton(
+              buttonKey: const ValueKey<String>('bug-tickets-refresh-btn'),
+              prefs: widget.prefs,
+              borderRadius: 999,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              onTap: _ticketsLoading ? null : _syncTicketsFromServer,
+              fallback: TextButton.icon(
+                key: const ValueKey<String>('bug-tickets-refresh-btn'),
+                onPressed: _ticketsLoading ? null : _syncTicketsFromServer,
+                icon: _ticketsLoading
+                    ? SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: scheme.primary,
+                        ),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 16),
+                label: Text(
+                  uwu(_ticketsLoading ? 'Frissítés...' : 'Frissítés'),
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_ticketsLoading)
+                    SizedBox(
                       width: 14,
                       height: 14,
                       child: CircularProgressIndicator(
@@ -1263,10 +1545,18 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
                         color: scheme.primary,
                       ),
                     )
-                  : const Icon(Icons.refresh_rounded, size: 16),
-              label: Text(
-                uwu(_ticketsLoading ? 'Frissítés...' : 'Frissítés'),
-                style: const TextStyle(fontSize: 12.5),
+                  else
+                    Icon(Icons.refresh_rounded, size: 16, color: scheme.primary),
+                  const SizedBox(width: 6),
+                  Text(
+                    uwu(_ticketsLoading ? 'Frissítés...' : 'Frissítés'),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

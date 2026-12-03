@@ -131,7 +131,10 @@ void main() {
       expect(withUwu.uwuModeEnabled, isTrue);
       expect(withUwu.devMommyModeEnabled, isFalse);
 
-      final withMommy = withUwu.withDevMommyModeEnabled(true);
+      final withMommy = withUwu
+          .withMommyModeUnlocked(true)
+          .withDevMommyModeEnabled(true);
+      expect(withMommy.mommyModeUnlocked, isTrue);
       expect(withMommy.devMommyModeEnabled, isTrue);
       expect(withMommy.uwuModeEnabled, isFalse);
 
@@ -140,6 +143,7 @@ void main() {
       expect(backToUwu.devMommyModeEnabled, isFalse);
 
       final roundTripped = UserProfilePrefs.fromJson(withMommy.toJson());
+      expect(roundTripped.mommyModeUnlocked, isTrue);
       expect(roundTripped.devMommyModeEnabled, isTrue);
       expect(roundTripped.uwuModeEnabled, isFalse);
 
@@ -171,8 +175,9 @@ void main() {
       expect(notif.title, contains('Mommy'));
     });
 
-    testWidgets('Developer Options displays Mommy mód switch next to UwU mód', (tester) async {
-      UserProfilePrefs current = const UserProfilePrefs();
+    testWidgets('Developer Options displays Mommy mód switch next to UwU mód when unlocked', (tester) async {
+      UserProfilePrefs current =
+          const UserProfilePrefs().withMommyModeUnlocked(true);
       await tester.pumpWidget(
         MaterialApp(
           theme: OledTheme.buildTheme(prefs: current),

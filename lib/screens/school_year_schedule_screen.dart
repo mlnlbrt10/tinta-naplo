@@ -16,6 +16,7 @@ import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_pull_to_refresh.dart';
 import '../widgets/tinta_toast.dart';
@@ -682,8 +683,14 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                           ),
                         ),
                         if (_hiddenCategories.isNotEmpty)
-                          TextButton(
-                            onPressed: () async {
+                          RealGlassActionButton(
+                            prefs: prefs,
+                            borderRadius: 999,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            onTap: () async {
                               setState(() => _hiddenCategories = {});
                               setSheetState(() {});
                               await _service.saveHiddenCategories(
@@ -691,7 +698,26 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                                 const <SchoolYearEventCategory>{},
                               );
                             },
-                            child: Text(uwuLabel('Összes mutatása', enabled: uwuOn)),
+                            fallback: TextButton(
+                              onPressed: () async {
+                                setState(() => _hiddenCategories = {});
+                                setSheetState(() {});
+                                await _service.saveHiddenCategories(
+                                  widget.instituteCode,
+                                  const <SchoolYearEventCategory>{},
+                                );
+                              },
+                              child: Text(
+                                uwuLabel('Összes mutatása', enabled: uwuOn),
+                              ),
+                            ),
+                            child: Text(
+                              uwuLabel('Összes mutatása', enabled: uwuOn),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: scheme.primary,
+                              ),
+                            ),
                           ),
                         if (closeMode.showTopX)
                           PopupTopCloseButton(
@@ -1474,21 +1500,74 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                OutlinedButton.icon(
-                  key: const ValueKey<String>('school-year-bottom-url-btn'),
-                  onPressed: _openCustomUrlDialog,
-                  icon: const Icon(Icons.edit_rounded, size: 15),
-                  label: Text(
-                    uwuLabel('URL megadása / módosítása', enabled: uwuOn),
+                RealGlassActionButton(
+                  buttonKey:
+                      const ValueKey<String>('school-year-bottom-url-btn'),
+                  prefs: prefs,
+                  borderRadius: 16,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  onTap: _openCustomUrlDialog,
+                  fallback: OutlinedButton.icon(
+                    key: const ValueKey<String>('school-year-bottom-url-btn'),
+                    onPressed: _openCustomUrlDialog,
+                    icon: const Icon(Icons.edit_rounded, size: 15),
+                    label: Text(
+                      uwuLabel('URL megadása / módosítása', enabled: uwuOn),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.edit_rounded, size: 15, color: scheme.primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        uwuLabel('URL megadása / módosítása', enabled: uwuOn),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 if (displayUrl != null && displayUrl.isNotEmpty)
-                  FilledButton.tonalIcon(
-                    onPressed: () =>
-                        _openExternalUrl(resolvedPdfUrl ?? displayUrl),
-                    icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                    label: Text(
-                      uwuLabel('Forrás / PDF megnyitása', enabled: uwuOn),
+                  RealGlassActionButton(
+                    prefs: prefs,
+                    borderRadius: 16,
+                    tintColor: scheme.primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    onTap: () => _openExternalUrl(resolvedPdfUrl ?? displayUrl),
+                    fallback: FilledButton.tonalIcon(
+                      onPressed: () =>
+                          _openExternalUrl(resolvedPdfUrl ?? displayUrl),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                      label: Text(
+                        uwuLabel('Forrás / PDF megnyitása', enabled: uwuOn),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.open_in_new_rounded,
+                          size: 15,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          uwuLabel('Forrás / PDF megnyitása', enabled: uwuOn),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],
@@ -2140,23 +2219,56 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                       ),
                       if (event.isCustom) ...[
                         const SizedBox(height: 10),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: scheme.error,
-                            side: BorderSide(
-                              color: scheme.error.withValues(alpha: 0.4),
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
-                          onPressed: () {
+                        RealGlassActionButton(
+                          prefs: prefs,
+                          expandWidth: true,
+                          borderRadius: 14,
+                          tintColor: scheme.error,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          onTap: () {
                             Navigator.of(sheetCtx).pop();
                             unawaited(_deleteCustomEvent(event));
                           },
-                          icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                          label: Text(
-                            uwuLabel('Saját esemény törlése', enabled: uwuOn),
+                          fallback: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: scheme.error,
+                              side: BorderSide(
+                                color: scheme.error.withValues(alpha: 0.4),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            onPressed: () {
+                              Navigator.of(sheetCtx).pop();
+                              unawaited(_deleteCustomEvent(event));
+                            },
+                            icon: const Icon(Icons.delete_outline_rounded,
+                                size: 18),
+                            label: Text(
+                              uwuLabel('Saját esemény törlése', enabled: uwuOn),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.delete_outline_rounded,
+                                size: 18,
+                                color: scheme.error,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                uwuLabel(
+                                  'Saját esemény törlése',
+                                  enabled: uwuOn,
+                                ),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.error,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -2635,20 +2747,72 @@ class _CustomUrlSheetContentState extends State<_CustomUrlSheetContent> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     if (widget.hasOverride)
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(''),
-                        child: Text(uwu('Alapértelmezett')),
+                      RealGlassActionButton(
+                        prefs: widget.prefs,
+                        borderRadius: 999,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        onTap: () => Navigator.of(context).pop(''),
+                        fallback: TextButton(
+                          onPressed: () => Navigator.of(context).pop(''),
+                          child: Text(uwu('Alapértelmezett')),
+                        ),
+                        child: Text(
+                          uwu('Alapértelmezett'),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: Theme.of(context).colorScheme.onSurface,
+                          ),
+                        ),
                       ),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(null),
-                      child: Text(uwu('Mégse')),
+                    RealGlassActionButton(
+                      prefs: widget.prefs,
+                      borderRadius: 999,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      onTap: () => Navigator.of(context).pop(null),
+                      fallback: TextButton(
+                        onPressed: () => Navigator.of(context).pop(null),
+                        child: Text(uwu('Mégse')),
+                      ),
+                      child: Text(
+                        uwu('Mégse'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 8),
-                    FilledButton(
-                      key: const ValueKey<String>('school-year-save-url-btn'),
-                      onPressed: () =>
+                    RealGlassActionButton(
+                      buttonKey:
+                          const ValueKey<String>('school-year-save-url-btn'),
+                      prefs: widget.prefs,
+                      borderRadius: 999,
+                      tintColor: Theme.of(context).colorScheme.primary,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 9,
+                      ),
+                      onTap: () =>
                           Navigator.of(context).pop(_ctrl.text.trim()),
-                      child: Text(uwu('Mentés')),
+                      fallback: FilledButton(
+                        key: const ValueKey<String>('school-year-save-url-btn'),
+                        onPressed: () =>
+                            Navigator.of(context).pop(_ctrl.text.trim()),
+                        child: Text(uwu('Mentés')),
+                      ),
+                      child: Text(
+                        uwu('Mentés'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -2778,8 +2942,15 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton(
-                        onPressed: () async {
+                      child: RealGlassActionButton(
+                        prefs: widget.prefs,
+                        expandWidth: true,
+                        borderRadius: 14,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 11,
+                        ),
+                        onTap: () async {
                           final picked = await showTintaDatePickerSheet(
                             context: context,
                             prefs: widget.prefs,
@@ -2796,15 +2967,50 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
                             });
                           }
                         },
-                        child: Text(
-                          'Kezdet: ${widget.shortFormat.format(_startDate)}',
+                        fallback: OutlinedButton(
+                          onPressed: () async {
+                            final picked = await showTintaDatePickerSheet(
+                              context: context,
+                              prefs: widget.prefs,
+                              initialDate: _startDate,
+                              firstDate: DateTime(2024),
+                              lastDate: DateTime(2032),
+                            );
+                            if (picked != null && mounted) {
+                              setState(() {
+                                _startDate = picked;
+                                if (_endDate.isBefore(_startDate)) {
+                                  _endDate = _startDate;
+                                }
+                              });
+                            }
+                          },
+                          child: Text(
+                            'Kezdet: ${widget.shortFormat.format(_startDate)}',
+                          ),
+                        ),
+                        child: Center(
+                          child: Text(
+                            'Kezdet: ${widget.shortFormat.format(_startDate)}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                          ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: OutlinedButton(
-                        onPressed: () async {
+                      child: RealGlassActionButton(
+                        prefs: widget.prefs,
+                        expandWidth: true,
+                        borderRadius: 14,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 11,
+                        ),
+                        onTap: () async {
                           final picked = await showTintaDatePickerSheet(
                             context: context,
                             prefs: widget.prefs,
@@ -2816,8 +3022,32 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
                             setState(() => _endDate = picked);
                           }
                         },
-                        child:
-                            Text('Vége: ${widget.shortFormat.format(_endDate)}'),
+                        fallback: OutlinedButton(
+                          onPressed: () async {
+                            final picked = await showTintaDatePickerSheet(
+                              context: context,
+                              prefs: widget.prefs,
+                              initialDate: _endDate,
+                              firstDate: _startDate,
+                              lastDate: DateTime(2032),
+                            );
+                            if (picked != null && mounted) {
+                              setState(() => _endDate = picked);
+                            }
+                          },
+                          child: Text(
+                            'Vége: ${widget.shortFormat.format(_endDate)}',
+                          ),
+                        ),
+                        child: Center(
+                          child: Text(
+                            'Vége: ${widget.shortFormat.format(_endDate)}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -2836,13 +3066,36 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: Text(uwu('Mégse')),
+                    RealGlassActionButton(
+                      prefs: widget.prefs,
+                      borderRadius: 999,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      onTap: () => Navigator.of(context).pop(),
+                      fallback: TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: Text(uwu('Mégse')),
+                      ),
+                      child: Text(
+                        uwu('Mégse'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: () {
+                    RealGlassActionButton(
+                      prefs: widget.prefs,
+                      borderRadius: 999,
+                      tintColor: Theme.of(context).colorScheme.primary,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 9,
+                      ),
+                      onTap: () {
                         final title = _titleCtrl.text.trim();
                         if (title.isEmpty) return;
                         Navigator.of(context).pop(
@@ -2860,7 +3113,34 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
                           ),
                         );
                       },
-                      child: Text(uwu('Hozzáadás')),
+                      fallback: FilledButton(
+                        onPressed: () {
+                          final title = _titleCtrl.text.trim();
+                          if (title.isEmpty) return;
+                          Navigator.of(context).pop(
+                            SchoolYearEvent(
+                              id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
+                              title: title,
+                              startDate: _startDate,
+                              endDate: _endDate,
+                              type: _selectedType,
+                              description: _descCtrl.text.trim().isEmpty
+                                  ? null
+                                  : _descCtrl.text.trim(),
+                              isCustom: true,
+                              source: SchoolYearEventSource.custom,
+                            ),
+                          );
+                        },
+                        child: Text(uwu('Hozzáadás')),
+                      ),
+                      child: Text(
+                        uwu('Hozzáadás'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
                     ),
                   ],
                 ),

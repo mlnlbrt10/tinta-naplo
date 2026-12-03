@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kreta_api/kreta_api.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tinta_naplo/providers/app_providers.dart';
 import 'package:tinta_naplo/screens/about_app_screen.dart';
@@ -387,7 +388,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byType(TintaLiquidGlassBox), findsNWidgets(2));
+        expect(find.byType(lgw.GlassSwitch), findsOneWidget);
+        expect(find.byType(lgw.GlassSlider), findsOneWidget);
         await tester.tap(find.byType(LiquidGlassToggle));
         await tester.pumpAndSettle();
         expect(toggleVal, isTrue);

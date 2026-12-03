@@ -7,6 +7,7 @@ import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
 import '../utils/uwu_helper.dart';
 import 'glass_card.dart';
+import 'real_liquid_glass.dart';
 
 /// Sleek, human-readable error & offline state card replacing raw Dart
 /// `ClientException` / `SocketException` / stack-trace dumps across screens.
@@ -135,19 +136,46 @@ class TintaErrorState extends StatelessWidget {
             SizedBox(height: compact ? 12 : 16),
             Align(
               alignment: Alignment.centerRight,
-              child: FilledButton.tonalIcon(
-                onPressed: onRetry,
-                style: FilledButton.styleFrom(
-                  shape: const StadiumBorder(),
-                  visualDensity: compact ? VisualDensity.compact : null,
+              child: RealGlassActionButton(
+                prefs: activePrefs,
+                borderRadius: 999,
+                tintColor: scheme.primary,
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 14 : 18,
+                  vertical: compact ? 8 : 10,
                 ),
-                icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: Text(
-                  uwu(
-                    'Újrapróbálás',
-                    enabled: activePrefs.uwuModeEnabled,
+                onTap: onRetry,
+                fallback: FilledButton.tonalIcon(
+                  onPressed: onRetry,
+                  style: FilledButton.styleFrom(
+                    shape: const StadiumBorder(),
+                    visualDensity: compact ? VisualDensity.compact : null,
                   ),
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(
+                    uwu(
+                      'Újrapróbálás',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.refresh_rounded, size: 18, color: scheme.primary),
+                    const SizedBox(width: 8),
+                    Text(
+                      uwu(
+                        'Újrapróbálás',
+                        enabled: activePrefs.uwuModeEnabled,
+                      ),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

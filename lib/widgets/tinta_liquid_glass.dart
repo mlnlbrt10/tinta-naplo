@@ -9,10 +9,12 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
 import '../utils/platform_support.dart';
+import 'real_liquid_glass.dart';
 
 export 'package:liquid_glass_renderer/liquid_glass_renderer.dart'
     show
@@ -740,6 +742,39 @@ class LiquidGlassButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (TintaLiquidGlassManager.isRealGlassActive()) {
+      final brightness = Theme.of(context).brightness;
+      return ValueListenableBuilder<int>(
+        valueListenable: TintaLiquidGlassManager.revision,
+        builder: (context, _, __) {
+          return lgw.GlassButton.custom(
+            onTap: onTap == null
+                ? () {}
+                : () {
+                    HapticFeedback.lightImpact();
+                    onTap!();
+                  },
+            enabled: onTap != null,
+            useOwnLayer: true,
+            quality: RealLiquidGlassTheme.resolveQuality(),
+            stretch: RealLiquidGlassTheme.buttonStretch,
+            interactionScale: RealLiquidGlassTheme.buttonInteractionScale,
+            shape: lgw.LiquidRoundedSuperellipse(
+              borderRadius: borderRadius.topLeft.x,
+            ),
+            settings: RealLiquidGlassTheme.trackSettings(
+              brightness: brightness,
+              tintColor: tintColor,
+              blurOverride: blurSigma,
+            ),
+            child: Padding(
+              padding: padding ?? EdgeInsets.zero,
+              child: child,
+            ),
+          );
+        },
+      );
+    }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap == null
@@ -764,12 +799,12 @@ class LiquidGlassButton extends StatelessWidget {
   }
 }
 
-/// Interactive Liquid Glass toggle switch backed by `liquid_glass_renderer`.
+/// Interactive Liquid Glass toggle switch powered by `liquid_glass_widgets`
+/// (`GlassSwitch`) when Developer Options' "Real Liquid Glass" is enabled.
 ///
-/// Renders standard Material `Switch.adaptive` when `devRealLiquidGlassEnabled`
-/// is `false` (zero overhead). When enabled, wraps the sliding glass droplet
-/// thumb in [TintaLiquidGlassBox] + spring-damped scale/stretch physics.
-class LiquidGlassToggle extends StatefulWidget {
+/// Renders standard `Switch.adaptive` (or `TintaIosSwitch` on iOS) when
+/// `devRealLiquidGlassEnabled` is `false` (100% untouched default behavior).
+class LiquidGlassToggle extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
   final UserProfilePrefs? prefs;
@@ -783,258 +818,69 @@ class LiquidGlassToggle extends StatefulWidget {
     this.activeColor,
   });
 
-  @override
-  State<LiquidGlassToggle> createState() => _LiquidGlassToggleState();
-}
-
-class _LiquidGlassToggleState extends State<LiquidGlassToggle>
-    with TickerProviderStateMixin {
   static const double _trackW = 60.0;
   static const double _trackH = 30.0;
-  static const double _thumbW = 36.0;
-  static const double _thumbH = 24.0;
-  static const double _inset = 3.0;
-
-  late final AnimationController _posCtrl;
-  late final AnimationController _pressCtrl;
-  late final AnimationController _scaleXCtrl;
-  late final AnimationController _scaleYCtrl;
-
-  bool _isDragging = false;
-  double _dragVelocityNorm = 0.0;
-
-  @override
-  void initState() {
-    super.initState();
-    _posCtrl = AnimationController(
-      vsync: this,
-      value: widget.value ? 1.0 : 0.0,
-      duration: const Duration(milliseconds: 240),
-    );
-    _pressCtrl = AnimationController(
-      vsync: this,
-      value: 0.0,
-      duration: const Duration(milliseconds: 140),
-      reverseDuration: const Duration(milliseconds: 220),
-    );
-    _scaleXCtrl = AnimationController.unbounded(vsync: this, value: 1.0);
-    _scaleYCtrl = AnimationController.unbounded(vsync: this, value: 1.0);
-  }
-
-  @override
-  void didUpdateWidget(covariant LiquidGlassToggle oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value && !_isDragging) {
-      _animatePos(widget.value ? 1.0 : 0.0);
-    }
-  }
-
-  void _animatePos(double target) {
-    const spring = SpringDescription(mass: 1.0, stiffness: 520.0, damping: 32.0);
-    _posCtrl.animateWith(
-      SpringSimulation(spring, _posCtrl.value, target, _dragVelocityNorm),
-    );
-    _dragVelocityNorm = 0.0;
-  }
-
-  void _press() {
-    _pressCtrl.animateTo(1.0, curve: Curves.easeOutCubic);
-    const sxSpring = SpringDescription(mass: 1.0, stiffness: 260.0, damping: 19.0);
-    const sySpring = SpringDescription(mass: 1.0, stiffness: 260.0, damping: 22.0);
-    _scaleXCtrl.animateWith(
-      SpringSimulation(sxSpring, _scaleXCtrl.value, 1.24, 0.0),
-    );
-    _scaleYCtrl.animateWith(
-      SpringSimulation(sySpring, _scaleYCtrl.value, 1.18, 0.0),
-    );
-  }
-
-  void _release() {
-    _pressCtrl.animateBack(0.0, curve: Curves.easeOutCubic);
-    const sxSpring = SpringDescription(mass: 1.0, stiffness: 260.0, damping: 19.0);
-    const sySpring = SpringDescription(mass: 1.0, stiffness: 260.0, damping: 22.0);
-    _scaleXCtrl.animateWith(
-      SpringSimulation(sxSpring, _scaleXCtrl.value, 1.0, 0.0),
-    );
-    _scaleYCtrl.animateWith(
-      SpringSimulation(sySpring, _scaleYCtrl.value, 1.0, 0.0),
-    );
-  }
-
-  @override
-  void dispose() {
-    _posCtrl.dispose();
-    _pressCtrl.dispose();
-    _scaleXCtrl.dispose();
-    _scaleYCtrl.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
     final effectivePrefs =
-        widget.prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
+        prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
     if (!TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       if (isIOSPlatform) {
         return TintaIosSwitch(
-          value: widget.value,
-          onChanged: widget.onChanged,
-          activeColor: widget.activeColor,
+          value: value,
+          onChanged: onChanged,
+          activeColor: activeColor,
         );
       }
       return Switch.adaptive(
-        value: widget.value,
-        onChanged: widget.onChanged,
-        activeTrackColor: widget.activeColor,
+        value: value,
+        onChanged: onChanged,
+        activeTrackColor: activeColor,
       );
     }
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final enabled = widget.onChanged != null;
-    final accent = widget.activeColor ??
+    final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
+    final accent = activeColor ??
         (isDark ? const Color(0xFF30D158) : const Color(0xFF34C759));
     final inactiveTrack = isDark
         ? const Color(0xFF787880).withValues(alpha: 0.36)
         : const Color(0xFF787878).withValues(alpha: 0.22);
-    final double travel = _trackW - _thumbW - _inset * 2;
-    final Listenable animListenable = Listenable.merge(<Listenable>[
-      _posCtrl,
-      _pressCtrl,
-      _scaleXCtrl,
-      _scaleYCtrl,
-    ]);
 
-    return Semantics(
-      toggled: widget.value,
-      enabled: enabled,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: !enabled
-            ? null
-            : () {
-                HapticFeedback.selectionClick();
-                widget.onChanged!(!widget.value);
-              },
-        onTapDown: !enabled ? null : (_) => _press(),
-        onTapUp: !enabled ? null : (_) => _release(),
-        onTapCancel: !enabled ? null : () => _release(),
-        onHorizontalDragStart: !enabled
-            ? null
-            : (_) {
-                _isDragging = true;
-                _press();
-              },
-        onHorizontalDragUpdate: !enabled
-            ? null
-            : (details) {
-                final next =
-                    (_posCtrl.value + details.delta.dx / travel).clamp(0.0, 1.0);
-                _posCtrl.value = next;
-                _dragVelocityNorm =
-                    (details.delta.dx / travel * 25.0).clamp(-3.5, 3.5);
-              },
-        onHorizontalDragEnd: !enabled
-            ? null
-            : (details) {
-                final vx = details.primaryVelocity ?? 0.0;
-                final bool nextVal =
-                    vx.abs() > 140 ? vx > 0 : _posCtrl.value >= 0.5;
-                _isDragging = false;
-                _release();
-                if (nextVal != widget.value) {
-                  HapticFeedback.selectionClick();
-                  widget.onChanged!(nextVal);
-                } else {
-                  _animatePos(widget.value ? 1.0 : 0.0);
-                }
-              },
-        onHorizontalDragCancel: !enabled
-            ? null
-            : () {
-                _isDragging = false;
-                _release();
-                _animatePos(widget.value ? 1.0 : 0.0);
-              },
-        child: AnimatedBuilder(
-          animation: animListenable,
-          builder: (context, _) {
-            final double t = _posCtrl.value.clamp(0.0, 1.0);
-            final double p = _pressCtrl.value.clamp(0.0, 1.0);
-            final double velBias = (_dragVelocityNorm * 0.05).clamp(-0.14, 0.14);
-            final double sx =
-                (_scaleXCtrl.value / (1.0 - velBias)).clamp(0.88, 1.40);
-            final double sy =
-                (_scaleYCtrl.value * (1.0 - velBias * 0.35)).clamp(0.88, 1.32);
-            final Color baseTrackColor = Color.lerp(inactiveTrack, accent, t)!;
-            final Color trackColor = enabled
-                ? baseTrackColor
-                : baseTrackColor.withValues(alpha: baseTrackColor.a * 0.45);
-            final double thumbLeft = _inset + travel * t;
-
-            return SizedBox(
-              width: _trackW,
-              height: _trackH,
-              child: Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.centerLeft,
-                children: [
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: trackColor,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: thumbLeft,
-                    child: Transform(
-                      alignment: Alignment.center,
-                      transform: Matrix4.diagonal3Values(sx, sy, 1.0),
-                      child: TintaLiquidGlassBox(
-                        borderRadius: BorderRadius.circular(999),
-                        isDroplet: true,
-                        refractionHeight: 7.0 + 4.0 * p,
-                        refractionAmount: 14.0 + 22.0 * p,
-                        blurSigma: ui.lerpDouble(1.0, 0.2, p),
-                        tintColor: Colors.white.withValues(
-                          alpha: (ui.lerpDouble(0.80, 0.12, p)! *
-                                  (enabled ? 1.0 : 0.55))
-                              .clamp(0.06, 0.85),
-                        ),
-                        highlightIntensity: 0.55 + 0.25 * p,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: ui.lerpDouble(0.18, 0.10, p)!,
-                            ),
-                            blurRadius: ui.lerpDouble(6.0, 10.0, p)!,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                        child: const SizedBox(
-                          width: _thumbW,
-                          height: _thumbH,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
+    return ValueListenableBuilder<int>(
+      valueListenable: TintaLiquidGlassManager.revision,
+      builder: (context, _, __) {
+        return lgw.GlassSwitch(
+          value: value,
+          onChanged: onChanged,
+          activeColor: accent,
+          inactiveColor: inactiveTrack,
+          width: _trackW,
+          height: _trackH,
+          useOwnLayer: true,
+          quality: RealLiquidGlassTheme.resolveQuality(),
+          settings: RealLiquidGlassTheme.indicatorSettings(
+            brightness: brightness,
+          ),
+        );
+      },
     );
   }
 }
 
-/// Interactive Liquid Glass slider backed by `liquid_glass_renderer`.
-class LiquidGlassSlider extends StatefulWidget {
+/// Interactive Liquid Glass slider powered by `liquid_glass_widgets`
+/// (`GlassSlider`) when Developer Options' "Real Liquid Glass" is enabled.
+///
+/// Renders standard Material `Slider` when `devRealLiquidGlassEnabled` is
+/// `false`.
+class LiquidGlassSlider extends StatelessWidget {
+  final Key? sliderKey;
   final double value;
   final double min;
   final double max;
   final int? divisions;
+  final String? label;
   final ValueChanged<double>? onChanged;
   final ValueChanged<double>? onChangeEnd;
   final UserProfilePrefs? prefs;
@@ -1042,10 +888,12 @@ class LiquidGlassSlider extends StatefulWidget {
 
   const LiquidGlassSlider({
     super.key,
+    this.sliderKey,
     required this.value,
     this.min = 0.0,
     this.max = 1.0,
     this.divisions,
+    this.label,
     required this.onChanged,
     this.onChangeEnd,
     this.prefs,
@@ -1053,231 +901,48 @@ class LiquidGlassSlider extends StatefulWidget {
   });
 
   @override
-  State<LiquidGlassSlider> createState() => _LiquidGlassSliderState();
-}
-
-class _LiquidGlassSliderState extends State<LiquidGlassSlider>
-    with TickerProviderStateMixin {
-  static const double _trackH = 6.0;
-  static const double _thumbW = 38.0;
-  static const double _thumbH = 24.0;
-
-  late final AnimationController _pressCtrl;
-  late final AnimationController _scaleXCtrl;
-  late final AnimationController _scaleYCtrl;
-  double _dragVelocityNorm = 0.0;
-
-  @override
-  void initState() {
-    super.initState();
-    _pressCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 140),
-      reverseDuration: const Duration(milliseconds: 220),
-    );
-    _scaleXCtrl = AnimationController.unbounded(vsync: this, value: 1.0);
-    _scaleYCtrl = AnimationController.unbounded(vsync: this, value: 1.0);
-  }
-
-  @override
-  void dispose() {
-    _pressCtrl.dispose();
-    _scaleXCtrl.dispose();
-    _scaleYCtrl.dispose();
-    super.dispose();
-  }
-
-  void _press() {
-    _pressCtrl.animateTo(1.0, curve: Curves.easeOutCubic);
-    const sxSpring = SpringDescription(mass: 1.0, stiffness: 260.0, damping: 19.0);
-    const sySpring = SpringDescription(mass: 1.0, stiffness: 260.0, damping: 22.0);
-    _scaleXCtrl.animateWith(
-      SpringSimulation(sxSpring, _scaleXCtrl.value, 1.24, 0.0),
-    );
-    _scaleYCtrl.animateWith(
-      SpringSimulation(sySpring, _scaleYCtrl.value, 1.18, 0.0),
-    );
-  }
-
-  void _release() {
-    _dragVelocityNorm = 0.0;
-    _pressCtrl.animateBack(0.0, curve: Curves.easeOutCubic);
-    const sxSpring = SpringDescription(mass: 1.0, stiffness: 260.0, damping: 19.0);
-    const sySpring = SpringDescription(mass: 1.0, stiffness: 260.0, damping: 22.0);
-    _scaleXCtrl.animateWith(
-      SpringSimulation(sxSpring, _scaleXCtrl.value, 1.0, 0.0),
-    );
-    _scaleYCtrl.animateWith(
-      SpringSimulation(sySpring, _scaleYCtrl.value, 1.0, 0.0),
-    );
-  }
-
-  double _snapValue(double raw) {
-    final clamped = raw.clamp(widget.min, widget.max);
-    if (widget.divisions == null || widget.divisions! <= 0) return clamped;
-    final step = (widget.max - widget.min) / widget.divisions!;
-    return (widget.min + ((clamped - widget.min) / step).round() * step)
-        .clamp(widget.min, widget.max);
-  }
-
-  @override
   Widget build(BuildContext context) {
     final effectivePrefs =
-        widget.prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
+        prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
     if (!TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       return Slider(
-        value: widget.value.clamp(widget.min, widget.max),
-        min: widget.min,
-        max: widget.max,
-        divisions: widget.divisions,
-        activeColor: widget.activeColor,
-        onChanged: widget.onChanged,
-        onChangeEnd: widget.onChangeEnd,
+        key: sliderKey,
+        value: value.clamp(min, max),
+        min: min,
+        max: max,
+        divisions: divisions,
+        label: label,
+        activeColor: activeColor,
+        onChanged: onChanged,
+        onChangeEnd: onChangeEnd,
       );
     }
 
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final enabled = widget.onChanged != null;
-    final accent = widget.activeColor ?? scheme.primary;
+    final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
+    final accent = activeColor ?? scheme.primary;
     final trackBg = isDark
         ? const Color(0xFF787880).withValues(alpha: 0.36)
         : const Color(0xFF787878).withValues(alpha: 0.22);
-    final span = math.max(widget.max - widget.min, 1e-6);
-    final progress = ((widget.value - widget.min) / span).clamp(0.0, 1.0);
-    final animListenable = Listenable.merge(<Listenable>[
-      _pressCtrl,
-      _scaleXCtrl,
-      _scaleYCtrl,
-    ]);
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final trackW = math.max(constraints.maxWidth, _thumbW + 8.0);
-        final usableW = math.max(trackW - _thumbW, 1.0);
-
-        void emitAtDx(double localDx) {
-          final frac = ((localDx - _thumbW * 0.5) / usableW).clamp(0.0, 1.0);
-          final snapped = _snapValue(widget.min + frac * span);
-          widget.onChanged?.call(snapped);
-        }
-
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: !enabled
-              ? null
-              : (details) {
-                  HapticFeedback.selectionClick();
-                  _press();
-                  emitAtDx(details.localPosition.dx);
-                },
-          onTapUp: !enabled
-              ? null
-              : (_) {
-                  _release();
-                  widget.onChangeEnd?.call(widget.value);
-                },
-          onTapCancel: !enabled ? null : _release,
-          onHorizontalDragStart: !enabled
-              ? null
-              : (details) {
-                  _press();
-                  emitAtDx(details.localPosition.dx);
-                },
-          onHorizontalDragUpdate: !enabled
-              ? null
-              : (details) {
-                  _dragVelocityNorm =
-                      (details.delta.dx / usableW * 28.0).clamp(-3.0, 3.0);
-                  emitAtDx(details.localPosition.dx);
-                },
-          onHorizontalDragEnd: !enabled
-              ? null
-              : (_) {
-                  _release();
-                  widget.onChangeEnd?.call(widget.value);
-                },
-          onHorizontalDragCancel: !enabled ? null : _release,
-          child: SizedBox(
-            height: 38,
-            width: trackW,
-            child: AnimatedBuilder(
-              animation: animListenable,
-              builder: (context, _) {
-                final double p = _pressCtrl.value.clamp(0.0, 1.0);
-                final double velBias =
-                    (_dragVelocityNorm * 0.05).clamp(-0.14, 0.14);
-                final double sx =
-                    (_scaleXCtrl.value / (1.0 - velBias)).clamp(0.88, 1.40);
-                final double sy =
-                    (_scaleYCtrl.value * (1.0 - velBias * 0.35)).clamp(0.88, 1.32);
-                final double thumbLeft = usableW * progress;
-                final double activeTrackW =
-                    (thumbLeft + _thumbW * 0.5).clamp(0.0, trackW);
-
-                return Stack(
-                  clipBehavior: Clip.none,
-                  alignment: Alignment.centerLeft,
-                  children: [
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(999),
-                        child: SizedBox(
-                          height: _trackH,
-                          child: Stack(
-                            children: [
-                              Positioned.fill(
-                                child: ColoredBox(color: trackBg),
-                              ),
-                              Positioned(
-                                left: 0,
-                                top: 0,
-                                bottom: 0,
-                                width: activeTrackW,
-                                child: ColoredBox(color: accent),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: thumbLeft,
-                      child: Transform(
-                        alignment: Alignment.center,
-                        transform: Matrix4.diagonal3Values(sx, sy, 1.0),
-                        child: TintaLiquidGlassBox(
-                          borderRadius: BorderRadius.circular(999),
-                          isDroplet: true,
-                          refractionHeight: 7.0 + 4.0 * p,
-                          refractionAmount: 14.0 + 24.0 * p,
-                          blurSigma: ui.lerpDouble(1.0, 0.2, p),
-                          tintColor: Colors.white.withValues(
-                            alpha: ui.lerpDouble(0.80, 0.12, p)!,
-                          ),
-                          highlightIntensity: 0.55 + 0.25 * p,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: ui.lerpDouble(0.18, 0.10, p)!,
-                              ),
-                              blurRadius: ui.lerpDouble(6.0, 10.0, p)!,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                          child: const SizedBox(
-                            width: _thumbW,
-                            height: _thumbH,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
+    return ValueListenableBuilder<int>(
+      valueListenable: TintaLiquidGlassManager.revision,
+      builder: (context, _, __) {
+        return lgw.GlassSlider(
+          key: sliderKey,
+          value: value.clamp(min, max),
+          min: min,
+          max: max,
+          divisions: divisions,
+          activeColor: accent,
+          inactiveColor: trackBg,
+          onChanged: onChanged,
+          onChangeEnd: onChangeEnd,
+          useOwnLayer: true,
+          quality: RealLiquidGlassTheme.resolveQuality(),
+          settings: RealLiquidGlassTheme.indicatorSettings(
+            brightness: brightness,
           ),
         );
       },

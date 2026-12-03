@@ -1,6 +1,5 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
@@ -822,6 +821,30 @@ class SoftGlassCard extends StatelessWidget {
         stretch: 0.22,
         resistance: 0.12,
         child: cardWidget,
+      );
+    }
+
+    // When Developer Options' "Real Liquid Glass" is enabled, render dense
+    // scrolling cards using `GlassContainer.card(surfaceStyle: GlassSurfaceStyle.solid)`
+    // for crisp high-contrast OLED readability and 120fps scrolling.
+    if (!isExpanded && TintaLiquidGlassManager.isRealGlassActive(activePrefs)) {
+      final solidColor = color ??
+          (isDark
+              ? (scheme.surface == Colors.black
+                  ? const Color(0xFF12141B)
+                  : const Color(0xFF191C24))
+              : Colors.white);
+      final solidCard = lgw.GlassContainer.card(
+        surfaceStyle: lgw.GlassSurfaceStyle.solid,
+        padding: padding,
+        shape: lgw.LiquidRoundedSuperellipse(
+          borderRadius: effectiveRadius.topLeft.x,
+        ),
+        color: solidColor,
+        child: readabilityProtectedContent,
+      );
+      return wrapLightweightStretch(
+        maybeWrapSnowCap(RepaintBoundary(child: solidCard)),
       );
     }
 

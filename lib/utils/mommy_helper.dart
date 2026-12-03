@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 /// Intensity tier for Developer Options "Mommy mód".
 enum MommyModeTier {
   basic('basic', 'Alap'),
@@ -22,11 +26,40 @@ enum MommyModeTier {
 class MommyHelper {
   MommyHelper._();
 
+  /// SHA-256 hex digest required to unlock special mode controls.
+  static const String _unlockPinSha256 =
+      'cfb397ff965ddb6075e72b031f61f42a6c04cb2ad2de6f14c8ecdcc2514f157d';
+
+  static bool isUnlocked = false;
   static bool isEnabled = false;
   static MommyModeTier activeTier = MommyModeTier.basic;
 
   static bool get isExplicit =>
-      isEnabled && activeTier == MommyModeTier.explicit;
+      isUnlocked && isEnabled && activeTier == MommyModeTier.explicit;
+
+  /// Returns the lowercase SHA-256 hex digest for [input].
+  static String hashPin(String input) =>
+      sha256.convert(utf8.encode(input.trim())).toString();
+
+  /// Validates a 6-digit numeric PIN against [_unlockPinSha256] (or
+  /// [expectedHashOverride] in tests) using constant-time byte comparison.
+  static bool verifyUnlockPin(String input, {String? expectedHashOverride}) {
+    final trimmed = input.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(trimmed)) {
+      return false;
+    }
+    final actual = hashPin(trimmed);
+    final expected =
+        (expectedHashOverride ?? _unlockPinSha256).trim().toLowerCase();
+    if (actual.length != expected.length) {
+      return false;
+    }
+    var diff = 0;
+    for (int i = 0; i < actual.length; i++) {
+      diff |= actual.codeUnitAt(i) ^ expected.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
 
   static bool _useExplicit(MommyModeTier? tierOverride) =>
       (tierOverride ?? activeTier) == MommyModeTier.explicit;
