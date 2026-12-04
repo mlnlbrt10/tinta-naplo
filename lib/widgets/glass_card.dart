@@ -244,7 +244,49 @@ class LiquidGlassSurface extends StatelessWidget {
       final useRealShaderSurface = (isDockStyle ||
               effectiveRadius.topLeft.x >= 18.0) &&
           TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
-      if (useNativeIos) {
+      if (isIOSPlatform) {
+        final accentTint = glassTintColor ?? scheme.primary;
+        if (useNativeIos) {
+          glassContent = Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: NativeIosLiquidGlassSurface(
+                    borderRadius: effectiveRadius,
+                    tintColor: accentTint,
+                    tintOpacity: isDockStyle ? 0.14 : 0.18,
+                    isInteractive: isDockStyle,
+                    isCapsule: effectiveRadius.topLeft.x >= 900,
+                    isDark: isDark,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: padding,
+                child: innerChild,
+              ),
+            ],
+          );
+        } else {
+          glassContent = DecoratedBox(
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.white.withValues(alpha: 0.72),
+              borderRadius: effectiveRadius,
+              border: Border.all(
+                color: (isDark ? Colors.white : Colors.black)
+                    .withValues(alpha: isDark ? 0.16 : 0.10),
+              ),
+            ),
+            child: Padding(
+              padding: padding,
+              child: innerChild,
+            ),
+          );
+        }
+      } else if (useNativeIos) {
         final accentTint = glassTintColor ?? scheme.primary;
         glassContent = Stack(
           clipBehavior: Clip.none,

@@ -19,6 +19,9 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A1B2C3D42EC4000100112233 /* NativeLiquidGlassView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC4000200112233 /* NativeLiquidGlassView.swift */; };
+		A1B2C3D42EC4000300112233 /* NativeIosGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC4000400112233 /* NativeIosGlassTabBar.swift */; };
+		A1B2C3D42EC4000500112233 /* NativeIosGlassSegmentedBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC4000600112233 /* NativeIosGlassSegmentedBar.swift */; };
+		A1B2C3D42EC4000700112233 /* NativeIosGlassControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC4000800112233 /* NativeIosGlassControls.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -69,6 +72,9 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		994494D59BBB0408D4EAD1E2 /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
 		A1B2C3D42EC4000200112233 /* NativeLiquidGlassView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NativeLiquidGlassView.swift; sourceTree = "<group>"; };
+		A1B2C3D42EC4000400112233 /* NativeIosGlassTabBar.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NativeIosGlassTabBar.swift; sourceTree = "<group>"; };
+		A1B2C3D42EC4000600112233 /* NativeIosGlassSegmentedBar.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NativeIosGlassSegmentedBar.swift; sourceTree = "<group>"; };
+		A1B2C3D42EC4000800112233 /* NativeIosGlassControls.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NativeIosGlassControls.swift; sourceTree = "<group>"; };
 		A697F2303789699C83878AA8 /* Pods-RunnerTests.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.profile.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.profile.xcconfig"; sourceTree = "<group>"; };
 		E59B75716B901ED97136BCFB /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -156,6 +162,9 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				A1B2C3D42EC4000200112233 /* NativeLiquidGlassView.swift */,
+				A1B2C3D42EC4000400112233 /* NativeIosGlassTabBar.swift */,
+				A1B2C3D42EC4000600112233 /* NativeIosGlassSegmentedBar.swift */,
+				A1B2C3D42EC4000800112233 /* NativeIosGlassControls.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -396,6 +405,9 @@
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				A1B2C3D42EC4000100112233 /* NativeLiquidGlassView.swift in Sources */,
+				A1B2C3D42EC4000300112233 /* NativeIosGlassTabBar.swift in Sources */,
+				A1B2C3D42EC4000500112233 /* NativeIosGlassSegmentedBar.swift in Sources */,
+				A1B2C3D42EC4000700112233 /* NativeIosGlassControls.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -15,6 +15,7 @@ import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
 import '../utils/platform_support.dart';
 import 'animated_backdrops.dart';
+import 'native_ios_glass.dart';
 import 'real_liquid_glass.dart';
 import 'tinta_liquid_glass.dart';
 
@@ -2051,6 +2052,35 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
     final pillHeight = math.max(24.0, widget.height - 8.0);
 
     final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
+    if (isIOSPlatform && widget.items.length >= 2) {
+      final safeSelected =
+          widget.selectedIndex.clamp(0, widget.items.length - 1);
+      final compactFontSize = widget.fontSize.clamp(10.5, 12.5);
+      final useCapsuleTrack =
+          widget.realGlassStyle == RealGlassBarStyle.frostedCapsuleTrack ||
+              widget.items.length > 6;
+      return Padding(
+        padding: widget.padding,
+        child: NativeIosGlassSegmentedBar(
+          selectedIndex: safeSelected,
+          onSelected: widget.onSelected,
+          height: math.max(widget.height, useCapsuleTrack ? 42.0 : 38.0),
+          fontSize: compactFontSize,
+          isCapsuleTrack: useCapsuleTrack,
+          items: [
+            for (final item in widget.items)
+              NativeIosGlassSegmentItem(
+                key: item.key,
+                label: item.label,
+                subLabel: item.subLabel,
+                sfSymbol: sfSymbolForMaterialIcon(item.icon),
+                fallbackIcon: item.icon,
+                isHighlighted: item.isHighlighted,
+              ),
+          ],
+        ),
+      );
+    }
     final useRealShaderTrack = liquidGlass &&
         TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
 

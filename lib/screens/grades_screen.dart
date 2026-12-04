@@ -21,6 +21,7 @@ import '../widgets/edge_fade_horizontal_scroll.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/grade_charts.dart';
+import '../widgets/native_ios_glass.dart';
 import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/subject_icon.dart';
@@ -1459,7 +1460,33 @@ class _GradesScreenState extends State<GradesScreen>
         padding: EdgeInsets.only(
           bottom: min.enabled ? 68 : (isIOSPlatform ? 78 : 84),
         ),
-        child: (isRealGlass || TintaLiquidGlassManager.isRealGlassActive(widget.prefs))
+        child: isIOSPlatform
+            ? Tooltip(
+                message: uwuLabel(
+                  'Átlagszámoló',
+                  enabled: widget.prefs.uwuModeEnabled,
+                ),
+                child: NativeIosGlassButton(
+                  key: const ValueKey<String>('native-ios-grades-calc-btn'),
+                  onTap: () => setState(
+                    () => _showSimulatorPanel = !_showSimulatorPanel,
+                  ),
+                  icon: _showSimulatorPanel
+                      ? Icons.expand_less_rounded
+                      : Icons.auto_fix_high_rounded,
+                  sfSymbol:
+                      _showSimulatorPanel ? 'chevron.up' : 'wand.and.stars',
+                  shape: NativeIosGlassButtonShape.circle,
+                  width: fabSize,
+                  height: fabSize,
+                  iconSize: min.enabled ? 19 : 22,
+                  tintColor: scheme.primary,
+                  foregroundColor: theme.brightness == Brightness.dark
+                      ? Colors.white
+                      : scheme.primary,
+                ),
+              )
+            : (isRealGlass || TintaLiquidGlassManager.isRealGlassActive(widget.prefs))
             ? Tooltip(
                 message: uwuLabel(
                   'Átlagszámoló',

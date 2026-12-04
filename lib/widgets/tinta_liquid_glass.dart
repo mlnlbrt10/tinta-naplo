@@ -14,6 +14,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
 import '../utils/platform_support.dart';
+import 'native_ios_glass.dart';
 import 'real_liquid_glass.dart';
 
 export 'package:liquid_glass_renderer/liquid_glass_renderer.dart'
@@ -263,10 +264,10 @@ class TintaLiquidGlassManager {
   /// Glass / iOS visual mode is active). Always `false` when disabled, keeping
   /// zero shader overhead.
   static bool isRealGlassActive([UserProfilePrefs? prefs]) {
+    if (isIOSPlatform) return false;
     final devEnabled = prefs?.devRealLiquidGlassEnabled ??
         UserProfilePrefs.activeDevRealLiquidGlassEnabled;
     if (!devEnabled) return false;
-    if (isIOSPlatform) return true;
     if (prefs != null) {
       return prefs.effectiveForPlatform().liquidGlassEnabled;
     }
@@ -275,7 +276,7 @@ class TintaLiquidGlassManager {
 
   /// Precaches `liquid_glass_renderer`'s GPU shaders safely before `runApp()`.
   static Future<void> precache() async {
-    if (_precached || !isShaderSupported) return;
+    if (isIOSPlatform || _precached || !isShaderSupported) return;
     _precached = true;
     try {
       await LiquidGlass.precache();
@@ -342,6 +343,9 @@ class OpticalBackdropGlass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isIOSPlatform) {
+      return child;
+    }
     return BackdropFilter(
       filter: buildOpticalGlassImageFilter(
         blurSigma: blurSigma,
@@ -613,12 +617,12 @@ class TintaLiquidGlassBox extends StatelessWidget {
     final Widget paddedChild =
         padding != null ? Padding(padding: padding!, child: child) : child;
 
-    if (enabled && NativeIosLiquidGlassSurface.shouldUseNativeView) {
+    if (isIOSPlatform) {
       final accentTint = tintColor ?? theme.colorScheme.primary;
-      final nativeGlass = ClipRRect(
-        borderRadius: borderRadius,
-        child: Stack(
+      if (enabled && NativeIosLiquidGlassSurface.shouldUseNativeView) {
+        final nativeGlass = Stack(
           fit: StackFit.passthrough,
+          clipBehavior: Clip.none,
           children: [
             Positioned.fill(
               child: NativeIosLiquidGlassSurface(
@@ -630,33 +634,32 @@ class TintaLiquidGlassBox extends StatelessWidget {
                 isDark: isDark,
               ),
             ),
-            Positioned.fill(
-              child: OpticalGlassSpecularRim(
-                borderRadius: borderRadius,
-                isDark: isDark,
-                intensity: isDroplet ? 0.85 : 0.70,
-                accentTint: accentTint,
-              ),
-            ),
             paddedChild,
           ],
+        );
+        return boxShadow != null && boxShadow!.isNotEmpty
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: borderRadius,
+                  boxShadow: boxShadow,
+                ),
+                child: nativeGlass,
+              )
+            : nativeGlass;
+      }
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: tintColor ??
+              (isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.white.withValues(alpha: 0.72)),
+          borderRadius: borderRadius,
+          border: Border.all(
+            color: (isDark ? Colors.white : Colors.black)
+                .withValues(alpha: isDark ? 0.16 : 0.10),
+          ),
         ),
-      );
-      final wrapped = boxShadow != null && boxShadow!.isNotEmpty
-          ? DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: borderRadius,
-                boxShadow: boxShadow,
-              ),
-              child: nativeGlass,
-            )
-          : nativeGlass;
-      if (!enableStretch) return wrapped;
-      return LiquidStretch(
-        interactionScale: stretchScale,
-        stretch: stretchFactor,
-        resistance: 0.08,
-        child: wrapped,
+        child: paddedChild,
       );
     }
 
@@ -825,14 +828,14 @@ class LiquidGlassToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectivePrefs =
         prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
+    if (isIOSPlatform) {
+      return NativeIosGlassSwitch(
+        value: value,
+        onChanged: onChanged,
+        activeColor: activeColor,
+      );
+    }
     if (!TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
-      if (isIOSPlatform) {
-        return TintaIosSwitch(
-          value: value,
-          onChanged: onChanged,
-          activeColor: activeColor,
-        );
-      }
       return Switch.adaptive(
         value: value,
         onChanged: onChanged,
@@ -904,6 +907,18 @@ class LiquidGlassSlider extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectivePrefs =
         prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
+    if (isIOSPlatform) {
+      return NativeIosGlassSlider(
+        sliderKey: sliderKey,
+        value: value,
+        min: min,
+        max: max,
+        divisions: divisions,
+        onChanged: onChanged,
+        onChangeEnd: onChangeEnd,
+        activeColor: activeColor,
+      );
+    }
     if (!TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       return Slider(
         key: sliderKey,
@@ -1206,18 +1221,12 @@ class TintaSwitchListTile extends StatelessWidget {
     final activeAccent = activeTrackColor ?? activeThumbColor;
     final Widget trailingSwitch;
     if (isIOSPlatform) {
-      trailingSwitch = TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)
-          ? LiquidGlassToggle(
-              value: value,
-              onChanged: onChanged,
-              prefs: effectivePrefs,
-              activeColor: activeAccent,
-            )
-          : TintaIosSwitch(
-              value: value,
-              onChanged: onChanged,
-              activeColor: activeAccent,
-            );
+      trailingSwitch = LiquidGlassToggle(
+        value: value,
+        onChanged: onChanged,
+        prefs: effectivePrefs,
+        activeColor: activeAccent,
+      );
     } else if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       trailingSwitch = LiquidGlassToggle(
         value: value,

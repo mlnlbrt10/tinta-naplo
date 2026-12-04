@@ -29,6 +29,7 @@ import '../widgets/expandable_profile_card.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/home_summary_card_stack.dart';
+import '../widgets/native_ios_glass.dart';
 import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/menetrend_hero_card.dart';
@@ -1892,6 +1893,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           )
         : null;
 
+    if (isIOSPlatform) {
+      return Padding(
+        padding: EdgeInsets.only(right: min.enabled ? 6 : 8),
+        child: Tooltip(
+          message: uwu('Üzenetek'),
+          child: NativeIosGlassButton(
+            key: const ValueKey<String>('home-messages-native-btn'),
+            onTap: _openMessagesScreen,
+            icon: unread > 0
+                ? Icons.mark_email_unread_rounded
+                : Icons.mail_outline_rounded,
+            sfSymbol: unread > 0 ? 'envelope.badge' : 'envelope',
+            shape: NativeIosGlassButtonShape.circle,
+            width: btnSize,
+            height: btnSize,
+            iconSize: min.enabled ? 16 : 19,
+            tintColor: unread > 0 ? scheme.primary : null,
+            foregroundColor: unread > 0
+                ? scheme.primary
+                : scheme.onSurface.withValues(alpha: 0.90),
+            badgeCount: unread,
+          ),
+        ),
+      );
+    }
+
     return Padding(
       padding: EdgeInsets.only(right: min.enabled ? 2 : 4),
       child: Tooltip(
@@ -2135,21 +2162,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           body: Builder(
             builder: (bodyCtx) {
               final mediaBottom = MediaQuery.paddingOf(bodyCtx).bottom;
-              final dockHeight = activePrefs.minimalistModeEnabled ? 48.0 : 62.0;
-              final dockBottomOffset = isIOSPlatform
-                  ? (mediaBottom > 0
-                      ? (mediaBottom - 14.0).clamp(8.0, 40.0)
-                      : 10.0)
-                  : (mediaBottom +
-                      (activePrefs.minimalistModeEnabled ? 8.0 : 12.0));
               final isRealGlass =
                   TintaLiquidGlassManager.isRealGlassActive(activePrefs);
               final bottomFade =
-                  (hideChromeForLandscapeTimetable || isRealGlass)
+                  (hideChromeForLandscapeTimetable || isRealGlass || isIOSPlatform)
                       ? 0.0
-                      : (isIOSPlatform
-                          ? (dockHeight + dockBottomOffset + 18.0)
-                          : (88.0 + mediaBottom * 0.35));
+                      : (88.0 + mediaBottom * 0.35);
               return VerticalScrollEdgeFades(
                 prefs: activePrefs,
                 topHeaderHeight: 0.0,
@@ -2337,6 +2355,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final dotColor = hasPendingExcuse
         ? OledTheme.omissionPendingOrangeColor(theme.brightness)
         : OledTheme.omissionUnexcusedRedColor(theme.brightness);
+
+    if (isIOSPlatform) {
+      return RepaintBoundary(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            isMin ? 24 : 18,
+            0,
+            isMin ? 24 : 18,
+            dockBottomPadding,
+          ),
+          child: NativeIosGlassTabBar(
+            key: const ValueKey<String>('native-ios-bottom-nav-bar'),
+            selectedIndex: _selectedIndex,
+            onTabSelected: _selectBottomTab,
+            height: dockHeight,
+            isMinimalist: isMin,
+            tabs: [
+              for (int i = 0; i < tabs.length; i++)
+                NativeIosGlassTabItem(
+                  title: uwu(tabs[i].tooltip),
+                  sfSymbol: sfSymbolForMaterialIcon(tabs[i].icon),
+                  selectedSfSymbol:
+                      sfSymbolForMaterialIcon(tabs[i].selectedIcon),
+                  hasBadge: i == 3 && hasUnexcusedOmissions,
+                  badgeColor: dotColor,
+                ),
+            ],
+          ),
+        ),
+      );
+    }
 
     if (TintaLiquidGlassManager.isRealGlassActive(_activePrefs)) {
       Widget buildRealGlassTabIcon(IconData iconData, int idx) {

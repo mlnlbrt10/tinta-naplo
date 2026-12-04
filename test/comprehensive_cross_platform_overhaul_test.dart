@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -20,6 +19,7 @@ import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
 import 'package:tinta_naplo/widgets/expandable_profile_card.dart';
 import 'package:tinta_naplo/widgets/grade_charts.dart';
+import 'package:tinta_naplo/widgets/native_ios_glass.dart';
 import 'package:tinta_naplo/widgets/tinta_liquid_glass.dart';
 import 'package:tinta_naplo/widgets/tinta_toast.dart';
 
@@ -120,9 +120,11 @@ void main() {
       final swiftSource =
           File('ios/Runner/NativeLiquidGlassView.swift').readAsStringSync();
       expect(swiftSource, contains('FlutterPlatformViewFactory'));
-      expect(swiftSource, contains('UIGlassEffect'));
+      expect(swiftSource, contains('GlassEffectContainer'));
+      expect(swiftSource, contains('.glassEffect('));
+      expect(swiftSource, contains('UIHostingController'));
       expect(swiftSource, contains('isUserInteractionEnabled = false'));
-      expect(swiftSource, contains('UIBlurEffect'));
+      expect(swiftSource, contains('.ultraThinMaterial'));
 
       final pbxproj =
           File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();
@@ -457,7 +459,7 @@ void main() {
     );
 
     testWidgets(
-      'Compact 375pt iOS layout renders NotificationsSettingsScreen & AboutAppScreen without overflow and uses TintaIosSwitch',
+      'Compact 375pt iOS layout renders NotificationsSettingsScreen & AboutAppScreen without overflow and uses NativeIosGlassSwitch',
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
       (tester) async {
         tester.view.physicalSize = const Size(375, 812);
@@ -486,13 +488,13 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
-          find.byType(TintaIosSwitch).first,
+          find.byType(NativeIosGlassSwitch).first,
           140,
           scrollable: find.byType(Scrollable).first,
         );
         expect(tester.takeException(), isNull);
-        expect(find.byType(CupertinoSwitch), findsNothing);
-        expect(find.byType(TintaIosSwitch), findsWidgets);
+        expect(find.byType(TintaIosSwitch), findsNothing);
+        expect(find.byType(NativeIosGlassSwitch), findsWidgets);
 
         await tester.pumpWidget(
           MaterialApp(

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import '../services/token_storage_service.dart';
+import '../utils/platform_support.dart';
 import 'tinta_liquid_glass.dart';
 
 /// Centralized `liquid_glass_widgets: ^1.25.0` optics, spring/stretch physics,
@@ -302,6 +303,23 @@ class RealGlassActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isIOSPlatform) {
+      if (!NativeIosLiquidGlassSurface.shouldUseNativeView) {
+        return fallback;
+      }
+      final nativeBtn = LiquidGlassButton(
+        key: buttonKey,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(borderRadius),
+        padding: padding,
+        tintColor: tintColor,
+        child: child,
+      );
+      if (expandWidth) {
+        return SizedBox(width: double.infinity, child: nativeBtn);
+      }
+      return nativeBtn;
+    }
     if (!TintaLiquidGlassManager.isRealGlassActive(prefs)) {
       return fallback;
     }
@@ -372,7 +390,7 @@ class RealGlassChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!TintaLiquidGlassManager.isRealGlassActive(prefs)) {
+    if (isIOSPlatform || !TintaLiquidGlassManager.isRealGlassActive(prefs)) {
       return fallback;
     }
     final theme = Theme.of(context);
@@ -470,7 +488,7 @@ class RealGlassStepperButton extends StatelessWidget {
     final scheme = theme.colorScheme;
     final brightness = theme.brightness;
     final enabled = onTap != null;
-    if (!TintaLiquidGlassManager.isRealGlassActive(prefs)) {
+    if (isIOSPlatform || !TintaLiquidGlassManager.isRealGlassActive(prefs)) {
       return SizedBox(
         width: size,
         height: size,
@@ -542,7 +560,10 @@ class RealGlassDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!TintaLiquidGlassManager.isRealGlassActive(prefs)) {
+    final useNativeIosDialog =
+        isIOSPlatform && NativeIosLiquidGlassSurface.shouldUseNativeView;
+    if (!useNativeIosDialog &&
+        (isIOSPlatform || !TintaLiquidGlassManager.isRealGlassActive(prefs))) {
       return fallback;
     }
     final theme = Theme.of(context);
@@ -562,27 +583,39 @@ class RealGlassDialog extends StatelessWidget {
           children: [
             Positioned.fill(
               child: IgnorePointer(
-                child: ValueListenableBuilder<int>(
-                  valueListenable: TintaLiquidGlassManager.revision,
-                  builder: (context, _, __) {
-                    return lgw.GlassContainer(
-                      key: const ValueKey<String>('real-glass-dialog-surface'),
-                      useOwnLayer: true,
-                      quality: RealLiquidGlassTheme.resolveQuality(),
-                      shape: lgw.LiquidRoundedSuperellipse(
-                        borderRadius: borderRadius,
+                child: useNativeIosDialog
+                    ? NativeIosLiquidGlassSurface(
+                        key: const ValueKey<String>(
+                          'native-ios-dialog-surface',
+                        ),
+                        borderRadius: BorderRadius.circular(borderRadius),
+                        tintColor: scheme.primary,
+                        tintOpacity: 0.14,
+                        isDark: isDark,
+                      )
+                    : ValueListenableBuilder<int>(
+                        valueListenable: TintaLiquidGlassManager.revision,
+                        builder: (context, _, __) {
+                          return lgw.GlassContainer(
+                            key: const ValueKey<String>(
+                              'real-glass-dialog-surface',
+                            ),
+                            useOwnLayer: true,
+                            quality: RealLiquidGlassTheme.resolveQuality(),
+                            shape: lgw.LiquidRoundedSuperellipse(
+                              borderRadius: borderRadius,
+                            ),
+                            settings: RealLiquidGlassTheme.trackSettings(
+                              brightness: brightness,
+                              tintColor: isDark
+                                  ? Colors.white.withValues(alpha: 0.06)
+                                  : Colors.white.withValues(alpha: 0.24),
+                              blurOverride: 1.0,
+                            ),
+                            child: const SizedBox.expand(),
+                          );
+                        },
                       ),
-                      settings: RealLiquidGlassTheme.trackSettings(
-                        brightness: brightness,
-                        tintColor: isDark
-                            ? Colors.white.withValues(alpha: 0.06)
-                            : Colors.white.withValues(alpha: 0.24),
-                        blurOverride: 1.0,
-                      ),
-                      child: const SizedBox.expand(),
-                    );
-                  },
-                ),
               ),
             ),
             Material(
