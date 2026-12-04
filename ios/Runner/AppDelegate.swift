@@ -31,9 +31,30 @@ import UserNotifications
     }
 
     if let glassRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "TintaNativeLiquidGlassPlugin") {
+      let messenger = glassRegistrar.messenger()
       glassRegistrar.register(
-        NativeLiquidGlassViewFactory(messenger: glassRegistrar.messenger()),
+        NativeLiquidGlassViewFactory(messenger: messenger),
         withId: "tinta/native_liquid_glass"
+      )
+      glassRegistrar.register(
+        NativeIosGlassTabBarFactory(messenger: messenger),
+        withId: "tinta/native_ios_glass_tab_bar"
+      )
+      glassRegistrar.register(
+        NativeIosGlassSegmentedBarFactory(messenger: messenger),
+        withId: "tinta/native_ios_glass_segmented_bar"
+      )
+      glassRegistrar.register(
+        NativeIosGlassButtonFactory(messenger: messenger),
+        withId: "tinta/native_ios_glass_button"
+      )
+      glassRegistrar.register(
+        NativeIosGlassSwitchFactory(messenger: messenger),
+        withId: "tinta/native_ios_glass_switch"
+      )
+      glassRegistrar.register(
+        NativeIosGlassSliderFactory(messenger: messenger),
+        withId: "tinta/native_ios_glass_slider"
       )
     }
 

@@ -13,9 +13,11 @@ import '../services/kreta_client.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
 import '../utils/mommy_helper.dart';
+import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import 'animation_helpers.dart';
 import 'glass_card.dart';
+import 'native_ios_glass.dart';
 import 'real_liquid_glass.dart';
 import 'tinta_liquid_glass.dart';
 import 'period_countdown_badge.dart';
@@ -905,6 +907,43 @@ class FrostedBottomSheetSurface extends StatelessWidget {
               child: solidMaterial,
             )
           : solidMaterial;
+    } else if (isIOSPlatform) {
+      card = Stack(
+        fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: NativeIosLiquidGlassSurface.shouldUseNativeView
+                  ? NativeIosLiquidGlassSurface(
+                      borderRadius: radius,
+                      tintColor: scheme.primary,
+                      tintOpacity: 0.14,
+                      isDark: isDark,
+                    )
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.08)
+                            : Colors.white.withValues(alpha: 0.78),
+                        borderRadius: radius,
+                        border: Border.all(
+                          color: (isDark ? Colors.white : Colors.black)
+                              .withValues(alpha: isDark ? 0.16 : 0.10),
+                        ),
+                      ),
+                    ),
+            ),
+          ),
+          Material(
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: padding ?? EdgeInsets.zero,
+              child: inner,
+            ),
+          ),
+        ],
+      );
     } else if (NativeIosLiquidGlassSurface.shouldUseNativeView) {
       card = Stack(
         fit: StackFit.passthrough,
@@ -1135,6 +1174,18 @@ class PopupTopCloseButton extends StatelessWidget {
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
+    if (isIOSPlatform) {
+      return NativeIosGlassButton(
+        onTap: onTap,
+        icon: Icons.close_rounded,
+        sfSymbol: 'xmark',
+        shape: NativeIosGlassButtonShape.circle,
+        width: size,
+        height: size,
+        iconSize: iconSize,
+        foregroundColor: scheme.onSurface.withValues(alpha: 0.86),
+      );
+    }
     if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       return lgw.GlassButton.custom(
         onTap: onTap,
@@ -1202,6 +1253,18 @@ class PopupBottomCloseButton extends StatelessWidget {
     final scheme = theme.colorScheme;
     final fill = accentColor ?? scheme.primary;
     final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
+    if (isIOSPlatform) {
+      final isDark = theme.brightness == Brightness.dark;
+      return NativeIosGlassButton(
+        onTap: onTap,
+        title: uwuLabel(label, enabled: uwuEnabled),
+        shape: NativeIosGlassButtonShape.capsule,
+        height: 46,
+        tintColor: fill,
+        foregroundColor: isDark ? Colors.white : scheme.onSurface,
+        fontSize: 14,
+      );
+    }
     if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       final isDark = theme.brightness == Brightness.dark;
       return lgw.GlassButton.custom(

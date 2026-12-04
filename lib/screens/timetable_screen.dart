@@ -15,11 +15,13 @@ import '../services/kreta_client.dart';
 import '../services/token_storage_service.dart';
 import '../theme/minimalist_tokens.dart';
 import '../theme/oled_theme.dart';
+import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/native_ios_glass.dart';
 import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/period_countdown_badge.dart';
@@ -1627,6 +1629,122 @@ class _TimetableScreenState extends State<TimetableScreen>
         : theme.dividerColor;
     final radius = BorderRadius.circular(min.enabled ? 11 : 20);
     final gap = min.enabled ? 4.0 : (compactWidth ? 4.0 : 6.0);
+
+    if (isIOSPlatform) {
+      return Row(
+        children: [
+          Tooltip(
+            message: 'Előző hét',
+            child: NativeIosGlassButton(
+              key: const ValueKey<String>('native-ios-timetable-prev-week'),
+              onTap: () => _shiftWeek(-1),
+              icon: Icons.chevron_left_rounded,
+              sfSymbol: 'chevron.left',
+              shape: NativeIosGlassButtonShape.circle,
+              width: controlSize,
+              height: controlSize,
+              iconSize: min.enabled ? 15 : 17,
+            ),
+          ),
+          SizedBox(width: gap),
+          Expanded(
+            child: Tooltip(
+              message: uwu('Dátum választása'),
+              child: NativeIosGlassButton(
+                key: const ValueKey<String>('native-ios-timetable-week-pill'),
+                onTap: _openDatePicker,
+                icon: Icons.date_range_rounded,
+                sfSymbol: 'calendar',
+                title: _formatCompactWeekRange(monday, endDay),
+                shape: NativeIosGlassButtonShape.capsule,
+                height: controlSize,
+                fontSize: min.enabled ? 11.0 : 12.5,
+                iconSize: min.enabled ? 12.0 : 14.0,
+              ),
+            ),
+          ),
+          SizedBox(width: gap),
+          Tooltip(
+            message: 'Következő hét',
+            child: NativeIosGlassButton(
+              key: const ValueKey<String>('native-ios-timetable-next-week'),
+              onTap: () => _shiftWeek(1),
+              icon: Icons.chevron_right_rounded,
+              sfSymbol: 'chevron.right',
+              shape: NativeIosGlassButtonShape.circle,
+              width: controlSize,
+              height: controlSize,
+              iconSize: min.enabled ? 15 : 17,
+            ),
+          ),
+          SizedBox(width: gap),
+          Tooltip(
+            message: uwu('Ugrás a mai napra'),
+            child: NativeIosGlassButton(
+              key: const ValueKey<String>('native-ios-timetable-today-pill'),
+              onTap: _jumpToToday,
+              title: 'Ma',
+              shape: NativeIosGlassButtonShape.capsule,
+              width: min.enabled ? 42 : 48,
+              height: controlSize,
+              fontSize: min.enabled ? 11.0 : 12.5,
+              tintColor: isViewingToday ? null : scheme.primary,
+              foregroundColor: isViewingToday
+                  ? scheme.onSurface.withValues(alpha: 0.78)
+                  : (isDark ? Colors.white : scheme.primary),
+            ),
+          ),
+          SizedBox(width: gap),
+          SizedBox(
+            width: min.enabled ? 68 : 74,
+            child: NativeIosGlassSegmentedBar(
+              key: const ValueKey<String>('native-ios-timetable-view-switcher'),
+              selectedIndex: _isWeeklyMode ? 1 : 0,
+              onSelected: (idx) => _setWeeklyMode(idx == 1),
+              height: controlSize,
+              fontSize: 11,
+              isCapsuleTrack: true,
+              items: const [
+                NativeIosGlassSegmentItem(
+                  label: '',
+                  sfSymbol: 'list.bullet',
+                  fallbackIcon: Icons.view_day_rounded,
+                ),
+                NativeIosGlassSegmentItem(
+                  label: '',
+                  sfSymbol: 'rectangle.split.3x1',
+                  fallbackIcon: Icons.view_week_rounded,
+                ),
+              ],
+            ),
+          ),
+          SizedBox(width: gap),
+          Tooltip(
+            message: uwuLabel(
+              'Órarend beállítások',
+              enabled: effectivePrefs.uwuModeEnabled,
+            ),
+            child: NativeIosGlassButton(
+              key: const ValueKey<String>('native-ios-timetable-filter-btn'),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _showFilterPanel = !_showFilterPanel);
+              },
+              icon: Icons.tune_rounded,
+              sfSymbol: 'slider.horizontal.3',
+              shape: NativeIosGlassButtonShape.circle,
+              width: controlSize,
+              height: controlSize,
+              iconSize: min.enabled ? 14 : 16,
+              tintColor: _showFilterPanel ? scheme.primary : null,
+              foregroundColor: _showFilterPanel
+                  ? (isDark ? Colors.white : scheme.primary)
+                  : scheme.onSurface,
+            ),
+          ),
+        ],
+      );
+    }
 
     final Widget controlsRow = Row(
       children: [

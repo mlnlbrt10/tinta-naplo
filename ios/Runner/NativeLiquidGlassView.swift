@@ -1,11 +1,40 @@
 import Flutter
+import SwiftUI
 import UIKit
+
+internal extension Color {
+  init(tintaArgb: Int) {
+    let unsigned = UInt32(bitPattern: Int32(truncatingIfNeeded: tintaArgb))
+    let a = Double((unsigned >> 24) & 0xFF) / 255.0
+    let r = Double((unsigned >> 16) & 0xFF) / 255.0
+    let g = Double((unsigned >> 8) & 0xFF) / 255.0
+    let b = Double(unsigned & 0xFF) / 255.0
+    self.init(.sRGB, red: r, green: g, blue: b, opacity: a)
+  }
+}
+
+internal func configureTransparentHostingController<Content: View>(
+  _ controller: UIHostingController<Content>
+) {
+  controller.view.backgroundColor = .clear
+  controller.view.isOpaque = false
+  if #available(iOS 16.4, *) {
+    controller.safeAreaRegions = []
+  }
+}
+
+internal struct TintaClearPresentationModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    if #available(iOS 16.4, *) {
+      content.presentationBackground(.clear)
+    } else {
+      content
+    }
+  }
+}
 
 /// Transparent passthrough container that never intercepts touches or swipes.
 private final class PassThroughGlassContainerView: UIView {
-  var cornerRadius: CGFloat = 20.0
-  var isCapsule: Bool = false
-
   override init(frame: CGRect) {
     super.init(frame: frame)
     isUserInteractionEnabled = false
@@ -23,12 +52,147 @@ private final class PassThroughGlassContainerView: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    let resolvedRadius = isCapsule ? (bounds.height * 0.5) : cornerRadius
     for subview in subviews {
       subview.frame = bounds
-      subview.layer.cornerCurve = .continuous
-      subview.layer.cornerRadius = resolvedRadius
     }
+  }
+}
+
+private final class NativeLiquidGlassModel: ObservableObject {
+  @Published var cornerRadius: CGFloat = 20.0
+  @Published var tintColor: Color?
+  @Published var tintOpacity: Double = 0.16
+  @Published var isInteractive: Bool = false
+  @Published var isDark: Bool = true
+  @Published var isCapsule: Bool = false
+}
+
+private struct NativeGlassSurfaceSwiftUIView: View {
+  @ObservedObject var model: NativeLiquidGlassModel
+
+  var body: some View {
+    surfaceBody
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(Color.clear)
+      .modifier(TintaClearPresentationModifier())
+      .allowsHitTesting(false)
+      .preferredColorScheme(model.isDark ? .dark : .light)
+  }
+
+  @ViewBuilder
+  private var surfaceBody: some View {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      GlassEffectContainer {
+        if model.isCapsule {
+          capsuleGlassView
+        } else {
+          roundedRectGlassView
+        }
+      }
+    } else {
+      fallbackMaterialView
+    }
+    #else
+    fallbackMaterialView
+    #endif
+  }
+
+  #if compiler(>=6.2)
+  @available(iOS 26.0, *)
+  @ViewBuilder
+  private var capsuleGlassView: some View {
+    if model.isInteractive {
+      if let tint = model.tintColor {
+        Color.clear
+          .glassEffect(
+            .regular.tint(tint.opacity(model.tintOpacity)).interactive(),
+            in: Capsule()
+          )
+      } else {
+        Color.clear
+          .glassEffect(.regular.interactive(), in: Capsule())
+      }
+    } else if let tint = model.tintColor {
+      Color.clear
+        .glassEffect(
+          .regular.tint(tint.opacity(model.tintOpacity)),
+          in: Capsule()
+        )
+    } else {
+      Color.clear
+        .glassEffect(.regular, in: Capsule())
+    }
+  }
+
+  @available(iOS 26.0, *)
+  @ViewBuilder
+  private var roundedRectGlassView: some View {
+    let shape = RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous)
+    if model.isInteractive {
+      if let tint = model.tintColor {
+        Color.clear
+          .glassEffect(
+            .regular.tint(tint.opacity(model.tintOpacity)).interactive(),
+            in: shape
+          )
+      } else {
+        Color.clear
+          .glassEffect(.regular.interactive(), in: shape)
+      }
+    } else if let tint = model.tintColor {
+      Color.clear
+        .glassEffect(
+          .regular.tint(tint.opacity(model.tintOpacity)),
+          in: shape
+        )
+    } else {
+      Color.clear
+        .glassEffect(.regular, in: shape)
+    }
+  }
+  #endif
+
+  @ViewBuilder
+  private var fallbackMaterialView: some View {
+    if model.isCapsule {
+      Capsule()
+        .fill(.ultraThinMaterial)
+        .overlay(
+          Capsule()
+            .fill(fallbackTintOverlay)
+        )
+        .overlay(
+          Capsule()
+            .strokeBorder(
+              Color.white.opacity(model.isDark ? 0.22 : 0.50),
+              lineWidth: 0.75
+            )
+        )
+    } else {
+      let shape = RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous)
+      shape
+        .fill(.ultraThinMaterial)
+        .overlay(
+          shape
+            .fill(fallbackTintOverlay)
+        )
+        .overlay(
+          shape
+            .strokeBorder(
+              Color.white.opacity(model.isDark ? 0.22 : 0.50),
+              lineWidth: 0.75
+            )
+        )
+    }
+  }
+
+  private var fallbackTintOverlay: Color {
+    if let tint = model.tintColor {
+      return tint.opacity(model.tintOpacity * 0.45)
+    }
+    return (model.isDark ? Color.black : Color.white)
+      .opacity(model.isDark ? 0.08 : 0.14)
   }
 }
 
@@ -60,24 +224,15 @@ final class NativeLiquidGlassViewFactory: NSObject, FlutterPlatformViewFactory {
   }
 }
 
-/// Native iOS Liquid Glass platform view:
-/// - iOS 26+: genuine `UIVisualEffectView(effect: UIGlassEffect(style: .regular))`
-///   with configurable `cornerRadius`, `tintColor`, `tintOpacity`, `isInteractive`,
-///   and `isCapsule`.
-/// - iOS < 26: graceful `UIBlurEffect` (`systemUltraThinMaterialDark` / `Light`)
-///   with a subtle specular rim border and tint overlay.
+/// Native iOS SwiftUI Liquid Glass platform view:
+/// - iOS 26+: genuine SwiftUI `GlassEffectContainer` + `.glassEffect(...)`
+///   hosted inside a transparent `UIHostingController`.
+/// - iOS < 26: graceful native `.ultraThinMaterial` SwiftUI fallback.
 final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
   private let containerView: PassThroughGlassContainerView
-  private let effectView: UIVisualEffectView
-  private let tintOverlayView: UIView
+  private let model: NativeLiquidGlassModel
+  private let hostingController: UIHostingController<NativeGlassSurfaceSwiftUIView>
   private let updateChannel: FlutterMethodChannel
-
-  private var cornerRadius: CGFloat = 20.0
-  private var tintColorInt: Int?
-  private var tintOpacity: CGFloat = 0.18
-  private var isInteractive: Bool = false
-  private var isDark: Bool = true
-  private var isCapsule: Bool = false
 
   init(
     frame: CGRect,
@@ -85,24 +240,24 @@ final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
     arguments args: Any?,
     messenger: FlutterBinaryMessenger
   ) {
+    let model = NativeLiquidGlassModel()
+    self.model = model
     self.containerView = PassThroughGlassContainerView(frame: frame)
-    self.effectView = UIVisualEffectView(effect: nil)
-    self.tintOverlayView = UIView(frame: .zero)
+    self.hostingController = UIHostingController(
+      rootView: NativeGlassSurfaceSwiftUIView(model: model)
+    )
     self.updateChannel = FlutterMethodChannel(
       name: "tinta/native_liquid_glass_\(viewId)",
       binaryMessenger: messenger
     )
     super.init()
 
-    effectView.isUserInteractionEnabled = false
-    effectView.clipsToBounds = true
-    effectView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    configureTransparentHostingController(hostingController)
+    hostingController.view.isUserInteractionEnabled = false
+    hostingController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    hostingController.view.frame = containerView.bounds
 
-    tintOverlayView.isUserInteractionEnabled = false
-    tintOverlayView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    effectView.contentView.addSubview(tintOverlayView)
-
-    containerView.addSubview(effectView)
+    containerView.addSubview(hostingController.view)
     applyParams(args as? [String: Any])
 
     updateChannel.setMethodCallHandler { [weak self] call, result in
@@ -121,77 +276,26 @@ final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
 
   private func applyParams(_ params: [String: Any]?) {
     if let r = params?["cornerRadius"] as? NSNumber {
-      cornerRadius = CGFloat(max(0.0, r.doubleValue))
+      model.cornerRadius = CGFloat(max(0.0, r.doubleValue))
     }
     if let rawTint = params?["tintColor"] as? NSNumber {
-      tintColorInt = rawTint.intValue
+      model.tintColor = Color(tintaArgb: rawTint.intValue)
     } else if params?.keys.contains("tintColor") == true {
-      tintColorInt = nil
+      model.tintColor = nil
     }
     if let op = params?["tintOpacity"] as? NSNumber {
-      tintOpacity = CGFloat(min(1.0, max(0.0, op.doubleValue)))
+      model.tintOpacity = min(1.0, max(0.0, op.doubleValue))
     }
     if let interactive = params?["isInteractive"] as? Bool {
-      isInteractive = interactive
+      model.isInteractive = interactive
     }
     if let dark = params?["isDark"] as? Bool {
-      isDark = dark
+      model.isDark = dark
     }
     if let capsule = params?["isCapsule"] as? Bool {
-      isCapsule = capsule
+      model.isCapsule = capsule
     }
-
-    containerView.cornerRadius = cornerRadius
-    containerView.isCapsule = isCapsule
-    containerView.overrideUserInterfaceStyle = isDark ? .dark : .light
-
-    let parsedTint = tintColorInt.map { Self.uiColor(fromArgb: $0) }
-    var appliedNativeGlass = false
-
-    #if compiler(>=6.2)
-    if #available(iOS 26.0, *) {
-      let glassEffect = UIGlassEffect(style: .regular)
-      glassEffect.isInteractive = isInteractive
-      if let tint = parsedTint {
-        glassEffect.tintColor = tint.withAlphaComponent(tintOpacity)
-      }
-      effectView.effect = glassEffect
-      effectView.layer.borderWidth = 0.5
-      effectView.layer.borderColor = UIColor.white
-        .withAlphaComponent(isDark ? 0.18 : 0.42)
-        .cgColor
-      tintOverlayView.backgroundColor = .clear
-      appliedNativeGlass = true
-    }
-    #endif
-
-    if !appliedNativeGlass {
-      let blurStyle: UIBlurEffect.Style = isDark
-          ? .systemUltraThinMaterialDark
-          : .systemUltraThinMaterialLight
-      effectView.effect = UIBlurEffect(style: blurStyle)
-      if let tint = parsedTint {
-        tintOverlayView.backgroundColor = tint.withAlphaComponent(tintOpacity * 0.45)
-      } else {
-        tintOverlayView.backgroundColor = (isDark ? UIColor.black : UIColor.white)
-          .withAlphaComponent(isDark ? 0.08 : 0.14)
-      }
-      effectView.layer.borderWidth = 0.75
-      effectView.layer.borderColor = UIColor.white
-        .withAlphaComponent(isDark ? 0.22 : 0.52)
-        .cgColor
-    }
-
-    containerView.setNeedsLayout()
-  }
-
-  private static func uiColor(fromArgb argb: Int) -> UIColor {
-    let unsigned = UInt32(bitPattern: Int32(truncatingIfNeeded: argb))
-    let a = CGFloat((unsigned >> 24) & 0xFF) / 255.0
-    let r = CGFloat((unsigned >> 16) & 0xFF) / 255.0
-    let g = CGFloat((unsigned >> 8) & 0xFF) / 255.0
-    let b = CGFloat(unsigned & 0xFF) / 255.0
-    return UIColor(red: r, green: g, blue: b, alpha: a)
+    containerView.overrideUserInterfaceStyle = model.isDark ? .dark : .light
   }
 
   deinit {

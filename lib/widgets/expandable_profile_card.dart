@@ -106,6 +106,60 @@ class ProfileTopBarAvatar extends StatelessWidget {
       ),
     );
 
+    if (isIOSPlatform) {
+      return Padding(
+        padding: EdgeInsets.only(right: isMinimalist ? 10 : 14),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              SizedBox.square(
+                dimension: avatarDiameter,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (NativeIosLiquidGlassSurface.shouldUseNativeView)
+                      Positioned.fill(
+                        child: NativeIosLiquidGlassSurface(
+                          borderRadius: BorderRadius.circular(999),
+                          isInteractive: true,
+                          isCapsule: true,
+                          isDark:
+                              Theme.of(context).brightness == Brightness.dark,
+                        ),
+                      ),
+                    Center(child: avatarCore),
+                  ],
+                ),
+              ),
+              if (prefs.christmasModeEnabled)
+                Positioned(
+                  top: -3,
+                  right: -3,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: OledTheme.christmasGreenPine,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.4),
+                      ),
+                      child: const Icon(
+                        Icons.ac_unit_rounded,
+                        size: 9,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
     if (isRealGlass) {
       return Padding(
         padding: EdgeInsets.only(right: isMinimalist ? 10 : 14),

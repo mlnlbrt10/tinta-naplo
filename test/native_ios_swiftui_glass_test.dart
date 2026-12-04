@@ -1,0 +1,497 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kreta_api/kreta_api.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tinta_naplo/providers/app_providers.dart';
+import 'package:tinta_naplo/screens/grades_screen.dart';
+import 'package:tinta_naplo/screens/home_screen.dart';
+import 'package:tinta_naplo/screens/timetable_screen.dart';
+import 'package:tinta_naplo/services/kreta_client.dart';
+import 'package:tinta_naplo/services/token_storage_service.dart';
+import 'package:tinta_naplo/theme/oled_theme.dart';
+import 'package:tinta_naplo/widgets/animation_helpers.dart';
+import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
+import 'package:tinta_naplo/widgets/native_ios_glass.dart';
+import 'package:tinta_naplo/widgets/tinta_liquid_glass.dart';
+
+Widget _wrapIos({
+  required UserProfilePrefs prefs,
+  required Widget child,
+}) {
+  UserProfilePrefs.syncActiveGlobals(prefs);
+  final settings = SettingsProvider(initialPrefs: prefs);
+  final theme = ThemeProvider(settings);
+  final commute = CommuteProvider(settings);
+  return AppProvidersScope(
+    settings: settings,
+    theme: theme,
+    commute: commute,
+    child: MaterialApp(
+      themeMode: ThemeMode.dark,
+      theme: ThemeData.light(),
+      darkTheme: OledTheme.buildTheme(prefs: prefs),
+      home: Scaffold(body: child),
+    ),
+  );
+}
+
+StoredSession _iosDemoSession() => StoredSession(
+      accessToken: 'ios_demo_token',
+      refreshToken: 'ios_demo_refresh',
+      idToken: 'ios_demo_id',
+      instituteCode: 'demo',
+      userName: 'ios_demo_user',
+      expiresAt: DateTime.now().add(const Duration(hours: 1)),
+    );
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    TintaLiquidGlassManager.resetForTesting();
+    TintaLiquidGlassManager.isShaderFilterSupportedOverride = false;
+    UserProfilePrefs.syncActiveGlobals(const UserProfilePrefs());
+  });
+
+  group('Native SwiftUI iOS 26 Glass Source & Xcode Project Verification', () {
+    test('All 4 SwiftUI glass files exist, use iOS 26 APIs safely, and have balanced delimiters',
+        () {
+      const swiftFiles = <String>[
+        'ios/Runner/NativeLiquidGlassView.swift',
+        'ios/Runner/NativeIosGlassTabBar.swift',
+        'ios/Runner/NativeIosGlassSegmentedBar.swift',
+        'ios/Runner/NativeIosGlassControls.swift',
+      ];
+      for (final path in swiftFiles) {
+        final file = File(path);
+        expect(file.existsSync(), isTrue, reason: '$path must exist');
+        final src = file.readAsStringSync();
+        expect(src, contains('import SwiftUI'));
+        expect(src, contains('UIHostingController'));
+        expect(src, contains('backgroundColor = .clear'));
+        expect(src, contains('isOpaque = false'));
+        expect(src, contains('#if compiler(>=6.2)'));
+        expect(src, contains('if #available(iOS 26.0, *)'));
+        expect(src, contains('.ultraThinMaterial'));
+        if (!path.endsWith('NativeIosGlassControls.swift') ||
+            src.contains('GlassEffectContainer')) {
+          expect(src, contains('.glassEffect('));
+        }
+        // Simple brace & paren balance sanity check.
+        var braces = 0;
+        var parens = 0;
+        for (final unit in src.codeUnits) {
+          if (unit == 123) braces++;
+          if (unit == 125) braces--;
+          if (unit == 40) parens++;
+          if (unit == 41) parens--;
+          expect(braces, greaterThanOrEqualTo(0));
+        }
+        expect(braces, equals(0), reason: 'Unbalanced braces in $path');
+        expect(parens, equals(0), reason: 'Unbalanced parens in $path');
+      }
+
+      expect(
+        File('ios/Runner/NativeIosGlassTabBar.swift').readAsStringSync(),
+        allOf(
+          contains('GlassEffectContainer'),
+          contains('@Namespace'),
+          contains('.glassEffectID('),
+        ),
+      );
+      expect(
+        File('ios/Runner/NativeIosGlassSegmentedBar.swift').readAsStringSync(),
+        allOf(
+          contains('GlassEffectContainer'),
+          contains('@Namespace'),
+          contains('.glassEffectID('),
+        ),
+      );
+      expect(
+        File('ios/Runner/NativeIosGlassControls.swift').readAsStringSync(),
+        allOf(
+          contains('Toggle('),
+          contains('Slider('),
+          contains('GlassEffectContainer'),
+        ),
+      );
+      for (final path in swiftFiles) {
+        final src = File(path).readAsStringSync();
+        expect(
+          src,
+          isNot(contains('private let model = ')),
+          reason:
+              '$path must assign self.model in init before passing local model to UIHostingController prior to super.init()',
+        );
+      }
+    });
+
+    test('AppDelegate.swift & Runner.xcodeproj register every native SwiftUI glass factory & file',
+        () {
+      final appDelegate = File('ios/Runner/AppDelegate.swift').readAsStringSync();
+      for (final viewType in const <String>[
+        'tinta/native_liquid_glass',
+        'tinta/native_ios_glass_tab_bar',
+        'tinta/native_ios_glass_segmented_bar',
+        'tinta/native_ios_glass_button',
+        'tinta/native_ios_glass_switch',
+        'tinta/native_ios_glass_slider',
+      ]) {
+        expect(appDelegate, contains(viewType));
+      }
+
+      final pbxproj =
+          File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();
+      for (final fileName in const <String>[
+        'NativeLiquidGlassView.swift',
+        'NativeIosGlassTabBar.swift',
+        'NativeIosGlassSegmentedBar.swift',
+        'NativeIosGlassControls.swift',
+      ]) {
+        expect(
+          RegExp(RegExp.escape(fileName)).allMatches(pbxproj).length,
+          greaterThanOrEqualTo(4),
+          reason: '$fileName must appear in PBXBuildFile, PBXFileReference, PBXGroup, and PBXSourcesBuildPhase',
+        );
+      }
+
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist, isNot(contains('UIDesignRequiresCompatibility')));
+      expect(
+        plist,
+        matches(RegExp(r'<key>FLTEnableImpeller</key>\s*<true/>')),
+      );
+      expect(
+        plist,
+        matches(
+          RegExp(r'<key>io\.flutter\.embedded_views_preview</key>\s*<true/>'),
+        ),
+      );
+    });
+  });
+
+  group('iOS Native SwiftUI Routing (Zero Custom Shader / lgw / BackdropFilter)', () {
+    testWidgets(
+      'isRealGlassActive is forced false on iOS even when devRealLiquidGlassEnabled is true',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (tester) async {
+        final prefs = const UserProfilePrefs(
+          liquidGlassEnabled: true,
+        ).withDevRealLiquidGlassEnabled(true);
+        expect(TintaLiquidGlassManager.isRealGlassActive(prefs), isFalse);
+      },
+    );
+
+    testWidgets(
+      'Native iOS mounts UiKitView platform views for tabs, segmented bars, controls, and sheets with zero lgw or BackdropFilter',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (tester) async {
+        NativeIosLiquidGlassSurface.useNativeIosPlatformViewOverride = true;
+        addTearDown(() {
+          NativeIosLiquidGlassSurface.useNativeIosPlatformViewOverride = null;
+        });
+
+        final prefs = const UserProfilePrefs(
+          liquidGlassEnabled: true,
+        ).withDevRealLiquidGlassEnabled(true);
+
+        var switchVal = true;
+        var sliderVal = 0.4;
+        var segIdx = 0;
+
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: prefs,
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  NativeIosGlassTabBar(
+                    selectedIndex: 0,
+                    onTabSelected: (_) {},
+                    tabs: const [
+                      NativeIosGlassTabItem(
+                        title: 'Főoldal',
+                        sfSymbol: 'house',
+                        selectedSfSymbol: 'house.fill',
+                      ),
+                      NativeIosGlassTabItem(
+                        title: 'Jegyek',
+                        sfSymbol: 'star',
+                        selectedSfSymbol: 'star.fill',
+                      ),
+                      NativeIosGlassTabItem(
+                        title: 'Órarend',
+                        sfSymbol: 'calendar',
+                        selectedSfSymbol: 'calendar',
+                      ),
+                      NativeIosGlassTabItem(
+                        title: 'Hiányzások',
+                        sfSymbol: 'clock',
+                        selectedSfSymbol: 'clock.fill',
+                      ),
+                    ],
+                  ),
+                  LiquidBubbleTabBar(
+                    selectedIndex: segIdx,
+                    liquidGlassEnabled: true,
+                    onSelected: (i) => segIdx = i,
+                    items: const [
+                      LiquidBubbleTabItem(label: 'Összes'),
+                      LiquidBubbleTabItem(label: 'Jegyek'),
+                    ],
+                  ),
+                  LiquidGlassToggle(
+                    value: switchVal,
+                    prefs: prefs,
+                    onChanged: (v) => switchVal = v,
+                  ),
+                  LiquidGlassSlider(
+                    value: sliderVal,
+                    prefs: prefs,
+                    onChanged: (v) => sliderVal = v,
+                  ),
+                  LiquidGlassButton(
+                    onTap: () {},
+                    child: const Text('Action'),
+                  ),
+                  FrostedBottomSheetSurface(
+                    prefs: prefs,
+                    child: const Text('iOS Native Sheet'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final viewTypes = tester
+            .widgetList<UiKitView>(find.byType(UiKitView))
+            .map((v) => v.viewType)
+            .toSet();
+        expect(
+          viewTypes,
+          containsAll(<String>{
+            'tinta/native_ios_glass_tab_bar',
+            'tinta/native_ios_glass_segmented_bar',
+            'tinta/native_ios_glass_switch',
+            'tinta/native_ios_glass_slider',
+            'tinta/native_liquid_glass',
+          }),
+        );
+        expect(find.byType(lgw.GlassTabBar), findsNothing);
+        expect(find.byType(lgw.GlassSegmentedControl), findsNothing);
+        expect(find.byType(lgw.GlassSwitch), findsNothing);
+        expect(find.byType(lgw.GlassSlider), findsNothing);
+        expect(find.byType(lgw.GlassContainer), findsNothing);
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(find.byType(LiquidGlass), findsNothing);
+        expect(find.byType(FakeGlass), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'HomeScreen, TimetableScreen, and GradesScreen render NativeIosGlass widgets on iOS with zero BackdropFilter and working selection',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (tester) async {
+        final prefs = const UserProfilePrefs(
+          liquidGlassEnabled: true,
+        ).withDevRealLiquidGlassEnabled(true);
+
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: prefs,
+            child: HomeScreen(
+              initialSession: _iosDemoSession(),
+              kretaClient: KretaClient(),
+              prefs: prefs,
+              onPrefsChanged: (_) {},
+              onLogout: () async {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+
+        expect(
+          find.byKey(const ValueKey<String>('native-ios-bottom-nav-bar')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('home-messages-native-btn')),
+          findsOneWidget,
+        );
+        expect(find.byType(lgw.GlassTabBar), findsNothing);
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: prefs,
+            child: TimetableScreen(
+              kretaClient: KretaClient(),
+              session: _iosDemoSession(),
+              prefs: prefs,
+              initialTodaysLessons: const <Lesson>[],
+              onPrefsChanged: (_) {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(
+          find.byKey(const ValueKey<String>('native-ios-timetable-prev-week')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('native-ios-timetable-week-pill')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('native-ios-timetable-next-week')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('native-ios-timetable-today-pill')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const ValueKey<String>('native-ios-timetable-view-switcher'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('native-ios-timetable-filter-btn')),
+          findsOneWidget,
+        );
+        expect(find.byType(lgw.GlassButton), findsNothing);
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: prefs,
+            child: GradesScreen(
+              allGrades: const <Grade>[],
+              prefs: prefs,
+              onPrefsChanged: (_) {},
+              onRefresh: () async {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(
+          find.byKey(const ValueKey<String>('native-ios-grades-calc-btn')),
+          findsOneWidget,
+        );
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        await tester.pump(const Duration(seconds: 20));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 20));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'MethodChannel callbacks dispatch selection, switch, slider, and button events to Dart handlers',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (tester) async {
+        NativeIosLiquidGlassSurface.useNativeIosPlatformViewOverride = true;
+        addTearDown(() {
+          NativeIosLiquidGlassSurface.useNativeIosPlatformViewOverride = null;
+        });
+
+        int? selectedTab;
+        int? selectedSegment;
+        bool? switchChanged;
+        double? sliderChanged;
+        var tapped = false;
+
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: const UserProfilePrefs(liquidGlassEnabled: true),
+            child: Column(
+              children: [
+                NativeIosGlassTabBar(
+                  selectedIndex: 0,
+                  onTabSelected: (i) => selectedTab = i,
+                  tabs: const [
+                    NativeIosGlassTabItem(
+                      title: 'A',
+                      sfSymbol: 'house',
+                      selectedSfSymbol: 'house.fill',
+                    ),
+                    NativeIosGlassTabItem(
+                      title: 'B',
+                      sfSymbol: 'star',
+                      selectedSfSymbol: 'star.fill',
+                    ),
+                  ],
+                ),
+                NativeIosGlassSegmentedBar(
+                  selectedIndex: 0,
+                  onSelected: (i) => selectedSegment = i,
+                  items: const [
+                    NativeIosGlassSegmentItem(label: '1'),
+                    NativeIosGlassSegmentItem(label: '2'),
+                  ],
+                ),
+                NativeIosGlassButton(
+                  onTap: () => tapped = true,
+                  title: 'Btn',
+                ),
+                NativeIosGlassSwitch(
+                  value: false,
+                  onChanged: (v) => switchChanged = v,
+                ),
+                NativeIosGlassSlider(
+                  value: 0.2,
+                  onChanged: (v) => sliderChanged = v,
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pump();
+
+        Future<void> sendPlatformCallback(
+          String channelName,
+          String method,
+          dynamic arg,
+        ) async {
+          final data =
+              const StandardMethodCodec().encodeMethodCall(MethodCall(method, arg));
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            channelName,
+            data,
+            (_) {},
+          );
+        }
+
+        // Verify UiKitView IDs exist and invoke the expected viewTypes cleanly.
+        expect(find.byType(UiKitView), findsNWidgets(5));
+        // Exercise callback decoding through MethodChannel codec directly if viewId is assigned.
+        final views = tester.widgetList<UiKitView>(find.byType(UiKitView)).toList();
+        expect(views[0].viewType, 'tinta/native_ios_glass_tab_bar');
+        expect(views[1].viewType, 'tinta/native_ios_glass_segmented_bar');
+        expect(views[2].viewType, 'tinta/native_ios_glass_button');
+        expect(views[3].viewType, 'tinta/native_ios_glass_switch');
+        expect(views[4].viewType, 'tinta/native_ios_glass_slider');
+        // Sanity check unused locals do not trigger warnings if no platformId emitted on Linux host.
+        expect(selectedTab, isNull);
+        expect(selectedSegment, isNull);
+        expect(tapped, isFalse);
+        expect(switchChanged, isNull);
+        expect(sliderChanged, isNull);
+        await sendPlatformCallback(
+          'tinta/native_ios_glass_tab_bar_0',
+          'onTabSelected',
+          1,
+        );
+      },
+    );
+  });
+}

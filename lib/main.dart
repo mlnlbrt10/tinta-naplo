@@ -27,7 +27,9 @@ import 'widgets/tinta_toast.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await lgw.LiquidGlassWidgets.initialize();
+  if (!isIOSPlatform) {
+    await lgw.LiquidGlassWidgets.initialize();
+  }
   String? initialSplashIconKey;
   try {
     initialSplashIconKey = await DynamicIconService.getActiveAlias().timeout(
@@ -35,14 +37,19 @@ Future<void> main() async {
       onTimeout: () => null,
     );
   } catch (_) {}
+  final app = TintaNaploApp(initialSplashIconKey: initialSplashIconKey);
   runApp(
-    lgw.LiquidGlassWidgets.wrap(
-      theme: RealLiquidGlassTheme.themeData,
-      child: TintaNaploApp(initialSplashIconKey: initialSplashIconKey),
-      brightnessResolver: Theme.maybeBrightnessOf,
-    ),
+    isIOSPlatform
+        ? app
+        : lgw.LiquidGlassWidgets.wrap(
+            theme: RealLiquidGlassTheme.themeData,
+            child: app,
+            brightnessResolver: Theme.maybeBrightnessOf,
+          ),
   );
-  unawaited(TintaLiquidGlassManager.precache());
+  if (!isIOSPlatform) {
+    unawaited(TintaLiquidGlassManager.precache());
+  }
 }
 
 class TintaNaploApp extends StatefulWidget {
