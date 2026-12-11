@@ -92,7 +92,7 @@ void main() {
     });
 
     test(
-        'RealLiquidGlassTheme optics are calibrated for Goldilocks clear-glass refraction without blur washout or mirroring',
+        'RealLiquidGlassTheme optics provide strong edge refraction on flagships and reduce blur overhead on balanced GPUs',
         () {
       expect(
         RealLiquidGlassTheme.resolveQuality(),
@@ -102,20 +102,38 @@ void main() {
       expect(RealLiquidGlassTheme.segmentedLensOptics.enabled, isFalse);
       expect(
         RealLiquidGlassTheme.tabMagnification,
-        inInclusiveRange(1.07, 1.11),
+        inInclusiveRange(1.10, 1.16),
       );
       expect(
         RealLiquidGlassTheme.segmentedMagnification,
-        inInclusiveRange(1.05, 1.09),
+        inInclusiveRange(1.08, 1.13),
       );
       expect(
         RealLiquidGlassTheme.indicatorPinchStrength,
-        lessThanOrEqualTo(0.24),
+        inInclusiveRange(0.26, 0.38),
       );
       expect(RealLiquidGlassTheme.buttonStretch, closeTo(0.30, 0.001));
       expect(
         RealLiquidGlassTheme.buttonInteractionScale,
         closeTo(1.05, 0.001),
+      );
+
+      // Hardware tier classifier: S24 Ultra -> high, Honor Magic 8 Lite -> balanced.
+      expect(
+        RealLiquidGlassTheme.classifyAndroidHardware(
+          socModel: 'SM8650',
+          model: 'SM-S928B',
+          manufacturer: 'samsung',
+        ),
+        equals(GlassPerformanceTier.high),
+      );
+      expect(
+        RealLiquidGlassTheme.classifyAndroidHardware(
+          socModel: 'SM6450',
+          model: 'BRP-NX1 Magic 8 Lite',
+          manufacturer: 'HONOR',
+        ),
+        equals(GlassPerformanceTier.balanced),
       );
 
       for (final brightness in Brightness.values) {
@@ -124,16 +142,16 @@ void main() {
             RealLiquidGlassTheme.indicatorSettings(brightness: brightness);
         final topControl =
             RealLiquidGlassTheme.topControlSettings(brightness: brightness);
-        expect(track.thickness, inInclusiveRange(14.5, 16.5));
-        expect(indicator.thickness, inInclusiveRange(14.5, 16.5));
-        expect(topControl.thickness, inInclusiveRange(14.5, 16.5));
-        expect(track.refractiveIndex, inInclusiveRange(1.17, 1.21));
-        expect(indicator.refractiveIndex, inInclusiveRange(1.17, 1.21));
-        expect(topControl.refractiveIndex, inInclusiveRange(1.17, 1.21));
-        expect(track.chromaticAberration, inInclusiveRange(0.32, 0.42));
-        expect(indicator.chromaticAberration, inInclusiveRange(0.32, 0.42));
-        expect(track.lightIntensity, inInclusiveRange(1.70, 1.95));
-        expect(indicator.lightIntensity, inInclusiveRange(1.70, 1.95));
+        expect(track.thickness, inInclusiveRange(20.0, 26.0));
+        expect(indicator.thickness, inInclusiveRange(20.0, 26.0));
+        expect(topControl.thickness, inInclusiveRange(20.0, 26.0));
+        expect(track.refractiveIndex, inInclusiveRange(1.30, 1.42));
+        expect(indicator.refractiveIndex, inInclusiveRange(1.30, 1.42));
+        expect(topControl.refractiveIndex, inInclusiveRange(1.30, 1.42));
+        expect(track.chromaticAberration, inInclusiveRange(0.40, 0.56));
+        expect(indicator.chromaticAberration, inInclusiveRange(0.40, 0.56));
+        expect(track.lightIntensity, inInclusiveRange(1.75, 2.00));
+        expect(indicator.lightIntensity, inInclusiveRange(1.75, 2.00));
         expect(
           track.lightAngle,
           closeTo(RealLiquidGlassTheme.specularLightAngle, 0.001),
@@ -143,9 +161,9 @@ void main() {
         expect(track.blur, inInclusiveRange(0.5, 1.0));
         expect(topControl.blur, inInclusiveRange(0.5, 1.0));
         expect(indicator.blur, equals(0.0));
-        expect(track.rimLight, greaterThanOrEqualTo(0.54));
-        expect(track.ambientRim, greaterThanOrEqualTo(0.32));
-        expect(indicator.ambientRim, greaterThanOrEqualTo(0.36));
+        expect(track.rimLight, greaterThanOrEqualTo(0.60));
+        expect(track.ambientRim, greaterThanOrEqualTo(0.36));
+        expect(indicator.ambientRim, greaterThanOrEqualTo(0.38));
 
         // Crystal-clear dark glass tint with visible capsule fill on top controls.
         if (brightness == Brightness.dark) {
@@ -165,6 +183,22 @@ void main() {
         expect(resting.toARGB32() & 0x00FFFFFF, isNot(equals(0x000000)));
         expect(indicator.glassColor.a, greaterThan(0.04));
       }
+
+      // Balanced GPU tier drops multi-tap blur & uses single-pass standard shader.
+      RealLiquidGlassTheme.setPerformanceTierForTesting(
+        GlassPerformanceTier.balanced,
+      );
+      expect(
+        RealLiquidGlassTheme.resolveQuality(),
+        equals(lgw.GlassQuality.standard),
+      );
+      expect(RealLiquidGlassTheme.resolveInnerBlur(), equals(0.0));
+      expect(RealLiquidGlassTheme.resolveEnableBlend(), isFalse);
+      expect(
+        RealLiquidGlassTheme.trackSettings(brightness: Brightness.dark).blur,
+        equals(0.0),
+      );
+      RealLiquidGlassTheme.resetPerformanceTierForTesting();
     });
   });
 
@@ -333,7 +367,7 @@ void main() {
           expect(seg.backgroundColor, equals(Colors.transparent));
           expect(seg.quality, equals(lgw.GlassQuality.premium));
           expect(seg.useOwnLayer, isFalse);
-          expect(seg.settings?.thickness, inInclusiveRange(14.5, 16.5));
+          expect(seg.settings?.thickness, inInclusiveRange(20.0, 26.0));
           expect(seg.settings?.blur, inInclusiveRange(0.5, 1.0));
         }
         expect(
@@ -387,8 +421,8 @@ void main() {
         expect(bar.enableBlend, isTrue);
         expect(bar.innerBlur, inInclusiveRange(0.5, 1.0));
         expect(bar.settings, isNotNull);
-        expect(bar.settings!.thickness, inInclusiveRange(14.5, 16.5));
-        expect(bar.settings!.refractiveIndex, inInclusiveRange(1.17, 1.21));
+        expect(bar.settings!.thickness, inInclusiveRange(20.0, 26.0));
+        expect(bar.settings!.refractiveIndex, inInclusiveRange(1.30, 1.42));
         expect(bar.settings!.blur, inInclusiveRange(0.5, 1.0));
         expect(bar.settings!.glassColor.a, greaterThan(0.05));
         expect(
@@ -437,7 +471,7 @@ void main() {
           final btn = tester.widget<lgw.GlassButton>(
             find.byKey(ValueKey<String>(ovalKey)),
           );
-          expect(btn.useOwnLayer, isTrue);
+          expect(btn.useOwnLayer, isFalse);
           expect(btn.quality, equals(lgw.GlassQuality.premium));
           expect(btn.shape, isA<lgw.LiquidOval>());
           expect(btn.settings!.glassColor.a, inInclusiveRange(0.075, 0.09));
@@ -449,23 +483,35 @@ void main() {
           final btn = tester.widget<lgw.GlassButton>(
             find.byKey(ValueKey<String>(pillKey)),
           );
-          expect(btn.useOwnLayer, isTrue);
+          expect(btn.useOwnLayer, isFalse);
           expect(btn.quality, equals(lgw.GlassQuality.premium));
           expect(btn.shape, isA<lgw.LiquidRoundedSuperellipse>());
         }
         final viewTrack = tester.widget<lgw.GlassContainer>(
           find.byKey(const ValueKey<String>('real-glass-timetable-view-track')),
         );
-        expect(viewTrack.useOwnLayer, isTrue);
+        expect(viewTrack.useOwnLayer, isFalse);
         expect(viewTrack.quality, equals(lgw.GlassQuality.premium));
         final viewDroplet = tester.widget<lgw.GlassContainer>(
           find.byKey(
             const ValueKey<String>('real-glass-timetable-view-droplet'),
           ),
         );
-        expect(viewDroplet.useOwnLayer, isTrue);
+        expect(viewDroplet.useOwnLayer, isFalse);
         expect(viewDroplet.quality, equals(lgw.GlassQuality.premium));
         expect(viewDroplet.shape, isA<lgw.LiquidOval>());
+        expect(
+          find.byKey(const ValueKey<String>('timetable-header-scope')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('timetable-weekday-selector-bar')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('timetable-day-pager-boundary')),
+          findsOneWidget,
+        );
         expect(
           find.byKey(const ValueKey<String>('real-glass-inline-capsule-bar')),
           findsOneWidget,
@@ -524,12 +570,12 @@ void main() {
         expect(glassBar.quality, equals(lgw.GlassQuality.premium));
         expect(glassBar.backgroundQuality, equals(lgw.GlassQuality.premium));
         expect(glassBar.enableBlend, isTrue);
-        expect(glassBar.settings?.thickness, inInclusiveRange(14.5, 16.5));
-        expect(glassBar.settings?.refractiveIndex, inInclusiveRange(1.17, 1.21));
+        expect(glassBar.settings?.thickness, inInclusiveRange(20.0, 26.0));
+        expect(glassBar.settings?.refractiveIndex, inInclusiveRange(1.30, 1.42));
         expect(glassBar.settings?.blur, inInclusiveRange(0.5, 1.0));
-        expect(glassBar.magnification, inInclusiveRange(1.07, 1.11));
+        expect(glassBar.magnification, inInclusiveRange(1.10, 1.16));
         expect(glassBar.innerBlur, inInclusiveRange(0.5, 1.0));
-        expect(glassBar.indicatorPinchStrength, lessThanOrEqualTo(0.24));
+        expect(glassBar.indicatorPinchStrength, inInclusiveRange(0.26, 0.38));
 
         final pageViewFinder =
             find.byKey(const ValueKey<String>('main-tabs-pageview'));

@@ -2,6 +2,27 @@ import Flutter
 import SwiftUI
 import UIKit
 
+/// Interactive container view keeping its hosted SwiftUI view strictly sized
+/// to Flutter's assigned `UiKitView` bounds on every layout pass.
+private final class InteractiveControlHostingContainerView: UIView {
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    backgroundColor = .clear
+    isOpaque = false
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    for subview in subviews {
+      subview.frame = bounds
+    }
+  }
+}
+
 // MARK: - Native SwiftUI Liquid Glass Button
 
 private final class NativeIosGlassButtonModel: ObservableObject {
@@ -48,32 +69,50 @@ private struct NativeIosGlassButtonSwiftUIView: View {
 
   @ViewBuilder
   private var buttonContent: some View {
+    // Explicit ZStack so SF Symbol icons & text always render strictly ABOVE
+    // the .glassEffect(...) surface with guaranteed visible foregroundStyle.
+    ZStack {
+      glassBackground
+        .zIndex(0)
+      rawButton
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .zIndex(1)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  @ViewBuilder
+  private var glassBackground: some View {
     #if compiler(>=6.2)
     if #available(iOS 26.0, *) {
       GlassEffectContainer {
         switch model.shapeKind {
         case "circle":
-          rawButton
+          Circle()
+            .fill(Color.clear)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .glassEffect(buttonGlass, in: Circle())
         case "roundedRect":
-          rawButton
+          RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous)
+            .fill(Color.clear)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .glassEffect(
               buttonGlass,
               in: RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous)
             )
         default:
-          rawButton
+          Capsule()
+            .fill(Color.clear)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .glassEffect(buttonGlass, in: Capsule())
         }
       }
+      .allowsHitTesting(false)
     } else {
-      fallbackButton
+      fallbackGlassBackground
     }
     #else
-    fallbackButton
+    fallbackGlassBackground
     #endif
   }
 
@@ -95,16 +134,22 @@ private struct NativeIosGlassButtonSwiftUIView: View {
       HStack(spacing: 5) {
         if let symbol = model.sfSymbol, !symbol.isEmpty {
           Image(systemName: symbol)
+            .renderingMode(.template)
+            .symbolRenderingMode(.monochrome)
             .font(.system(size: model.iconSize, weight: .semibold))
+            .foregroundStyle(model.foregroundColor)
+            .opacity(1.0)
         }
         if !model.title.isEmpty {
           Text(model.title)
             .font(.system(size: model.fontSize, weight: .bold))
             .lineLimit(1)
             .minimumScaleFactor(0.72)
+            .foregroundStyle(model.foregroundColor)
+            .opacity(1.0)
         }
       }
-      .foregroundStyle(model.foregroundColor)
+      .padding(.horizontal, model.shapeKind == "circle" ? 0 : 8)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .contentShape(Rectangle())
     }
@@ -112,36 +157,39 @@ private struct NativeIosGlassButtonSwiftUIView: View {
   }
 
   @ViewBuilder
-  private var fallbackButton: some View {
+  private var fallbackGlassBackground: some View {
     switch model.shapeKind {
     case "circle":
-      rawButton
-        .background(.ultraThinMaterial, in: Circle())
+      Circle()
+        .fill(.ultraThinMaterial)
         .overlay(
           Circle().strokeBorder(
             Color.white.opacity(model.isDark ? 0.22 : 0.45),
             lineWidth: 0.75
           )
         )
+        .allowsHitTesting(false)
     case "roundedRect":
       let shape = RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous)
-      rawButton
-        .background(.ultraThinMaterial, in: shape)
+      shape
+        .fill(.ultraThinMaterial)
         .overlay(
           shape.strokeBorder(
             Color.white.opacity(model.isDark ? 0.22 : 0.45),
             lineWidth: 0.75
           )
         )
+        .allowsHitTesting(false)
     default:
-      rawButton
-        .background(.ultraThinMaterial, in: Capsule())
+      Capsule()
+        .fill(.ultraThinMaterial)
         .overlay(
           Capsule().strokeBorder(
             Color.white.opacity(model.isDark ? 0.22 : 0.45),
             lineWidth: 0.75
           )
         )
+        .allowsHitTesting(false)
     }
   }
 }
@@ -191,7 +239,7 @@ final class NativeIosGlassButtonPlatformView: NSObject, FlutterPlatformView {
     let model = NativeIosGlassButtonModel()
     self.channel = channel
     self.model = model
-    self.containerView = UIView(frame: frame)
+    self.containerView = InteractiveControlHostingContainerView(frame: frame)
     self.hostingController = UIHostingController(
       rootView: NativeIosGlassButtonSwiftUIView(
         model: model,
@@ -259,6 +307,8 @@ final class NativeIosGlassButtonPlatformView: NSObject, FlutterPlatformView {
       model.iconSize = CGFloat(max(10.0, iconSize.doubleValue))
     }
     containerView.overrideUserInterfaceStyle = model.isDark ? .dark : .light
+    containerView.setNeedsLayout()
+    hostingController.view.setNeedsLayout()
   }
 
   deinit {
@@ -345,7 +395,7 @@ final class NativeIosGlassSwitchPlatformView: NSObject, FlutterPlatformView {
     let model = NativeIosGlassSwitchModel()
     self.channel = channel
     self.model = model
-    self.containerView = UIView(frame: frame)
+    self.containerView = InteractiveControlHostingContainerView(frame: frame)
     self.hostingController = UIHostingController(
       rootView: NativeIosGlassSwitchSwiftUIView(
         model: model,
@@ -393,6 +443,8 @@ final class NativeIosGlassSwitchPlatformView: NSObject, FlutterPlatformView {
       model.isDark = dark
     }
     containerView.overrideUserInterfaceStyle = model.isDark ? .dark : .light
+    containerView.setNeedsLayout()
+    hostingController.view.setNeedsLayout()
   }
 
   deinit {
@@ -507,7 +559,7 @@ final class NativeIosGlassSliderPlatformView: NSObject, FlutterPlatformView {
     let model = NativeIosGlassSliderModel()
     self.channel = channel
     self.model = model
-    self.containerView = UIView(frame: frame)
+    self.containerView = InteractiveControlHostingContainerView(frame: frame)
     self.hostingController = UIHostingController(
       rootView: NativeIosGlassSliderSwiftUIView(
         model: model,
@@ -569,6 +621,8 @@ final class NativeIosGlassSliderPlatformView: NSObject, FlutterPlatformView {
       model.isDark = dark
     }
     containerView.overrideUserInterfaceStyle = model.isDark ? .dark : .light
+    containerView.setNeedsLayout()
+    hostingController.view.setNeedsLayout()
   }
 
   deinit {

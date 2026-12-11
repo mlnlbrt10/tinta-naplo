@@ -100,6 +100,9 @@ void main() {
           contains('GlassEffectContainer'),
           contains('@Namespace'),
           contains('.glassEffectID('),
+          contains('.zIndex(0)'),
+          contains('.zIndex(2)'),
+          contains('.foregroundStyle('),
         ),
       );
       expect(
@@ -108,6 +111,9 @@ void main() {
           contains('GlassEffectContainer'),
           contains('@Namespace'),
           contains('.glassEffectID('),
+          contains('.zIndex(0)'),
+          contains('.zIndex(2)'),
+          contains('.foregroundStyle('),
         ),
       );
       expect(

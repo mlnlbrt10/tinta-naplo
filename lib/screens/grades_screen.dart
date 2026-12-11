@@ -21,6 +21,7 @@ import '../widgets/edge_fade_horizontal_scroll.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/grade_charts.dart';
+import '../widgets/grade_streak_widgets.dart';
 import '../widgets/native_ios_glass.dart';
 import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
@@ -1108,6 +1109,8 @@ class SubjectGradeSummary {
 /// badges, and opens [SubjectGradesDetailScreen].
 class GradesScreen extends StatefulWidget {
   final List<Grade> allGrades;
+  final List<Omission> omissions;
+  final String? accountKey;
   final UserProfilePrefs prefs;
   final ValueChanged<UserProfilePrefs> onPrefsChanged;
   final Future<void> Function() onRefresh;
@@ -1117,6 +1120,8 @@ class GradesScreen extends StatefulWidget {
   const GradesScreen({
     super.key,
     required this.allGrades,
+    this.omissions = const <Omission>[],
+    this.accountKey,
     required this.prefs,
     required this.onPrefsChanged,
     required this.onRefresh,
@@ -1588,22 +1593,42 @@ class _GradesScreenState extends State<GradesScreen>
                         padding: EdgeInsets.symmetric(
                           horizontal: min.horizontalPagePadding,
                         ),
-                        child: TactileBounce(
-                          pressedScale: 0.98,
-                          onTap: () => _openScholarshipAndBreakdownModal(
-                            subjects,
-                            _overallGhostGrades.isNotEmpty
-                                ? simulatedOverallAvg
-                                : baseOverallAvg,
-                          ),
-                          child: _buildCumulativeAverageCard(
-                            theme,
-                            scheme,
-                            baseAverage: baseOverallAvg,
-                            simulatedAverage: simulatedOverallAvg,
-                            subjectCount: subjects.length,
-                            gradeCount: numericGradeCount,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TactileBounce(
+                              pressedScale: 0.98,
+                              onTap: () => _openScholarshipAndBreakdownModal(
+                                subjects,
+                                _overallGhostGrades.isNotEmpty
+                                    ? simulatedOverallAvg
+                                    : baseOverallAvg,
+                              ),
+                              child: _buildCumulativeAverageCard(
+                                theme,
+                                scheme,
+                                baseAverage: baseOverallAvg,
+                                simulatedAverage: simulatedOverallAvg,
+                                subjectCount: subjects.length,
+                                gradeCount: numericGradeCount,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: GradeStreakHeaderPill(
+                                allGrades: widget.allGrades,
+                                omissions: widget.omissions,
+                                accountKey: widget.accountKey ??
+                                    AppProvidersScope.maybeOf(context)
+                                        ?.settings
+                                        .activeAccountKey ??
+                                    'default',
+                                prefs: widget.prefs,
+                                compact: min.enabled,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       0,

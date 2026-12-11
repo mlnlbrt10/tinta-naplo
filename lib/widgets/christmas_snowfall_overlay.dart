@@ -712,7 +712,10 @@ class _ChristmasAndBackgroundOverlayState
     );
 
     final backdropWidget = showBackdrop
-        ? _buildBackdropLayers(context, activePrefs, bgPreset, theme)
+        ? RepaintBoundary(
+            key: const ValueKey<String>('static-backdrop-repaint-boundary'),
+            child: _buildBackdropLayers(context, activePrefs, bgPreset, theme),
+          )
         : null;
 
     return ChristmasSnowOverlay(
@@ -802,41 +805,60 @@ class VerticalScrollEdgeFades extends StatefulWidget {
 }
 
 class _VerticalScrollEdgeFadesState extends State<VerticalScrollEdgeFades> {
-  final ValueNotifier<double> _scrollOffset = ValueNotifier<double>(0.0);
+  final ValueNotifier<double> _topFactorNotifier = ValueNotifier<double>(0.0);
 
   @override
   void dispose() {
-    _scrollOffset.dispose();
+    _topFactorNotifier.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final totalTopHeight = widget.topHeaderHeight + widget.topFeatherHeight;
+    final hasAnyFade = totalTopHeight > 0.0 || widget.bottomFadeHeight > 0.0;
+    final isolatedChild = RepaintBoundary(child: widget.child);
+    if (!hasAnyFade) {
+      return isolatedChild;
+    }
     final hasAmbient = widget.prefs != null &&
         ChristmasAndBackgroundOverlay.hasAmbientBackdrop(
           context,
           widget.prefs!,
         );
     final fadeColor = Theme.of(context).scaffoldBackgroundColor;
-    final totalTopHeight = widget.topHeaderHeight + widget.topFeatherHeight;
 
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
-        if (notification.metrics.axis == Axis.vertical) {
-          final next = notification.metrics.pixels.clamp(0.0, 120.0);
-          if ((_scrollOffset.value - next).abs() > 0.5) {
-            _scrollOffset.value = next;
+        if (widget.scrollDrivenTopFeather &&
+            totalTopHeight > 0.0 &&
+            notification.metrics.axis == Axis.vertical) {
+          final nextFactor = (notification.metrics.pixels / 18.0).clamp(0.0, 1.0);
+          final prev = _topFactorNotifier.value;
+          final snappedEdge =
+              (nextFactor <= 0.001 && prev > 0.0) ||
+              (nextFactor >= 0.999 && prev < 1.0);
+          if (snappedEdge || (prev - nextFactor).abs() > 0.04) {
+            _topFactorNotifier.value = nextFactor <= 0.001
+                ? 0.0
+                : (nextFactor >= 0.999 ? 1.0 : nextFactor);
           }
         }
         return false;
       },
       child: ValueListenableBuilder<double>(
-        valueListenable: _scrollOffset,
-        child: widget.child,
-        builder: (context, offset, child) {
-          final topFactor = widget.scrollDrivenTopFeather
-              ? (offset / 18.0).clamp(0.0, 1.0)
-              : 1.0;
+        valueListenable: _topFactorNotifier,
+        child: isolatedChild,
+        builder: (context, scrolledTopFactor, child) {
+          final topFactor =
+              widget.scrollDrivenTopFeather ? scrolledTopFactor : 1.0;
+
+          // Skip expensive full-screen ShaderMask saveLayer when neither top
+          // nor bottom edge fade is active (zero GPU overhead at rest or when
+          // Real Liquid Glass disables bottom fade).
+          if (topFactor <= 0.001 && widget.bottomFadeHeight <= 0.001) {
+            return child!;
+          }
 
           if (hasAmbient) {
             return ShaderMask(

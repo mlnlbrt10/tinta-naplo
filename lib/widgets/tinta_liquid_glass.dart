@@ -176,19 +176,24 @@ class LiquidGlassTuning {
     bool isDroplet = false,
   }) {
     final isDark = brightness == Brightness.dark;
+    final balancedGpu = RealLiquidGlassTheme.isBalancedGpuTier;
     final double refH =
-        (refractionHeightOverride ?? refraction).clamp(0.0, maxRefraction);
+        (refractionHeightOverride ?? (refraction * 1.15)).clamp(0.0, 34.0);
     final double refAmount = (refractionAmountOverride ??
-            (refraction * (isDroplet ? 2.6 : 2.2)))
-        .clamp(0.0, 72.0);
-    final double effDispersion = (dispersionOverride ?? chromaticAberration)
+            (refraction * (isDroplet ? 3.2 : 2.75)))
+        .clamp(0.0, 88.0);
+    final double effDispersion = (dispersionOverride ??
+            (chromaticAberration * 1.35))
         .clamp(minChromaticAberration, maxChromaticAberration);
     final double rawFrost = frostOverride != null
         ? (frostOverride * blurScale)
         : blur;
-    final double effFrost = isDroplet
-        ? rawFrost.clamp(0.0, 2.2)
-        : rawFrost.clamp(minBlur, maxBlur);
+    final double maxBalancedFrost = isDroplet ? 0.0 : 3.0;
+    final double effFrost = balancedGpu
+        ? rawFrost.clamp(0.0, maxBalancedFrost)
+        : (isDroplet
+            ? rawFrost.clamp(0.0, 2.2)
+            : rawFrost.clamp(minBlur, maxBlur));
     final double effHighlight =
         (highlightOverride ?? lightIntensity).clamp(0.0, 1.0);
 
@@ -199,8 +204,8 @@ class LiquidGlassTuning {
       frost: effFrost,
       dispersion: effDispersion,
       highlight: effHighlight,
-      contourStrength: isDark ? 0.78 : 0.50,
-      contourDirectionality: isDark ? 0.94 : 0.80,
+      contourStrength: isDark ? 0.82 : 0.54,
+      contourDirectionality: isDark ? 0.96 : 0.82,
       bevelShadowStrength: isDroplet ? 0.025 : 0.044,
       tintAmount: isDroplet ? 0.0 : (isDark ? 0.08 : 0.14),
     );
@@ -239,6 +244,19 @@ class TintaLiquidGlassManager {
   /// Bumped whenever live tuning sliders change so glass layers update immediately.
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
+  /// Tracks whether the app is actively resumed in the foreground (`true`) or
+  /// transitioning through `inactive` / `hidden` / `paused` / `detached`
+  /// (`false`) so heavy shaders, snow tickers, and backdrop repaints pause
+  /// immediately for smooth 120fps Android app-exit animations.
+  static final ValueNotifier<bool> appForeground = ValueNotifier<bool>(true);
+
+  static bool get isAppForeground => appForeground.value;
+
+  static void setAppForeground(bool isForeground) {
+    if (appForeground.value == isForeground) return;
+    appForeground.value = isForeground;
+  }
+
   static bool get isShaderSupported =>
       isShaderFilterSupportedOverride ?? ui.ImageFilter.isShaderFilterSupported;
 
@@ -247,7 +265,9 @@ class TintaLiquidGlassManager {
   static void syncTuning(LiquidGlassTuning tuning) {
     if (_activeTuning == tuning) return;
     _activeTuning = tuning;
-    revision.value++;
+    if (appForeground.value) {
+      revision.value++;
+    }
   }
 
   static void syncTuningFromPrefs([UserProfilePrefs? prefs]) {
@@ -256,7 +276,9 @@ class TintaLiquidGlassManager {
     final parsed = LiquidGlassTuning.fromJson(map);
     if (_activeTuning != parsed) {
       _activeTuning = parsed;
-      revision.value++;
+      if (appForeground.value) {
+        revision.value++;
+      }
     }
   }
 
@@ -288,6 +310,8 @@ class TintaLiquidGlassManager {
     _precached = false;
     _activeTuning = LiquidGlassTuning.defaults;
     isShaderFilterSupportedOverride = null;
+    appForeground.value = true;
+    RealLiquidGlassTheme.resetPerformanceTierForTesting();
   }
 }
 
@@ -299,13 +323,15 @@ ui.ImageFilter buildOpticalGlassImageFilter({
   double zoomFactor = 1.032,
   Offset? focalCenter,
 }) {
-  final sigma = blurSigma.clamp(0.0, 28.0);
+  final balancedGpu = RealLiquidGlassTheme.isBalancedGpuTier;
+  final maxSigma = balancedGpu ? 7.0 : 28.0;
+  final sigma = blurSigma.clamp(0.0, maxSigma);
   final blur = ui.ImageFilter.blur(
     sigmaX: sigma,
     sigmaY: sigma,
     tileMode: ui.TileMode.mirror,
   );
-  if (sigma <= 0.25 || zoomFactor <= 1.001 || focalCenter == null) {
+  if (balancedGpu || sigma <= 0.25 || zoomFactor <= 1.001 || focalCenter == null) {
     return blur;
   }
   final z = zoomFactor.clamp(1.0, 1.08);

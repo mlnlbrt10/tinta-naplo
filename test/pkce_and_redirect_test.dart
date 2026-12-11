@@ -18,7 +18,7 @@ class _InMemoryTokenStorage extends TokenStorageService {
   StoredSession? savedSession;
 
   @override
-  Future<void> saveSession(StoredSession session) async {
+  Future<void> saveSession(StoredSession session, {bool notify = true}) async {
     savedSession = session;
   }
 

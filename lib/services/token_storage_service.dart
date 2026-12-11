@@ -877,7 +877,8 @@ class UserProfilePrefs {
     }
     final nextExtras = Map<String, dynamic>.from(extras)
       ..['accountNicknames'] = nextMap
-      ..['accountProfileMigrated'] = true;
+      ..['accountProfileMigrated'] = true
+      ..['_scopedAccountKey'] = key;
     return copyWith(
       nickname: clean.isEmpty ? null : clean,
       clearNickname: clean.isEmpty,
@@ -899,7 +900,8 @@ class UserProfilePrefs {
     }
     final nextExtras = Map<String, dynamic>.from(extras)
       ..['accountPhotoPaths'] = nextMap
-      ..['accountProfileMigrated'] = true;
+      ..['accountProfileMigrated'] = true
+      ..['_scopedAccountKey'] = key;
     return copyWith(
       customPhotoPath: clean.isEmpty ? null : clean,
       clearCustomPhoto: clean.isEmpty,
@@ -933,7 +935,8 @@ class UserProfilePrefs {
     final nextExtras = Map<String, dynamic>.from(extras)
       ..['accountNicknames'] = nextNickMap
       ..['accountPhotoPaths'] = nextPhotoMap
-      ..['accountProfileMigrated'] = true;
+      ..['accountProfileMigrated'] = true
+      ..['_scopedAccountKey'] = key;
     return copyWith(
       nickname: scopedNick,
       clearNickname: scopedNick == null || scopedNick.isEmpty,
@@ -944,12 +947,36 @@ class UserProfilePrefs {
   }
 
   /// Keeps the active account's profile bucket synchronized when callers
-  /// mutate top-level [nickname] or [customPhotoPath] via `copyWith`.
+  /// mutate top-level [nickname] or [customPhotoPath] via `copyWith`, while
+  /// preventing stale snapshots from an outgoing account from overwriting the
+  /// newly active account's nickname or avatar during rapid switches.
   UserProfilePrefs syncActiveAccountProfileBucket(
     String? accountKey, {
     UserProfilePrefs? previous,
   }) {
     final key = _normalizeAccountBucketKey(accountKey);
+    final taggedKey = extras['_scopedAccountKey']?.toString().trim() ?? '';
+    if (taggedKey.isNotEmpty && taggedKey != key && previous != null) {
+      final preservedNickMap =
+          Map<String, String>.from(previous.accountNicknames);
+      final preservedPhotoMap =
+          Map<String, String>.from(previous.accountPhotoPaths);
+      final scopedNick = preservedNickMap[key];
+      final scopedPhoto = preservedPhotoMap[key];
+      final nextExtras = Map<String, dynamic>.from(extras)
+        ..['accountNicknames'] = preservedNickMap
+        ..['accountPhotoPaths'] = preservedPhotoMap
+        ..['accountProfileMigrated'] = true
+        ..['_scopedAccountKey'] = key;
+      return copyWith(
+        nickname: scopedNick,
+        clearNickname: scopedNick == null || scopedNick.isEmpty,
+        customPhotoPath: scopedPhoto,
+        clearCustomPhoto: scopedPhoto == null || scopedPhoto.isEmpty,
+        extras: nextExtras,
+      );
+    }
+
     final nextNickMap = Map<String, String>.from(accountNicknames);
     final nextPhotoMap = Map<String, String>.from(accountPhotoPaths);
     final prevNick = previous?.nickname?.trim() ?? '';
@@ -958,7 +985,10 @@ class UserProfilePrefs {
     final currPhoto = customPhotoPath?.trim() ?? '';
     final nickChanged = previous == null || currNick != prevNick;
     final photoChanged = previous == null || currPhoto != prevPhoto;
-    if (!nickChanged && !photoChanged && _hasMigratedAccountProfiles) {
+    if (!nickChanged &&
+        !photoChanged &&
+        _hasMigratedAccountProfiles &&
+        taggedKey == key) {
       return this;
     }
     if (nickChanged) {
@@ -978,7 +1008,8 @@ class UserProfilePrefs {
     final nextExtras = Map<String, dynamic>.from(extras)
       ..['accountNicknames'] = nextNickMap
       ..['accountPhotoPaths'] = nextPhotoMap
-      ..['accountProfileMigrated'] = true;
+      ..['accountProfileMigrated'] = true
+      ..['_scopedAccountKey'] = key;
     return copyWith(extras: nextExtras);
   }
 
@@ -987,6 +1018,25 @@ class UserProfilePrefs {
 
   UserProfilePrefs withFunGreetings(bool enabled) =>
       withExtra('funGreetingsEnabled', enabled);
+
+  /// Customizable afternoon homework due-date reminder toggle (enabled by default).
+  bool get homeworkReminderEnabled =>
+      extras['homeworkReminderEnabled'] != false;
+
+  /// Hours after the student's last class ends to fire tomorrow's homework
+  /// reminder (default: 2h, configurable 1h–4h).
+  int get homeworkReminderHoursAfterSchool {
+    final raw = extras['homeworkReminderHoursAfterSchool'];
+    if (raw is num) return raw.toInt().clamp(1, 6);
+    if (raw is String) return (int.tryParse(raw) ?? 2).clamp(1, 6);
+    return 2;
+  }
+
+  UserProfilePrefs withHomeworkReminderEnabled(bool enabled) =>
+      withExtra('homeworkReminderEnabled', enabled);
+
+  UserProfilePrefs withHomeworkReminderHoursAfterSchool(int hours) =>
+      withExtra('homeworkReminderHoursAfterSchool', hours.clamp(1, 6));
 
   /// Whether the user has explicitly toggled Christmas Mode on or off.
   /// When `false`, December seasonal auto-enable may activate Christmas Mode
@@ -2331,9 +2381,14 @@ class TokenStorageService {
     }
   }
 
-  Future<void> saveSession(StoredSession session) async {
+  Future<void> saveSession(
+    StoredSession session, {
+    bool notify = true,
+  }) async {
     _lastRefreshedSession = session;
-    sessionNotifier.value = session;
+    if (notify) {
+      sessionNotifier.value = session;
+    }
     clearReauthRequired();
     await _saveSessionBackupToSharedPrefs(session);
     await setPreviousLoginMarker(true);
@@ -3603,17 +3658,30 @@ class TokenStorageService {
     return accounts;
   }
 
+  /// Monotonically increasing generation token incremented on every account
+  /// switch so stale async responses from rapid consecutive switches are
+  /// cleanly discarded.
+  static int _accountSwitchGeneration = 0;
+
+  static int get accountSwitchGeneration => _accountSwitchGeneration;
+
   /// Switches the active KRÉTA session to [accountKey], flushing any rotated
   /// outgoing tokens into saved accounts, isolating caches, and updating active
   /// storage so background sync & Wear sync track the switch cleanly.
-  Future<StoredSession?> switchActiveAccount(String accountKey) async {
+  Future<StoredSession?> switchActiveAccount(
+    String accountKey, {
+    bool notifySession = true,
+  }) async {
+    final gen = ++_accountSwitchGeneration;
     // Flush the outgoing account's newest rotated tokens before switching away.
     final outgoing = _lastRefreshedSession ?? sessionNotifier.value;
     if (outgoing != null && accountKeyForSession(outgoing) != accountKey) {
       await _syncSessionIntoSavedAccounts(outgoing);
+      if (gen != _accountSwitchGeneration) return null;
     }
 
     final accounts = await loadSavedAccounts();
+    if (gen != _accountSwitchGeneration) return null;
     final match = accounts.cast<SavedKretaAccount?>().firstWhere(
           (a) => a?.accountKey == accountKey,
           orElse: () => null,
@@ -3624,9 +3692,12 @@ class TokenStorageService {
     clearReauthRequired();
     try {
       final sp = await SharedPreferences.getInstance();
+      if (gen != _accountSwitchGeneration) return null;
       await sp.setString(_keyActiveAccountKey, accountKey);
     } catch (_) {}
-    await saveSession(match.session);
+    if (gen != _accountSwitchGeneration) return null;
+    await saveSession(match.session, notify: notifySession);
+    if (gen != _accountSwitchGeneration) return null;
     return match.session;
   }
 

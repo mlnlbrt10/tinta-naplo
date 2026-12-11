@@ -188,11 +188,32 @@
         </receiver>
 
         <receiver
+            android:name=".HomeworkWidgetProvider"
+            android:exported="true"
+            android:label="@string/tinta_widget_homework_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/tinta_widget_homework_info" />
+        </receiver>
+
+        <receiver
             android:name=".TintaLiveTickReceiver"
             android:enabled="true"
             android:exported="false">
             <intent-filter>
                 <action android:name="hu.mlnlbrt.tintanaplo.ACTION_TINTA_LIVE_UPDATE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".HomeworkReminderReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="hu.mlnlbrt.tintanaplo.ACTION_FIRE_HOMEWORK_REMINDER" />
             </intent-filter>
         </receiver>
 

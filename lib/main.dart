@@ -49,6 +49,7 @@ Future<void> main() async {
   );
   if (!isIOSPlatform) {
     unawaited(TintaLiquidGlassManager.precache());
+    unawaited(RealLiquidGlassTheme.detectHardwareTier());
   }
 }
 
@@ -107,6 +108,9 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   bool _isLoginWebViewOpen = false;
   bool _isHandlingWatchAuth = false;
   bool _pendingWatchAuthDuringRestore = false;
+  int _accountSwitchGeneration = 0;
+  bool _isSwitchingAccount = false;
+  int _activeMainTabIndex = 0;
   DateTime? _lastWatchSyncFeedbackAt;
   Brightness? _lastAppliedOverlayBrightness;
 
@@ -165,6 +169,17 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    // Immediately pause all snow/backdrop/shader tickers on inactive/paused so
+    // Android's system app-exit transition stays locked at 120fps with zero
+    // synchronous disk I/O or GPU contention.
+    TintaLiquidGlassManager.setAppForeground(
+      state == AppLifecycleState.resumed,
+    );
+  }
+
+  @override
   void didChangePlatformBrightness() {
     super.didChangePlatformBrightness();
     if (mounted && isIOSPlatform) {
@@ -198,7 +213,7 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   }
 
   void _onGlobalSessionChanged() {
-    if (!mounted || _prefs.demoModeEnabled) return;
+    if (!mounted || _prefs.demoModeEnabled || _isSwitchingAccount) return;
     final next = TokenStorageService.sessionNotifier.value;
     if (next != null &&
         (next.accessToken != _session?.accessToken ||
@@ -337,9 +352,9 @@ class _TintaNaploAppState extends State<TintaNaploApp>
 
     if (restoredSession != null) {
       final acctKey = TokenStorageService.accountKeyForSession(restoredSession);
-      unawaited(
-        _settingsProvider.setActiveAccountKey(acctKey).catchError((_) {}),
-      );
+      try {
+        await _settingsProvider.setActiveAccountKey(acctKey);
+      } catch (_) {}
       unawaited(
         _tokenStorage
             .loadSavedAccounts(activeFallback: restoredSession)
@@ -611,47 +626,80 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   }
 
   /// Switches immediately to another saved KRÉTA account with per-account
-  /// cache, widget, Wear OS, and notification isolation.
+  /// cache, widget, Wear OS, and notification isolation, guarded by a
+  /// monotonic [_accountSwitchGeneration] token so rapid consecutive switches
+  /// never mix avatars, nicknames, or stale cached dashboards.
   Future<void> _handleSwitchAccount(String accountKey) async {
-    final switched = await _tokenStorage.switchActiveAccount(accountKey);
-    if (switched == null || !mounted) return;
-    TokenStorageService.clearReauthRequired();
-    _kretaClient.clearLocalState();
-    await _settingsProvider.setActiveAccountKey(accountKey);
-    final saved = await _tokenStorage.loadSavedAccounts(activeFallback: switched);
-    _settingsProvider.updateSavedAccounts(saved);
-    DashboardData? cached;
+    final switchGen = ++_accountSwitchGeneration;
+    _isSwitchingAccount = true;
     try {
-      cached = await _kretaClient.loadCachedDashboard(switched);
-    } catch (_) {}
-    if (isAndroidPlatform) {
-      HomeWidgetSyncService.instance.clearMemoryCache();
-      if (cached != null) {
+      final switched = await _tokenStorage.switchActiveAccount(
+        accountKey,
+        notifySession: false,
+      );
+      if (switched == null || !mounted || switchGen != _accountSwitchGeneration) {
+        return;
+      }
+      TokenStorageService.clearReauthRequired();
+      _kretaClient.clearLocalState();
+      await _settingsProvider.setActiveAccountKey(accountKey);
+      if (!mounted || switchGen != _accountSwitchGeneration) return;
+
+      final saved =
+          await _tokenStorage.loadSavedAccounts(activeFallback: switched);
+      if (!mounted || switchGen != _accountSwitchGeneration) return;
+      _settingsProvider.updateSavedAccounts(saved);
+
+      DashboardData? cached;
+      try {
+        cached = await _kretaClient.loadCachedDashboard(switched);
+      } catch (_) {}
+      if (!mounted || switchGen != _accountSwitchGeneration) return;
+
+      final activeNick = _prefs.nicknameForAccount(accountKey);
+      if (isAndroidPlatform) {
+        HomeWidgetSyncService.instance.clearMemoryCache();
+        if (cached != null) {
+          unawaited(
+            HomeWidgetSyncService.instance
+                .syncFromLessons(cached.todaysLessons, prefs: _prefs)
+                .catchError((_) => false),
+          );
+          unawaited(
+            HomeWidgetSyncService.instance
+                .syncHomeworks(
+                  homeworks: cached.homeworks,
+                  completedHomeworkIds: _settingsProvider.completedHomeworkIds,
+                  prefs: _prefs,
+                )
+                .catchError((_) => false),
+          );
+        }
         unawaited(
-          HomeWidgetSyncService.instance
-              .syncFromLessons(cached.todaysLessons, prefs: _prefs)
+          WearSyncService.instance
+              .syncSessionToWatch(
+                session: switched,
+                student: cached?.student,
+                nickname: activeNick,
+                forceSync: true,
+                recentGrades: cached?.allGrades,
+                upcomingExams: cached?.tests,
+              )
               .catchError((_) => false),
         );
       }
-      unawaited(
-        WearSyncService.instance
-            .syncSessionToWatch(
-              session: switched,
-              student: cached?.student,
-              nickname: _prefs.nickname,
-              forceSync: true,
-              recentGrades: cached?.allGrades,
-              upcomingExams: cached?.tests,
-            )
-            .catchError((_) => false),
-      );
+      if (!mounted || switchGen != _accountSwitchGeneration) return;
+      _set(() {
+        _session = switched;
+        _cachedDashboard = cached;
+      });
+      TokenStorageService.sessionNotifier.value = switched;
+      _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    } finally {
+      if (switchGen == _accountSwitchGeneration) {
+        _isSwitchingAccount = false;
+      }
     }
-    if (!mounted) return;
-    _set(() {
-      _session = switched;
-      _cachedDashboard = cached;
-    });
-    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
   }
 
   /// Launches a clean WebView login flow to add an additional KRÉTA account.
@@ -791,9 +839,18 @@ class _TintaNaploAppState extends State<TintaNaploApp>
                 themeAnimationDuration: Duration.zero,
                 themeAnimationStyle: AnimationStyle.noAnimation,
                 builder: (context, child) {
-                  return AnnotatedRegion<SystemUiOverlayStyle>(
-                    value: overlayStyle,
-                    child: child ?? const SizedBox.shrink(),
+                  return ValueListenableBuilder<bool>(
+                    valueListenable: TintaLiquidGlassManager.appForeground,
+                    child: AnnotatedRegion<SystemUiOverlayStyle>(
+                      value: overlayStyle,
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                    builder: (_, isForeground, innerChild) {
+                      return TickerMode(
+                        enabled: isForeground,
+                        child: innerChild!,
+                      );
+                    },
                   );
                 },
                 home: _rootRoute(),
@@ -874,19 +931,56 @@ class _TintaNaploAppState extends State<TintaNaploApp>
           _session ?? DemoDataService.instance.buildDemoSession();
       final activeAccountKey =
           TokenStorageService.accountKeyForSession(activeSession);
-      mainContent = Builder(
-        builder: (navContext) {
-          return HomeScreen(
-            key: ValueKey<String>('home-acct-$activeAccountKey'),
-            initialSession: activeSession,
-            initialCachedData: _cachedDashboard,
-            kretaClient: _kretaClient,
-            prefs: _prefs,
-            onPrefsChanged: _updatePrefs,
-            onLogout: _handleLogout,
-            onReauthenticate: () => _handleReauthenticateInPlace(navContext),
+      mainContent = AnimatedSwitcher(
+        key: const ValueKey<String>('root-account-transition-switcher'),
+        duration: const Duration(milliseconds: 340),
+        reverseDuration: const Duration(milliseconds: 240),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) {
+          return AnimatedBuilder(
+            animation: animation,
+            child: child,
+            builder: (_, innerChild) {
+              // Keep zero Opacity/Transform wrapper when idle (Impeller safe).
+              if (animation.status == AnimationStatus.completed) {
+                return innerChild!;
+              }
+              final t = Curves.easeOutCubic.transform(
+                animation.value.clamp(0.0, 1.0),
+              );
+              final scale = 0.965 + 0.035 * t;
+              final dx = (1.0 - t) * 18.0;
+              return Opacity(
+                opacity: t,
+                child: Transform.translate(
+                  offset: Offset(dx, 0),
+                  child: Transform.scale(
+                    scale: scale,
+                    child: innerChild,
+                  ),
+                ),
+              );
+            },
           );
         },
+        child: Builder(
+          key: ValueKey<String>('root-acct-$activeAccountKey'),
+          builder: (navContext) {
+            return HomeScreen(
+              key: ValueKey<String>('home-acct-$activeAccountKey'),
+              initialSession: activeSession,
+              initialCachedData: _cachedDashboard,
+              kretaClient: _kretaClient,
+              prefs: _prefs,
+              initialTabIndex: _activeMainTabIndex,
+              onTabChanged: (idx) => _activeMainTabIndex = idx,
+              onPrefsChanged: _updatePrefs,
+              onLogout: _handleLogout,
+              onReauthenticate: () => _handleReauthenticateInPlace(navContext),
+            );
+          },
+        ),
       );
     } else {
       mainContent = Builder(

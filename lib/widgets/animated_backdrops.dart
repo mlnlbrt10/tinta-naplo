@@ -1104,13 +1104,11 @@ class _AnimatedBackdropLayerState extends State<AnimatedBackdropLayer>
       }
     } else {
       if (_controller.isAnimating) {
-        _controller.stop();
+        _controller.stop(canceled: true);
       }
       _stopSensor();
-      if (widget.preset == AnimatedBackdropPreset.gyroLiquidHorizon &&
-          !_isForeground) {
-        BackdropMotionCoordinator.lightBiasNotifier.value = Offset.zero;
-      }
+      // Avoid mutating lightBiasNotifier during inactive/paused app-exit
+      // frames so rim painters do not schedule an extra GPU pass on exit.
     }
   }
 

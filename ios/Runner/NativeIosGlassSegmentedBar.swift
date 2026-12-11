@@ -2,6 +2,27 @@ import Flutter
 import SwiftUI
 import UIKit
 
+/// Interactive container view that keeps its hosted SwiftUI view strictly
+/// synced to Flutter's assigned `UiKitView` bounds on every layout pass.
+private final class InteractiveSegmentedBarContainerView: UIView {
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    backgroundColor = .clear
+    isOpaque = false
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    for subview in subviews {
+      subview.frame = bounds
+    }
+  }
+}
+
 private struct NativeGlassSegmentItem: Identifiable {
   let id: Int
   let label: String
@@ -24,7 +45,7 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
   let onSelect: (Int) -> Void
 
   @Namespace private var segmentNamespace
-  @State private var dragIndex: Int?
+  @GestureState private var dragIndex: Int? = nil
 
   private var highlightedIndex: Int {
     let count = max(1, model.items.count)
@@ -33,32 +54,30 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
 
   var body: some View {
     GeometryReader { geo in
-      containerBody(totalWidth: max(1, geo.size.width))
+      let width = max(1, geo.size.width)
+      let height = max(1, geo.size.height)
+      containerBody(totalWidth: width, totalHeight: height)
+        .frame(width: width, height: height)
         .contentShape(Capsule())
         .gesture(
           DragGesture(minimumDistance: 0)
-            .onChanged { value in
+            .updating($dragIndex) { value, state, transaction in
               guard !model.items.isEmpty else { return }
               let count = model.items.count
-              let slotWidth = max(1.0, geo.size.width / CGFloat(count))
+              let slotWidth = max(1.0, width / CGFloat(count))
               let idx = min(max(0, Int(value.location.x / slotWidth)), count - 1)
-              if dragIndex != idx {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                  dragIndex = idx
-                }
+              if state != idx {
+                transaction.animation = .spring(response: 0.28, dampingFraction: 0.78)
+                state = idx
                 UISelectionFeedbackGenerator().selectionChanged()
               }
             }
             .onEnded { value in
-              guard !model.items.isEmpty else {
-                dragIndex = nil
-                return
-              }
+              guard !model.items.isEmpty else { return }
               let count = model.items.count
-              let slotWidth = max(1.0, geo.size.width / CGFloat(count))
+              let slotWidth = max(1.0, width / CGFloat(count))
               let idx = min(max(0, Int(value.location.x / slotWidth)), count - 1)
               withAnimation(.spring(response: 0.32, dampingFraction: 0.76)) {
-                dragIndex = nil
                 if model.selectedIndex != idx {
                   model.selectedIndex = idx
                 }
@@ -73,22 +92,79 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
   }
 
   @ViewBuilder
-  private func containerBody(totalWidth: CGFloat) -> some View {
+  private func containerBody(totalWidth: CGFloat, totalHeight: CGFloat) -> some View {
+    // Explicit 3-layer ZStack:
+    //   zIndex(0): Native Liquid Glass capsule platter (.glassEffect)
+    //   zIndex(1): Sliding active segment pill (no nested glass-on-glass)
+    //   zIndex(2): Foreground SF Symbols & text labels strictly ABOVE glass
+    ZStack {
+      glassTrackLayer(totalWidth: totalWidth, totalHeight: totalHeight)
+        .zIndex(0)
+
+      activeSelectionLayer(totalWidth: totalWidth, totalHeight: totalHeight)
+        .zIndex(1)
+
+      segmentRow
+        .padding(3)
+        .frame(width: totalWidth, height: totalHeight)
+        .zIndex(2)
+    }
+    .frame(width: totalWidth, height: totalHeight)
+  }
+
+  @ViewBuilder
+  private func glassTrackLayer(totalWidth: CGFloat, totalHeight: CGFloat) -> some View {
     #if compiler(>=6.2)
     if #available(iOS 26.0, *) {
       GlassEffectContainer(spacing: 4) {
-        segmentRow
-          .padding(3)
-          .frame(width: totalWidth)
-          .frame(maxHeight: .infinity)
+        Capsule()
+          .fill(Color.clear)
+          .frame(width: totalWidth, height: totalHeight)
           .glassEffect(.regular.interactive(), in: Capsule())
+          .glassEffectID("segmentedBarGlassPlatter", in: segmentNamespace)
       }
+      .frame(width: totalWidth, height: totalHeight)
+      .allowsHitTesting(false)
     } else {
-      fallbackTrack(totalWidth: totalWidth)
+      fallbackTrackBackground(totalWidth: totalWidth, totalHeight: totalHeight)
     }
     #else
-    fallbackTrack(totalWidth: totalWidth)
+    fallbackTrackBackground(totalWidth: totalWidth, totalHeight: totalHeight)
     #endif
+  }
+
+  @ViewBuilder
+  private func activeSelectionLayer(totalWidth: CGFloat, totalHeight: CGFloat) -> some View {
+    HStack(spacing: 2) {
+      ForEach(model.items) { item in
+        Group {
+          if item.id == highlightedIndex {
+            Capsule()
+              .fill(
+                model.isDark
+                  ? Color.white.opacity(0.18)
+                  : model.accentColor.opacity(0.16)
+              )
+              .overlay(
+                Capsule()
+                  .strokeBorder(
+                    model.isDark
+                      ? Color.white.opacity(0.30)
+                      : model.accentColor.opacity(0.30),
+                    lineWidth: 0.75
+                  )
+              )
+              .matchedGeometryEffect(id: "activeSegmentDroplet", in: segmentNamespace)
+          } else {
+            Color.clear
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    .padding(3)
+    .frame(width: totalWidth, height: totalHeight)
+    .allowsHitTesting(false)
   }
 
   @ViewBuilder
@@ -100,7 +176,7 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
           ? (model.isDark ? Color.white : model.accentColor)
           : (item.isHighlighted
               ? model.accentColor
-              : (model.isDark ? Color.white.opacity(0.76) : Color.black.opacity(0.68)))
+              : (model.isDark ? Color.white.opacity(0.86) : Color.primary.opacity(0.76)))
 
         Group {
           if let sub = item.subLabel, !sub.isEmpty {
@@ -109,62 +185,46 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
                 .font(.system(size: model.fontSize, weight: isSelected ? .bold : .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.68)
+                .foregroundStyle(fgColor)
+                .opacity(1.0)
               Text(sub)
                 .font(.system(size: max(9.0, model.fontSize - 1.5), weight: isSelected ? .semibold : .regular))
                 .lineLimit(1)
                 .minimumScaleFactor(0.68)
-                .opacity(isSelected ? 0.92 : 0.74)
+                .foregroundStyle(fgColor.opacity(isSelected ? 0.94 : 0.78))
             }
           } else {
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
               if let symbol = item.sfSymbol, !symbol.isEmpty {
                 Image(systemName: symbol)
-                  .font(.system(size: min(14.0, model.fontSize + 1.5), weight: isSelected ? .semibold : .regular))
+                  .renderingMode(.template)
+                  .symbolRenderingMode(.monochrome)
+                  .font(.system(size: min(13.5, model.fontSize + 1.5), weight: isSelected ? .semibold : .regular))
+                  .foregroundStyle(fgColor)
+                  .opacity(1.0)
               }
               if !item.label.isEmpty {
                 Text(item.label)
                   .font(.system(size: model.fontSize, weight: isSelected ? .bold : .semibold))
                   .lineLimit(1)
-                  .minimumScaleFactor(0.66)
+                  .minimumScaleFactor(0.58)
+                  .foregroundStyle(fgColor)
+                  .opacity(1.0)
               }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 3)
           }
         }
-        .foregroundStyle(fgColor)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-          if isSelected {
-            activeDroplet
-          }
-        }
+        .contentShape(Rectangle())
       }
     }
   }
 
   @ViewBuilder
-  private var activeDroplet: some View {
-    #if compiler(>=6.2)
-    if #available(iOS 26.0, *) {
-      Capsule()
-        .fill(model.accentColor.opacity(model.isDark ? 0.18 : 0.14))
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .glassEffectID("activeSegmentDroplet", in: segmentNamespace)
-    } else {
-      fallbackDroplet
-    }
-    #else
-    fallbackDroplet
-    #endif
-  }
-
-  @ViewBuilder
-  private func fallbackTrack(totalWidth: CGFloat) -> some View {
-    segmentRow
-      .padding(3)
-      .frame(width: totalWidth)
-      .frame(maxHeight: .infinity)
-      .background(.ultraThinMaterial, in: Capsule())
+  private func fallbackTrackBackground(totalWidth: CGFloat, totalHeight: CGFloat) -> some View {
+    Capsule()
+      .fill(.ultraThinMaterial)
       .overlay(
         Capsule()
           .strokeBorder(
@@ -172,12 +232,8 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
             lineWidth: 0.75
           )
       )
-  }
-
-  private var fallbackDroplet: some View {
-    Capsule()
-      .fill(model.accentColor.opacity(model.isDark ? 0.22 : 0.16))
-      .matchedGeometryEffect(id: "activeSegmentDroplet", in: segmentNamespace)
+      .frame(width: totalWidth, height: totalHeight)
+      .allowsHitTesting(false)
   }
 }
 
@@ -227,7 +283,7 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     let model = NativeIosGlassSegmentedBarModel()
     self.channel = channel
     self.model = model
-    self.containerView = UIView(frame: frame)
+    self.containerView = InteractiveSegmentedBarContainerView(frame: frame)
     self.hostingController = UIHostingController(
       rootView: NativeIosGlassSegmentedBarSwiftUIView(
         model: model,
@@ -279,18 +335,23 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     if let capsuleTrack = params?["isCapsuleTrack"] as? Bool {
       model.isCapsuleTrack = capsuleTrack
     }
-    if let rawItems = params?["items"] as? [[String: Any]] {
-      model.items = rawItems.enumerated().map { idx, dict in
-        NativeGlassSegmentItem(
+    if let rawItems = params?["items"] as? [Any] {
+      let itemDicts = rawItems.compactMap { $0 as? [String: Any] }
+      model.items = itemDicts.enumerated().map { idx, dict in
+        let rawSub = dict["subLabel"] as? String
+        let rawSym = (dict["sfSymbol"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NativeGlassSegmentItem(
           id: idx,
           label: dict["label"] as? String ?? "",
-          subLabel: dict["subLabel"] as? String,
-          sfSymbol: dict["sfSymbol"] as? String,
+          subLabel: (rawSub?.isEmpty == false) ? rawSub : nil,
+          sfSymbol: (rawSym?.isEmpty == false) ? rawSym : nil,
           isHighlighted: (dict["isHighlighted"] as? Bool) ?? false
         )
       }
     }
     containerView.overrideUserInterfaceStyle = model.isDark ? .dark : .light
+    containerView.setNeedsLayout()
+    hostingController.view.setNeedsLayout()
   }
 
   deinit {

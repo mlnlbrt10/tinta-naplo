@@ -12,30 +12,22 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import hu.mlnlbrt.tintanaplo.TintaLiveLessonResolver.LiveLessonState
 import hu.mlnlbrt.tintanaplo.TintaLiveLessonResolver.LivePhase
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
- * Manages Tinta Napló's silent ongoing Live Activity / Samsung Now Bar
- * status notification (status bar pill + lock screen Now Bar + shade).
+ * Manages Tinta Napló's silent ongoing Live Activity / Samsung Now Bar /
+ * Honor MagicOS & generic Android live-progress status notification.
  *
- * Android 15/16 (API 35/36) & Samsung One UI 7/8 Now Bar require:
- * - A notification channel with `importance >= IMPORTANCE_DEFAULT`
- *   (silent via `setSound(null, null)` and `enableVibration(false)` — never
- *   `IMPORTANCE_LOW` or `IMPORTANCE_MIN`, which One UI suppresses from the
- *   status bar pill and lock screen Now Bar)
- * - `lockscreenVisibility = Notification.VISIBILITY_PUBLIC` on both channel and notification
- * - `POST_PROMOTED_NOTIFICATIONS` permission in AndroidManifest.xml + user opt-in on API 36+
- * - `setOngoing(true)`, `setAutoCancel(false)`, `setOnlyAlertOnce(true)`
- * - `setCategory(NotificationCompat.CATEGORY_PROGRESS)` & `setPriority(PRIORITY_DEFAULT)`
- * - `setWhen(0L)`, `setShowWhen(false)`, `setUsesChronometer(false)`, `setChronometerCountDown(false)`
- *   so Samsung One UI SystemUI NEVER renders an automatic `mm:ss` countdown timer next to the title
- * - `setRequestPromotedOngoing(true)` + concise `setShortCriticalText(...)` (e.g. `"3. óra"` or `"10:45-ig"`)
- * - On API 36+: native `NotificationCompat.ProgressStyle` ONLY (without conflicting legacy `setProgress`)
- * - On API < 36: `setProgress(100, elapsedPercent, false)`
- * - Valid monochrome vector small icon (`R.drawable.ic_stat_tinta`), NO `setColorized(true)`,
- *   NO `setGroupSummary(true)`, NO `RemoteViews`, and NO `setSilent(true)` on the builder.
+ * Compatibility across Android OEMs:
+ * - Samsung One UI 7/8 & Android 16 promoted Live Updates: uses
+ *   `IMPORTANCE_DEFAULT` silent channel, `VISIBILITY_PUBLIC`,
+ *   `setRequestPromotedOngoing(true)`, `setShortCriticalText("${remaining}p")`,
+ *   and API 36+ `NotificationCompat.ProgressStyle` when promoted notifications
+ *   are enabled.
+ * - Honor (MagicOS) & non-Samsung / API < 36 / non-promoted Android devices:
+ *   automatically uses standard `NotificationCompat` ongoing live progress
+ *   (`setProgress(100, elapsedPercent, false)`) with concise `"30p"` subtext
+ *   and `FOREGROUND_SERVICE_IMMEDIATE` so ongoing lesson progress always stays
+ *   visible on the lock screen and notification shade.
  */
 object TintaLiveActivityManager {
     private const val TAG = "TintaLiveActivity"
@@ -47,6 +39,24 @@ object TintaLiveActivityManager {
     private const val CHANNEL_NAME = "Élő óra és visszaszámláló (Now Bar)"
     private const val NOTIFICATION_ID = 7201
     private const val BREAK_ACCENT_ARGB = 0xFFF59E0B.toInt()
+
+    private fun isSamsungDevice(): Boolean =
+        Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+
+    private fun isHonorOrHuaweiDevice(): Boolean =
+        Build.MANUFACTURER.equals("honor", ignoreCase = true) ||
+            Build.BRAND.equals("honor", ignoreCase = true) ||
+            Build.MANUFACTURER.equals("huawei", ignoreCase = true)
+
+    private fun supportsPromotionSettingsScreen(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 36) return false
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+        return runCatching {
+            intent.resolveActivity(context.packageManager) != null
+        }.getOrDefault(false)
+    }
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -62,15 +72,14 @@ object TintaLiveActivityManager {
         }
 
         // IMPORTANCE_DEFAULT (never IMPORTANCE_LOW or IMPORTANCE_MIN, which One UI
-        // suppresses from the status bar chip and lock screen Now Bar) with null
-        // sound & disabled vibration keeps updates completely silent while eligible
-        // for Android 16 Live Updates and Samsung One UI Now Bar promotion.
+        // and MagicOS suppress from the status bar chip and lock screen) with null
+        // sound & disabled vibration keeps updates silent while eligible everywhere.
         val channel = NotificationChannel(
             CHANNEL_ID,
             CHANNEL_NAME,
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "Aktuális óra és visszaszámláló a zárolási képernyőn (Now Bar) és az állapotsoron"
+            description = "Aktuális óra és visszaszámláló a zárolási képernyőn (Now Bar / Élő értesítés) és az állapotsoron"
             setShowBadge(false)
             setSound(null, null)
             enableVibration(false)
@@ -83,11 +92,19 @@ object TintaLiveActivityManager {
     fun canPostPromotedNotifications(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < 36) return true
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        return runCatching { nm.canPostPromotedNotifications() }.getOrDefault(false)
+        val systemAllowed = runCatching { nm.canPostPromotedNotifications() }.getOrDefault(false)
+        if (systemAllowed) return true
+        // On Honor MagicOS and generic non-Samsung ROMs that do not expose the
+        // Android 16 promotion toggle, standard ongoing live-progress fallback
+        // works out-of-the-box without blocking on Samsung Now Bar settings.
+        if (!isSamsungDevice() && (isHonorOrHuaweiDevice() || !supportsPromotionSettingsScreen(context))) {
+            return true
+        }
+        return false
     }
 
     fun openPromotedNotificationSettings(context: Context): Boolean {
-        val intent = if (Build.VERSION.SDK_INT >= 36) {
+        val intent = if (Build.VERSION.SDK_INT >= 36 && supportsPromotionSettingsScreen(context)) {
             Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -138,18 +155,11 @@ object TintaLiveActivityManager {
 
         val remaining = state.remainingMinutes.coerceAtLeast(1)
         val elapsedPercent = (state.progressFraction * 100f).toInt().coerceIn(0, 100)
-        val targetEndMs = if (state.windowEndMs > state.nowMs) {
-            state.windowEndMs
-        } else {
-            state.nowMs + remaining * 60_000L
-        }
-        val endTimeLabel = runCatching {
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(targetEndMs))
-        }.getOrDefault("")
+        val remainingShort = "${remaining}p"
 
         val title: String
         val contentText: String
-        val shortCriticalText: String
+        val shortCriticalText = remainingShort
         val accentColor: Int
 
         when (state.phase) {
@@ -157,43 +167,28 @@ object TintaLiveActivityManager {
                 accentColor = state.accentColorArgb
                 title = "${current.periodBadgeText} ${current.subject}".trim()
                 contentText = if (current.room.isNotEmpty()) {
-                    "${current.room} • $remaining perc hátra"
+                    "${current.room} • $remainingShort"
                 } else {
-                    "$remaining perc hátra"
-                }
-                shortCriticalText = when {
-                    endTimeLabel.isNotEmpty() -> "$endTimeLabel-ig"
-                    current.period > 0 -> "${current.period}. óra"
-                    else -> "${remaining}p"
+                    remainingShort
                 }
             }
             LivePhase.BREAK -> {
                 accentColor = BREAK_ACCENT_ARGB
                 val nxt = state.nextLesson ?: current
-                title = "Szünet • Köv: ${nxt.periodBadgeText} ${nxt.subject}".trim()
+                title = "Szünet • ${nxt.periodBadgeText} ${nxt.subject}".trim()
                 contentText = if (nxt.room.isNotEmpty()) {
-                    "${nxt.room} • $remaining perc hátra"
+                    "${nxt.room} • $remainingShort"
                 } else {
-                    "$remaining perc hátra"
-                }
-                shortCriticalText = if (endTimeLabel.isNotEmpty()) {
-                    "$endTimeLabel-ig"
-                } else {
-                    "Szünet"
+                    remainingShort
                 }
             }
             LivePhase.BEFORE_SCHOOL -> {
                 accentColor = state.accentColorArgb
                 title = "${current.periodBadgeText} ${current.subject}".trim()
                 contentText = if (current.room.isNotEmpty()) {
-                    "${current.room} • $remaining perc múlva"
+                    "${current.room} • $remainingShort"
                 } else {
-                    "$remaining perc múlva"
-                }
-                shortCriticalText = when {
-                    current.period > 0 -> "${current.period}. óra"
-                    endTimeLabel.isNotEmpty() -> endTimeLabel
-                    else -> "${remaining}p"
+                    remainingShort
                 }
             }
             LivePhase.AFTER_SCHOOL,
@@ -203,17 +198,31 @@ object TintaLiveActivityManager {
             }
         }
 
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val systemPromotedGranted = Build.VERSION.SDK_INT >= 36 &&
+            runCatching { nm.canPostPromotedNotifications() }.getOrDefault(false)
+        // Use Android 16 ProgressStyle when promoted Live Updates are supported
+        // and granted (e.g. Samsung One UI 8 / Pixel Android 16); fall back to
+        // standard NotificationCompat ongoing determinate progress on Honor
+        // MagicOS, non-promoted Android 16 ROMs, and Android <= 15.
+        val useApi36ProgressStyle = Build.VERSION.SDK_INT >= 36 &&
+            systemPromotedGranted &&
+            !isHonorOrHuaweiDevice()
+
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(KretaNotificationDispatcher.resolveLiveActivitySmallIconRes(context))
             .setColor(accentColor)
             .setContentTitle(title.ifBlank { "Élő óra" })
-            .setContentText(contentText.ifBlank { "$remaining perc hátra" })
+            .setContentText(contentText.ifBlank { remainingShort })
+            .setSubText(remainingShort)
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
+            .setLocalOnly(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setWhen(0L)
             .setShowWhen(false)
             .setUsesChronometer(false)
@@ -224,9 +233,7 @@ object TintaLiveActivityManager {
                 TintaLiveLessonResolver.createOpenTimetablePendingIntent(context, NOTIFICATION_ID),
             )
 
-        if (Build.VERSION.SDK_INT >= 36) {
-            // Android 16 / One UI 8 Live Updates: use native ProgressStyle exclusively
-            // (do not mix legacy setProgress() which can interfere with promotion).
+        if (useApi36ProgressStyle) {
             val progressStyle = NotificationCompat.ProgressStyle()
                 .setProgress(elapsedPercent)
                 .setStyledByProgress(true)
@@ -236,13 +243,13 @@ object TintaLiveActivityManager {
                 )
             builder.setStyle(progressStyle)
         } else {
-            // Android 15 / One UI 7 and earlier: standard determinate progress bar
-            // paired with CATEGORY_PROGRESS + VISIBILITY_PUBLIC (no SystemUI mm:ss timer).
+            // Honor (MagicOS), generic Android & Android <= 15 ongoing progress bar
+            // paired with CATEGORY_PROGRESS + VISIBILITY_PUBLIC + short "30p" badge.
             builder.setProgress(100, elapsedPercent, false)
         }
 
         val notification = builder.build()
-        if (Build.VERSION.SDK_INT >= 36) {
+        if (useApi36ProgressStyle) {
             runCatching {
                 if (!notification.hasPromotableCharacteristics()) {
                     Log.w(TAG, "Live Activity notification missing promotable characteristics")

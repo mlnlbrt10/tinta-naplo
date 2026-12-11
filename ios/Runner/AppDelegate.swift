@@ -68,6 +68,46 @@ import UserNotifications
       }
       self.notificationsChannel = channel
     }
+
+    if let shareRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "TintaSharePlugin") {
+      let shareChannel = FlutterMethodChannel(
+        name: "hu.mlnlbrt.tintanaplo/share",
+        binaryMessenger: shareRegistrar.messenger()
+      )
+      shareChannel.setMethodCallHandler { call, result in
+        guard call.method == "shareImage",
+              let args = call.arguments as? [String: Any],
+              let path = args["filePath"] as? String,
+              !path.isEmpty else {
+          result(false)
+          return
+        }
+        let text = args["text"] as? String ?? ""
+        let fileUrl = URL(fileURLWithPath: path)
+        DispatchQueue.main.async {
+          var items: [Any] = [fileUrl]
+          if !text.isEmpty {
+            items.append(text)
+          }
+          let activityVC = UIActivityViewController(activityItems: items, applicationActivities: nil)
+          let rootVC = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first(where: { $0.isKeyWindow })?.rootViewController
+          if let presenter = rootVC {
+            if let popover = activityVC.popoverPresentationController {
+              popover.sourceView = presenter.view
+              popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+            }
+            presenter.present(activityVC, animated: true) {
+              result(true)
+            }
+          } else {
+            result(false)
+          }
+        }
+      }
+    }
   }
 
   override func userNotificationCenter(
@@ -171,6 +211,42 @@ import UserNotifications
       result(payload)
 
     case "configureBackgroundSync", "syncBackgroundSchedule":
+      result(true)
+
+    case "scheduleHomeworkReminders":
+      let args = call.arguments as? [String: Any]
+      let reminders = (args?["reminders"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+      let center = UNUserNotificationCenter.current()
+      let prefix = "tinta_hw_reminder_"
+      let ids = (0..<10).map { "\(prefix)\($0)" }
+      center.removePendingNotificationRequests(withIdentifiers: ids)
+      let nowMs = Date().timeIntervalSince1970 * 1000.0
+      for (idx, item) in reminders.prefix(10).enumerated() {
+        guard let triggerAtMs = (item["triggerAtMs"] as? NSNumber)?.doubleValue,
+              triggerAtMs > nowMs else {
+          continue
+        }
+        let triggerDate = Date(timeIntervalSince1970: triggerAtMs / 1000.0)
+        let comps = Calendar.current.dateComponents(
+          [.year, .month, .day, .hour, .minute, .second],
+          from: triggerDate
+        )
+        let content = UNMutableNotificationContent()
+        content.title = item["title"] as? String ?? "Házi feladat emlékeztető"
+        content.body = item["body"] as? String ?? "Helószia! Még nincs kész minden házid holnapra 📚"
+        content.sound = .default
+        if let payloadJson = item["payloadJson"] as? String, !payloadJson.isEmpty {
+          content.userInfo = ["payloadJson": payloadJson]
+        }
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+        let req = UNNotificationRequest(identifier: "\(prefix)\(idx)", content: content, trigger: trigger)
+        center.add(req, withCompletionHandler: nil)
+      }
+      result(true)
+
+    case "cancelHomeworkReminders":
+      let ids = (0..<10).map { "tinta_hw_reminder_\($0)" }
+      UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
       result(true)
 
     default:

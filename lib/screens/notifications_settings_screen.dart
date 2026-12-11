@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../providers/app_providers.dart';
+import '../services/homework_reminder_service.dart';
 import '../services/kreta_notification_service.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
@@ -40,6 +41,7 @@ class _NotificationsSettingsScreenState
       widget.notificationService ?? KretaNotificationService.instance;
 
   KretaNotificationConfig _config = KretaNotificationConfig.defaults();
+  late UserProfilePrefs _localPrefs = widget.prefs;
   bool _loading = true;
   bool _hasPermission = true;
 
@@ -335,10 +337,36 @@ class _NotificationsSettingsScreenState
     }
   }
 
+  Future<void> _updateHomeworkReminderPrefs(UserProfilePrefs nextPrefs) async {
+    UserProfilePrefs.syncActiveGlobals(nextPrefs);
+    final settings = AppProvidersScope.maybeOf(context)?.settings;
+    if (settings != null) {
+      await settings.updatePrefs(nextPrefs);
+      unawaited(
+        HomeworkReminderService.instance.resyncWithCachedData(
+          completedHomeworkIds: settings.completedHomeworkIds,
+          prefsOverride: nextPrefs,
+          accountKeyOverride: settings.activeAccountKey,
+        ),
+      );
+    } else {
+      await TokenStorageService.saveProfilePrefsToSharedPrefs(nextPrefs);
+      unawaited(
+        HomeworkReminderService.instance.resyncWithCachedData(
+          completedHomeworkIds: const <String>{},
+          prefsOverride: nextPrefs,
+        ),
+      );
+    }
+    if (mounted) {
+      setState(() => _localPrefs = nextPrefs);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final activePrefs =
-        AppProvidersScope.maybeOf(context)?.settings.prefs ?? widget.prefs;
+    final settings = AppProvidersScope.maybeOf(context)?.settings;
+    final activePrefs = settings?.prefs ?? _localPrefs;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final uwuOn = activePrefs.uwuModeEnabled;
@@ -626,6 +654,13 @@ class _NotificationsSettingsScreenState
                   ),
                 ),
                 const SizedBox(height: 14),
+                _buildHomeworkReminderCard(
+                  context,
+                  theme,
+                  scheme,
+                  activePrefs,
+                ),
+                const SizedBox(height: 14),
                 for (final cat in KretaNotificationCategory.values) ...[
                   _buildCategoryCard(
                     context,
@@ -639,6 +674,117 @@ class _NotificationsSettingsScreenState
               ],
             ),
             ),
+    );
+  }
+
+  Widget _buildHomeworkReminderCard(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    UserProfilePrefs activePrefs,
+  ) {
+    final uwuOn = activePrefs.uwuModeEnabled;
+    final enabled = activePrefs.homeworkReminderEnabled;
+    final hours = activePrefs.homeworkReminderHoursAfterSchool;
+
+    return SoftGlassCard(
+      key: const ValueKey<String>('notifications-hw-reminder-card'),
+      prefs: activePrefs,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TintaSwitchListTile(
+            key: const ValueKey<String>('hw-reminder-toggle'),
+            prefs: activePrefs,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              uwuLabel('Házi feladat emlékeztető', enabled: uwuOn),
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            subtitle: Text(
+              uwuLabel(
+                'A határidő előtti napon, az utolsó órád után $hours órával (tanításmentes napon 15:00-kor) szól, ha van még készítetlen holnapi házid.',
+                enabled: uwuOn,
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurface.withValues(alpha: 0.72),
+              ),
+            ),
+            value: enabled,
+            onChanged: (val) {
+              HapticFeedback.selectionClick();
+              unawaited(
+                _updateHomeworkReminderPrefs(
+                  activePrefs.withHomeworkReminderEnabled(val),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          Text(
+            uwuLabel('Időzítés az utolsó óra után', enabled: uwuOn),
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface.withValues(alpha: 0.72),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: const <int>[1, 2, 3, 4].map((h) {
+              final selected = hours == h;
+              return RealGlassActionButton(
+                buttonKey: ValueKey<String>('hw-reminder-hours-$h'),
+                prefs: activePrefs,
+                borderRadius: 999,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                tintColor: selected ? scheme.primary : null,
+                onTap: enabled
+                    ? () {
+                        HapticFeedback.selectionClick();
+                        unawaited(
+                          _updateHomeworkReminderPrefs(
+                            activePrefs.withHomeworkReminderHoursAfterSchool(h),
+                          ),
+                        );
+                      }
+                    : null,
+                child: Text(
+                  '+$h óra',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: selected ? scheme.primary : scheme.onSurface,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  ),
+                ),
+                fallback: ChoiceChip(
+                  key: ValueKey<String>('hw-reminder-hours-$h'),
+                  label: Text('+$h óra'),
+                  selected: selected,
+                  onSelected: enabled
+                      ? (_) {
+                          HapticFeedback.selectionClick();
+                          unawaited(
+                            _updateHomeworkReminderPrefs(
+                              activePrefs
+                                  .withHomeworkReminderHoursAfterSchool(h),
+                            ),
+                          );
+                        }
+                      : null,
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
     );
   }
 
