@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
@@ -8,6 +9,15 @@ import '../services/token_storage_service.dart';
 import '../utils/platform_support.dart';
 import 'tinta_liquid_glass.dart';
 
+/// Runtime GPU performance tier used to keep Real Liquid Glass at locked 120Hz
+/// on flagship GPUs (e.g. Snapdragon 8 Gen 3 / S24 Ultra) while reducing
+/// multi-tap blur & blend overhead on lower-end / midrange GPUs (e.g. Honor
+/// Magic 8 Lite / Adreno 710 / Snapdragon 6-series).
+enum GlassPerformanceTier {
+  high,
+  balanced,
+}
+
 /// Centralized `liquid_glass_widgets: ^1.25.0` optics, spring/stretch physics,
 /// quality resolution, and reusable controls used EXCLUSIVELY when Developer
 /// Options' "Real Liquid Glass" (`devRealLiquidGlassEnabled`) is enabled.
@@ -15,26 +25,116 @@ import 'tinta_liquid_glass.dart';
 /// Impeller safety rules enforced throughout:
 /// - Never wrap `lgw.*` glass surfaces in Flutter `Opacity`, `AnimatedOpacity`,
 ///   `FadeTransition`, or `ClipRRect` (which breaks live backdrop sampling).
-/// - Calibrated "Goldilocks" clear-glass refraction optics (`blur: 0.5–1.0`,
-///   `thickness: 14.5–16.5`, `refractiveIndex: 1.17–1.21`,
-///   `chromaticAberration: 0.32–0.42`, `lightIntensity: 1.70–1.95`,
-///   `ambientStrength: 0.48`, `glassColor` dark alpha `0.06`–`0.08`, and
-///   `GlassQuality.premium`) so underlying card borders and text remain razor-sharp
-///   and visibly curve at the glass perimeter with zero washout or UV mirroring.
+/// - Calibrated strong clear-glass refraction optics (`blur: 0.0–0.85`,
+///   `thickness: 20.0–26.0`, `refractiveIndex: 1.30–1.42`,
+///   `chromaticAberration: 0.40–0.56`, `lightIntensity: 1.75–2.00`,
+///   `ambientStrength: 0.48`, `glassColor` dark alpha `0.06`–`0.08`) so
+///   underlying text and colors visibly bend around capsule edges while staying
+///   GPU-efficient on both flagship and midrange hardware.
 class RealLiquidGlassTheme {
   RealLiquidGlassTheme._();
+
+  static const MethodChannel _perfChannel =
+      MethodChannel('hu.mlnlbrt.tintanaplo/device_perf');
+
+  static GlassPerformanceTier _performanceTier = GlassPerformanceTier.high;
+  static bool _hardwareTierDetected = false;
+
+  /// Active GPU tier (`high` by default / on flagships, `balanced` on
+  /// midrange/lower-end Android GPUs).
+  static GlassPerformanceTier get performanceTier => _performanceTier;
+
+  static bool get isBalancedGpuTier =>
+      _performanceTier == GlassPerformanceTier.balanced;
+
+  @visibleForTesting
+  static void setPerformanceTierForTesting(GlassPerformanceTier tier) {
+    _performanceTier = tier;
+    _hardwareTierDetected = true;
+  }
+
+  @visibleForTesting
+  static void resetPerformanceTierForTesting() {
+    _performanceTier = GlassPerformanceTier.high;
+    _hardwareTierDetected = false;
+  }
+
+  /// Pure helper classifying Android hardware metadata into [GlassPerformanceTier]
+  /// with zero disk or platform overhead.
+  static GlassPerformanceTier classifyAndroidHardware({
+    String socModel = '',
+    String hardware = '',
+    String board = '',
+    String model = '',
+    String manufacturer = '',
+    bool isLowRam = false,
+  }) {
+    if (isLowRam) return GlassPerformanceTier.balanced;
+    final combined =
+        '$socModel $hardware $board $model $manufacturer'.toLowerCase();
+    // Flagship SoCs & GPUs: always keep full 120Hz premium multi-pass optics.
+    final isFlagship = RegExp(
+      r'(sm8\d{3}|kalama|pineapple|sun|taro|lahaina|sm-s9\d{2}|'
+      r'dimensity\s*9\d{3}|mt69\d{2}|exynos\s*2[245]\d{2}|tensor\s*g[345])',
+    ).hasMatch(combined);
+    if (isFlagship) return GlassPerformanceTier.high;
+
+    // Midrange / lower-end GPUs (e.g. Honor Magic Lite series, Snapdragon 4/6/7s
+    // series, Adreno 610/619/710, Helio, midrange Exynos/Unisoc): cut multi-tap
+    // blur & blend passes while keeping single-pass Snell refraction smooth.
+    final isMidrangeOrLower = RegExp(
+      r'(magic\s*\d*\s*lite|brp-|ali-|rmo-|any-|'
+      r'sm6\d{3}|sm4\d{3}|sdm6\d{2}|sdm4\d{2}|qcm6\d{3}|sm7125|sm7325|sm7435|'
+      r'bengal|khaje|parrot|blair|holi|crow|cliff|stratos|'
+      r'helio|mt67\d{2}|mt6833|mt6853|mt6877|mt6879|mt6883|dimensity\s*6\d{3}|'
+      r'exynos\s*(850|1280|1330|1380|1480)|s5e8825|s5e8835|s5e8845|'
+      r'unisoc|ums\d+|t606|t612|t616|t618|t760)',
+    ).hasMatch(combined);
+    return isMidrangeOrLower
+        ? GlassPerformanceTier.balanced
+        : GlassPerformanceTier.high;
+  }
+
+  /// Queries Android's in-memory `Build` / `ActivityManager` profile once at
+  /// startup (no disk I/O) to adapt blur & shader quality automatically.
+  static Future<void> detectHardwareTier() async {
+    if (_hardwareTierDetected || !isAndroidPlatform) return;
+    _hardwareTierDetected = true;
+    try {
+      final raw = await _perfChannel
+          .invokeMapMethod<String, dynamic>('getGraphicsProfile')
+          .timeout(const Duration(milliseconds: 250));
+      if (raw == null) return;
+      final detected = classifyAndroidHardware(
+        socModel: raw['socModel']?.toString() ?? '',
+        hardware: raw['hardware']?.toString() ?? '',
+        board: raw['board']?.toString() ?? '',
+        model: raw['model']?.toString() ?? '',
+        manufacturer: raw['manufacturer']?.toString() ?? '',
+        isLowRam: raw['isLowRam'] == true,
+      );
+      if (detected != _performanceTier) {
+        _performanceTier = detected;
+        TintaLiquidGlassManager.revision.value++;
+      }
+    } catch (_) {
+      // Keep default high tier when channel is unavailable (e.g. unit tests).
+    }
+  }
 
   /// Upper-left 135-degree primary specular highlight angle matching `GlassDefaults.lightAngle`.
   static const double specularLightAngle = 0.75 * math.pi;
 
-  /// Smooth dome magnification for bottom navigation droplets without UV mirroring.
-  static const double tabMagnification = 1.09;
+  /// Stronger convex-dome magnification for bottom navigation droplets so
+  /// underlying text and colors visibly bend around the capsule edges.
+  static const double tabMagnification = 1.13;
 
-  /// Smooth dome magnification for inline/segmented bars.
-  static const double segmentedMagnification = 1.07;
+  /// Smooth convex-dome magnification for inline/segmented bars.
+  static const double segmentedMagnification = 1.10;
 
-  /// Meniscus pinch strength curving only the outer lens perimeter cleanly.
-  static const double indicatorPinchStrength = 0.20;
+  /// Pronounced meniscus edge pinch curving background lines cleanly along the
+  /// capsule perimeter without causing center UV folding.
+  static const double indicatorPinchStrength = 0.32;
 
   /// Springy, elastic jelly squeeze factor for interactive glass buttons/chips.
   static const double buttonStretch = 0.30;
@@ -53,9 +153,25 @@ class RealLiquidGlassTheme {
   static const lgw.IndicatorLensOptics segmentedLensOptics =
       lgw.IndicatorLensOptics.disabled;
 
-  /// Always forces `GlassQuality.premium` for all Real Liquid Glass surfaces.
-  /// (`AdaptiveGlass` handles software/Skia/headless test fallback automatically.)
-  static lgw.GlassQuality resolveQuality() => lgw.GlassQuality.premium;
+  /// Resolves `GlassQuality.premium` on flagship hardware (e.g. S24 Ultra) and
+  /// lightweight single-pass `GlassQuality.standard` on balanced/midrange GPUs
+  /// (e.g. Honor Magic 8 Lite) to avoid multi-tap blur stalls.
+  static lgw.GlassQuality resolveQuality() => isBalancedGpuTier
+      ? lgw.GlassQuality.standard
+      : lgw.GlassQuality.premium;
+
+  /// Resolves background track quality for `GlassTabBar` surfaces.
+  static lgw.GlassQuality resolveBackgroundQuality() => isBalancedGpuTier
+      ? lgw.GlassQuality.standard
+      : lgw.GlassQuality.premium;
+
+  /// Resolves inner Gaussian blur sigma for `GlassTabBar` (`0.0` on balanced
+  /// GPUs to eliminate an extra multi-tap blur pass while preserving refraction).
+  static double resolveInnerBlur() => isBalancedGpuTier ? 0.0 : 0.75;
+
+  /// Enables liquid SDF shape blending on flagship GPUs and skips the extra
+  /// blend pass on lower-end GPUs for locked high refresh rates.
+  static bool resolveEnableBlend() => !isBalancedGpuTier;
 
   static lgw.LiquidGlassSettings _buildOpticalSettings({
     required Brightness brightness,
@@ -77,11 +193,15 @@ class RealLiquidGlassTheme {
     final lightNorm =
         (t.lightIntensity / LiquidGlassTuning.maxLightIntensity).clamp(0.0, 1.0);
 
+    // Stronger physical bevel thickness + optical glass IOR (1.30–1.42) so
+    // background text and colors visibly bend around capsule edges in the exact
+    // same single-pass Snell refraction shader (zero extra GPU passes).
     final thickness =
-        (thicknessOverride ?? (14.5 + refNorm * 2.0)).clamp(14.5, 16.5);
-    final ri = (1.17 + refNorm * 0.04).clamp(1.17, 1.21);
-    final dispersion = (0.32 + dispNorm * 0.10).clamp(0.32, 0.42);
-    final light = (1.70 + lightNorm * 0.25).clamp(1.70, 1.95);
+        (thicknessOverride ?? (20.0 + refNorm * 6.0)).clamp(20.0, 26.0);
+    final ri = (1.30 + refNorm * 0.12).clamp(1.30, 1.42);
+    final dispersion = (0.40 + dispNorm * 0.16).clamp(0.40, 0.56);
+    final light = (1.75 + lightNorm * 0.25).clamp(1.75, 2.00);
+    final effectiveBlur = isBalancedGpuTier ? 0.0 : blur;
 
     final glassColor = tintColor != null
         ? (tintColor.a > 0.16
@@ -94,19 +214,19 @@ class RealLiquidGlassTheme {
     return lgw.LiquidGlassSettings(
       glassColor: glassColor,
       thickness: thickness,
-      blur: blur,
+      blur: effectiveBlur,
       chromaticAberration: dispersion,
       lightAngle: specularLightAngle,
       lightIntensity: light,
       refractiveIndex: ri,
-      saturation: saturationOverride ?? (isDark ? 1.40 : 1.25),
-      glowIntensity: 0.90,
+      saturation: saturationOverride ?? (isDark ? 1.42 : 1.26),
+      glowIntensity: 0.92,
       ambientStrength: 0.48,
-      ambientRim: ambientRimOverride ?? (isDark ? 0.48 : 0.34),
-      rimLight: rimLightOverride ?? (isDark ? 0.76 : 0.56),
+      ambientRim: ambientRimOverride ?? (isDark ? 0.52 : 0.38),
+      rimLight: rimLightOverride ?? (isDark ? 0.84 : 0.62),
       rimShade: 0.0,
       rimShadeEnds: 0.0,
-      fresnelStrength: fresnelOverride ?? 1.38,
+      fresnelStrength: fresnelOverride ?? 1.46,
       specularSharpness: lgw.GlassSpecularSharpness.sharp,
       lensModel: lgw.GlassLensModel.spherical,
       platformViewFallbackColor: isDark
@@ -116,24 +236,24 @@ class RealLiquidGlassTheme {
   }
 
   /// App-wide classic-optics `GlassThemeData` tuned for `Real Liquid Glass` so
-  /// any un-overridden `lgw.*` widget inherits `GlassQuality.premium` and
-  /// crystal-clear Goldilocks water-like glass optics without blur washout.
+  /// any un-overridden `lgw.*` widget inherits strong edge refraction and crisp
+  /// specular depth without blur washout.
   static lgw.GlassThemeData get themeData => const lgw.GlassThemeData(
         style: lgw.GlassStyle.classic,
         dark: lgw.GlassThemeVariant(
           quality: lgw.GlassQuality.premium,
           settings: lgw.GlassThemeSettings(
             glassColor: Color(0x0FFFFFFF),
-            thickness: 15.5,
-            blur: 0.75,
-            chromaticAberration: 0.37,
+            thickness: 23.0,
+            blur: 0.70,
+            chromaticAberration: 0.46,
             lightAngle: specularLightAngle,
-            lightIntensity: 1.82,
+            lightIntensity: 1.88,
             ambientStrength: 0.48,
-            refractiveIndex: 1.19,
-            saturation: 1.40,
-            fresnelStrength: 1.38,
-            rimLight: 0.76,
+            refractiveIndex: 1.36,
+            saturation: 1.42,
+            fresnelStrength: 1.46,
+            rimLight: 0.84,
             rimShade: 0.0,
             rimShadeEnds: 0.0,
             specularSharpness: lgw.GlassSpecularSharpness.sharp,
@@ -144,16 +264,16 @@ class RealLiquidGlassTheme {
           quality: lgw.GlassQuality.premium,
           settings: lgw.GlassThemeSettings(
             glassColor: Color(0x38FFFFFF),
-            thickness: 15.5,
-            blur: 0.75,
-            chromaticAberration: 0.37,
+            thickness: 23.0,
+            blur: 0.70,
+            chromaticAberration: 0.46,
             lightAngle: specularLightAngle,
-            lightIntensity: 1.82,
+            lightIntensity: 1.88,
             ambientStrength: 0.48,
-            refractiveIndex: 1.19,
-            saturation: 1.25,
-            fresnelStrength: 1.38,
-            rimLight: 0.56,
+            refractiveIndex: 1.36,
+            saturation: 1.26,
+            fresnelStrength: 1.46,
+            rimLight: 0.62,
             rimShade: 0.0,
             rimShadeEnds: 0.0,
             specularSharpness: lgw.GlassSpecularSharpness.sharp,
@@ -163,8 +283,8 @@ class RealLiquidGlassTheme {
       );
 
   /// Maps Developer Options live tuning (`LiquidGlassTuning`) into
-  /// crystal-clear "Goldilocks" `LiquidGlassSettings` (`blur: 0.5–1.0`,
-  /// `thickness: 14.5–16.5`, `refractiveIndex: 1.17–1.21`) for bars, pills,
+  /// high-refraction clear-glass `LiquidGlassSettings` (`blur: 0.0–1.0`,
+  /// `thickness: 20.0–26.0`, `refractiveIndex: 1.30–1.42`) for bars, pills,
   /// buttons, chips, thumbs, dialogs, and modal sheets.
   static lgw.LiquidGlassSettings trackSettings({
     required Brightness brightness,
@@ -175,7 +295,9 @@ class RealLiquidGlassTheme {
   }) {
     final t = tuning ?? TintaLiquidGlassManager.activeTuning;
     final blurNorm = (t.blur / LiquidGlassTuning.maxBlur).clamp(0.0, 1.0);
-    final blur = (blurOverride ?? (0.5 + blurNorm * 0.5)).clamp(0.5, 1.0);
+    final blur = isBalancedGpuTier
+        ? 0.0
+        : (blurOverride ?? (0.5 + blurNorm * 0.5)).clamp(0.5, 1.0);
     return _buildOpticalSettings(
       brightness: brightness,
       tuning: t,
@@ -187,7 +309,7 @@ class RealLiquidGlassTheme {
 
   /// Visible translucent capsule/circle settings for top Timetable controls and
   /// active day lens (`Colors.white.withValues(alpha: 0.08)` dark fill, glossy
-  /// specular rim highlight, and Goldilocks refraction).
+  /// specular rim highlight, and strong curved edge refraction).
   static lgw.LiquidGlassSettings topControlSettings({
     required Brightness brightness,
     LiquidGlassTuning? tuning,
@@ -208,14 +330,14 @@ class RealLiquidGlassTheme {
       brightness: brightness,
       tuning: tuning,
       tintColor: effectiveTint,
-      blurOverride: 0.75,
+      blurOverride: isBalancedGpuTier ? 0.0 : 0.70,
     );
   }
 
-  /// Clear, Goldilocks water-like lens droplet optics (`blur: 0.0` at the outer
-  /// pass paired with `innerBlur: 0.75`, `thickness: 14.5–16.5`,
-  /// `refractiveIndex: 1.17–1.21`, `chromaticAberration: 0.32–0.42`,
-  /// `lightIntensity: 1.70–1.95`, `ambientStrength: 0.48`) with a crisp
+  /// Clear, high-IOR water-droplet lens optics (`blur: 0.0` at the outer pass
+  /// paired with strong Snell refraction `thickness: 20.0–26.0`,
+  /// `refractiveIndex: 1.30–1.42`, `chromaticAberration: 0.40–0.56`,
+  /// `lightIntensity: 1.75–2.00`, `ambientStrength: 0.48`) with a crisp
   /// wet-glass specular border highlight.
   static lgw.LiquidGlassSettings indicatorSettings({
     required Brightness brightness,
@@ -231,10 +353,10 @@ class RealLiquidGlassTheme {
               ? Colors.white.withValues(alpha: 0.06)
               : Colors.white.withValues(alpha: 0.22)),
       blur: 0.0,
-      ambientRimOverride: isDark ? 0.52 : 0.36,
-      rimLightOverride: isDark ? 0.80 : 0.60,
-      fresnelOverride: 1.42,
-      saturationOverride: isDark ? 1.42 : 1.26,
+      ambientRimOverride: isDark ? 0.56 : 0.40,
+      rimLightOverride: isDark ? 0.88 : 0.66,
+      fresnelOverride: 1.54,
+      saturationOverride: isDark ? 1.44 : 1.28,
     );
   }
 

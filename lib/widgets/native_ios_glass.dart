@@ -32,6 +32,14 @@ String sfSymbolForMaterialIcon(IconData? icon) {
   if (code == Icons.remove_rounded.codePoint) return 'minus';
   if (code == Icons.done_all_rounded.codePoint) return 'checkmark.circle';
   if (code == Icons.refresh_rounded.codePoint) return 'arrow.clockwise';
+  if (code == Icons.view_stream_rounded.codePoint) return 'square.grid.2x2';
+  if (code == Icons.menu_book_rounded.codePoint) return 'book';
+  if (code == Icons.assignment_late_rounded.codePoint) return 'doc.text';
+  if (code == Icons.inbox_rounded.codePoint) return 'tray';
+  if (code == Icons.send_rounded.codePoint) return 'paperplane';
+  if (code == Icons.sort_by_alpha_rounded.codePoint) return 'textformat.abc';
+  if (code == Icons.trending_up_rounded.codePoint) return 'arrow.up.right';
+  if (code == Icons.trending_down_rounded.codePoint) return 'arrow.down.right';
   return 'sparkles';
 }
 
@@ -53,8 +61,10 @@ class NativeIosGlassTabItem {
 
   Map<String, dynamic> toMap() => <String, dynamic>{
         'title': title,
-        'sfSymbol': sfSymbol,
-        'selectedSfSymbol': selectedSfSymbol,
+        'sfSymbol': sfSymbol.isNotEmpty ? sfSymbol : 'circle',
+        'selectedSfSymbol': selectedSfSymbol.isNotEmpty
+            ? selectedSfSymbol
+            : (sfSymbol.isNotEmpty ? sfSymbol : 'circle.fill'),
         'hasBadge': hasBadge,
         'badgeColor': badgeColor?.toARGB32(),
       };
@@ -222,6 +232,9 @@ class _NativeIosGlassTabBarState extends State<NativeIosGlassTabBar> {
               widget.onTabSelected(call.arguments as int);
             }
           });
+          // Re-sync current tabs/theme immediately in case Flutter rebuilt
+          // while the native UiKitView was being instantiated.
+          ch.invokeMethod<void>('update', _buildParams()).catchError((_) {});
         },
       ),
     );
@@ -269,8 +282,8 @@ class NativeIosGlassSegmentItem {
 
   Map<String, dynamic> toMap() => <String, dynamic>{
         'label': label,
-        'subLabel': subLabel,
-        'sfSymbol': sfSymbol,
+        'subLabel': (subLabel != null && subLabel!.isNotEmpty) ? subLabel : null,
+        'sfSymbol': (sfSymbol != null && sfSymbol!.isNotEmpty) ? sfSymbol : null,
         'isHighlighted': isHighlighted,
       };
 }
@@ -445,6 +458,9 @@ class _NativeIosGlassSegmentedBarState
               widget.onSelected(call.arguments as int);
             }
           });
+          // Re-sync current segments/theme immediately in case Flutter rebuilt
+          // while the native UiKitView was being instantiated.
+          ch.invokeMethod<void>('update', _buildParams()).catchError((_) {});
         },
       ),
     );
@@ -612,6 +628,7 @@ class _NativeIosGlassButtonState extends State<NativeIosGlassButton> {
               widget.onTap?.call();
             }
           });
+          ch.invokeMethod<void>('update', _buildParams()).catchError((_) {});
         },
       ),
     );

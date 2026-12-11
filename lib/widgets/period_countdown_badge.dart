@@ -338,7 +338,7 @@ class LiveCountdownProgressScope extends StatefulWidget {
 
 class _LiveCountdownProgressScopeState
     extends State<LiveCountdownProgressScope>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _refillCtrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 500),
@@ -346,10 +346,14 @@ class _LiveCountdownProgressScopeState
   Ticker? _finalMinuteTicker;
   Timer? _boundaryTimer;
   final ValueNotifier<int> _frameTick = ValueNotifier<int>(0);
+  AppLifecycleState? _lifecycleState;
 
   bool _wasAboveOneMinute = false;
   double _lastNormalFraction = 1.0;
   double _refillFrom = 0.0;
+
+  bool get _isAppForeground =>
+      _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
 
   int get _totalMs => widget.endTime
       .difference(widget.startTime)
@@ -365,6 +369,8 @@ class _LiveCountdownProgressScopeState
   @override
   void initState() {
     super.initState();
+    _lifecycleState = WidgetsBinding.instance.lifecycleState;
+    WidgetsBinding.instance.addObserver(this);
     final remMs = widget.endTime.difference(_sampleNow()).inMilliseconds;
     _lastNormalFraction = (remMs / _totalMs).clamp(0.0, 1.0);
     if (remMs <= 60000) {
@@ -399,10 +405,34 @@ class _LiveCountdownProgressScopeState
     _syncTimingState(allowRefillTrigger: !windowChanged, checkTickerMode: true);
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
+    if (state != AppLifecycleState.resumed) {
+      _boundaryTimer?.cancel();
+      _boundaryTimer = null;
+      _stopFinalMinuteTicker();
+      if (_refillCtrl.isAnimating) {
+        _refillCtrl.stop(canceled: false);
+      }
+      return;
+    }
+    if (mounted) {
+      _syncTimingState(allowRefillTrigger: false, checkTickerMode: true);
+      _frameTick.value++;
+    }
+  }
+
   void _syncTimingState({
     required bool allowRefillTrigger,
     bool checkTickerMode = true,
   }) {
+    if (!_isAppForeground) {
+      _boundaryTimer?.cancel();
+      _boundaryTimer = null;
+      _stopFinalMinuteTicker();
+      return;
+    }
     final remMs = widget.endTime.difference(_sampleNow()).inMilliseconds;
     if (remMs > 60000) {
       _wasAboveOneMinute = true;
@@ -472,6 +502,7 @@ class _LiveCountdownProgressScopeState
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _boundaryTimer?.cancel();
     _finalMinuteTicker?.dispose();
     _refillCtrl.dispose();

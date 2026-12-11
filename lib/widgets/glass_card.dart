@@ -966,8 +966,40 @@ class GradeFirstSeenGlow extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Stack(
+      clipBehavior: Clip.none,
       fit: StackFit.passthrough,
       children: [
+        // Soft outer border glow matching the grade/accent color (outside
+        // ClipRRect so the BoxShadow radiates cleanly around the card border).
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 500),
+              curve: Curves.easeOutCubic,
+              decoration: BoxDecoration(
+                borderRadius: borderRadius,
+                boxShadow: isGlowing
+                    ? <BoxShadow>[
+                        BoxShadow(
+                          color: accentColor.withValues(
+                            alpha: isDark ? 0.34 : 0.24,
+                          ),
+                          blurRadius: 16,
+                          spreadRadius: 0.5,
+                        ),
+                        BoxShadow(
+                          color: accentColor.withValues(
+                            alpha: isDark ? 0.18 : 0.12,
+                          ),
+                          blurRadius: 6,
+                          spreadRadius: 0,
+                        ),
+                      ]
+                    : const <BoxShadow>[],
+              ),
+            ),
+          ),
+        ),
         child,
         Positioned.fill(
           child: IgnorePointer(
@@ -981,32 +1013,18 @@ class GradeFirstSeenGlow extends StatelessWidget {
                   decoration: BoxDecoration(
                     borderRadius: borderRadius,
                     border: Border.all(
-                      color: accentColor.withValues(alpha: isDark ? 0.65 : 0.55),
-                      width: 1.35,
+                      color: accentColor.withValues(alpha: isDark ? 0.72 : 0.62),
+                      width: 1.5,
                     ),
                     gradient: LinearGradient(
                       begin: Alignment.centerLeft,
                       end: Alignment.centerRight,
                       colors: [
-                        accentColor.withValues(alpha: isDark ? 0.16 : 0.10),
+                        accentColor.withValues(alpha: isDark ? 0.14 : 0.09),
                         accentColor.withValues(alpha: isDark ? 0.04 : 0.02),
                         Colors.transparent,
                       ],
                       stops: const [0.0, 0.45, 1.0],
-                    ),
-                  ),
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 7, left: 7),
-                      child: Container(
-                        width: 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: accentColor,
-                        ),
-                      ),
                     ),
                   ),
                 ),

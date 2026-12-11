@@ -7,6 +7,8 @@ import 'package:kreta_api/kreta_api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/dynamic_icon_service.dart';
+import '../services/home_widget_sync_service.dart';
+import '../services/homework_reminder_service.dart';
 import '../services/menetrend_service.dart';
 import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
@@ -25,6 +27,9 @@ class SettingsProvider extends ChangeNotifier {
   final TokenStorageService _storage;
   UserProfilePrefs _prefs;
   String _activeAccountKey = 'default';
+  int _accountSwitchGeneration = 0;
+
+  int get accountSwitchGeneration => _accountSwitchGeneration;
   List<SavedKretaAccount> _savedAccounts = const <SavedKretaAccount>[];
   Future<void> Function(String accountKey)? onSwitchAccount;
   Future<void> Function()? onAddAccount;
@@ -312,13 +317,17 @@ class SettingsProvider extends ChangeNotifier {
   Future<void> setActiveAccountKey(String accountKey) async {
     final normalized =
         accountKey.trim().isEmpty ? 'default' : accountKey.trim();
+    final switchGen = ++_accountSwitchGeneration;
     final wasAlreadyActive = _activeAccountKey == normalized;
     _activeAccountKey = normalized;
 
     final prevHadMigrated = _prefs.extras['accountProfileMigrated'] == true;
-    final scopedPrefs = _prefs.scopedForAccount(normalized).effectiveForPlatform();
+    final scopedPrefs =
+        _prefs.scopedForAccount(normalized).effectiveForPlatform();
     final profileChanged = scopedPrefs.nickname != _prefs.nickname ||
         scopedPrefs.customPhotoPath != _prefs.customPhotoPath ||
+        scopedPrefs.extras['_scopedAccountKey'] !=
+            _prefs.extras['_scopedAccountKey'] ||
         !prevHadMigrated;
     if (profileChanged) {
       _prefs = scopedPrefs;
@@ -340,8 +349,11 @@ class SettingsProvider extends ChangeNotifier {
     _glowingGradeIds = <String>{};
     _gradePrefsLoaded = false;
     _gradePrefsLoadFuture = null;
+    _safeNotifyListeners();
     try {
       final sp = await _safePrefs();
+      // Discard stale async disk reads if a newer account switch superseded us.
+      if (switchGen != _accountSwitchGeneration) return;
       if (sp != null) {
         _completedHomeworkIds =
             (sp.getStringList(_scopedHomeworkKey) ?? const <String>[])
@@ -360,6 +372,7 @@ class SettingsProvider extends ChangeNotifier {
         _completedHomeworkVersion++;
       }
     } catch (_) {}
+    if (switchGen != _accountSwitchGeneration) return;
     _safeNotifyListeners();
   }
 
@@ -436,8 +449,18 @@ class SettingsProvider extends ChangeNotifier {
     notifyListeners();
 
     final capturedHwKey = _scopedHomeworkKey;
+    final capturedAcctKey = _activeAccountKey;
     final queued = _saveQueue.then((_) async {
       await saveCompletedHomeworkIdsToPrefs(next, prefsKey: capturedHwKey);
+      await HomeworkReminderService.instance.resyncWithCachedData(
+        completedHomeworkIds: next,
+        prefsOverride: _prefs,
+        accountKeyOverride: capturedAcctKey,
+      );
+      await HomeWidgetSyncService.instance.resyncHomeworksWithCompletedIds(
+        next,
+        prefsOverride: _prefs,
+      );
     }).catchError((_) {});
     _saveQueue = queued;
     return queued;
@@ -473,8 +496,18 @@ class SettingsProvider extends ChangeNotifier {
     notifyListeners();
 
     final capturedHwKey = _scopedHomeworkKey;
+    final capturedAcctKey = _activeAccountKey;
     final queued = _saveQueue.then((_) async {
       await saveCompletedHomeworkIdsToPrefs(next, prefsKey: capturedHwKey);
+      await HomeworkReminderService.instance.resyncWithCachedData(
+        completedHomeworkIds: next,
+        prefsOverride: _prefs,
+        accountKeyOverride: capturedAcctKey,
+      );
+      await HomeWidgetSyncService.instance.resyncHomeworksWithCompletedIds(
+        next,
+        prefsOverride: _prefs,
+      );
     }).catchError((_) {});
     _saveQueue = queued;
     return queued;

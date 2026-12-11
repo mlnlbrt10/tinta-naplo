@@ -878,8 +878,11 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
     _ticker = createTicker(_onTick);
   }
 
+  bool get _isAppForeground =>
+      _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
+
   void _onTick(Duration elapsed) {
-    if (!mounted || !widget.enabled) return;
+    if (!mounted || !widget.enabled || !_isAppForeground) return;
     final prev = _lastElapsed;
     _lastElapsed = elapsed;
     // Discard the first tick's elapsed jump after ticker start/resume so
@@ -901,6 +904,7 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
+    if (!_isAppForeground) return false;
     final isHorizontal = notification.metrics.axis == Axis.horizontal;
     if (notification is ScrollStartNotification) {
       _controller.notifyScrollActivity(isHorizontal: isHorizontal);
@@ -920,8 +924,7 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
     if (!mounted) return;
     final tickerEnabled = TickerMode.valuesOf(context).enabled;
     final routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
-    final appActive =
-        _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
+    final appActive = _isAppForeground;
 
     // Smoothly ramp snow speed/opacity behind non-opaque popups/sheets instead
     // of snapping or freezing mid-air during route transitions.
@@ -942,7 +945,7 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
       ticker.start();
     } else if (!shouldRun && ticker.isActive) {
       _lastElapsed = null;
-      ticker.stop(canceled: false);
+      ticker.stop(canceled: true);
     }
     if (!widget.enabled) {
       _controller.resetAll();
@@ -958,6 +961,16 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycleState = state;
+    if (state != AppLifecycleState.resumed) {
+      // Immediately halt snowfall Ticker & clear touch wind on inactive/paused
+      // so Android's 120Hz app-exit gesture experiences zero particle repaints.
+      _lastElapsed = null;
+      _controller.clearTouchPointer();
+      if (_ticker?.isActive ?? false) {
+        _ticker!.stop(canceled: true);
+      }
+      return;
+    }
     _syncTicker();
   }
 
@@ -1004,9 +1017,11 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
         key: const ValueKey<String>('christmas-snow-wind-listener'),
         behavior: HitTestBehavior.translucent,
         onPointerDown: (event) {
+          if (!_isAppForeground) return;
           _controller.updateTouchPointer(event.localPosition);
         },
         onPointerMove: (event) {
+          if (!_isAppForeground) return;
           _controller.updateTouchPointer(
             event.localPosition,
             delta: event.delta,
@@ -1324,13 +1339,16 @@ class _SnowAccumulatingCardState extends State<SnowAccumulatingCard> {
         },
         child: Stack(
           key: _cardKey,
+          fit: StackFit.passthrough,
           clipBehavior: Clip.hardEdge,
           children: [
             widget.child,
             Positioned.fill(
               child: IgnorePointer(
                 child: ClipRRect(
+                  key: const ValueKey<String>('snow-accumulating-cap-clip'),
                   borderRadius: widget.borderRadius,
+                  clipBehavior: Clip.antiAlias,
                   child: CustomPaint(
                     key: const ValueKey<String>('snow-accumulating-cap-paint'),
                     painter: _DynamicSnowCapPainter(
@@ -1401,13 +1419,18 @@ class _DynamicSnowCapPainter extends CustomPainter {
     final n = depths.length;
     if (n < 3) return;
 
-    final topLeftR = borderRadius.topLeft.x.clamp(0.0, size.width * 0.45);
-    final topRightR = borderRadius.topRight.x.clamp(0.0, size.width * 0.45);
-    final cardRRect = RRect.fromRectAndCorners(
-      Rect.fromLTWH(0, 0, size.width, max(size.height * 2.5, max(topLeftR, topRightR) * 2.2)),
-      topLeft: Radius.circular(topLeftR),
-      topRight: Radius.circular(topRightR),
-    );
+    // Exact normalized pill/card RRect matching BoxDecoration & ClipRRect
+    // (automatically scales oversized stadium radii like 999 to height/2).
+    final cardRRect = borderRadius.toRRect(Offset.zero & size).scaleRadii();
+    // Proportionally cap snow height on compact header pills (32–42px) so
+    // holiday snow stays crisp along the top rim without overflowing or
+    // overlapping centered pill text.
+    final effectiveMaxCap = min(
+      maxCapHeight,
+      max(3.0, size.height * 0.19),
+    ).clamp(2.5, maxCapHeight);
+    final heightScale =
+        maxCapHeight > 0.001 ? (effectiveMaxCap / maxCapHeight) : 1.0;
 
     canvas.save();
     canvas.clipRRect(cardRRect);
@@ -1422,8 +1445,9 @@ class _DynamicSnowCapPainter extends CustomPainter {
         final x = i * stepX;
         final t = i / (n - 1);
         // Smooth edge taper so snow feathers naturally along the rounded corners.
-        final cornerEase = pow(sin(pi * t).clamp(0.0, 1.0), 0.52).toDouble();
-        final d = (depths[i] * scaleY * cornerEase).clamp(0.0, maxCapHeight);
+        final cornerEase = pow(sin(pi * t).clamp(0.0, 1.0), 0.58).toDouble();
+        final d = (depths[i] * heightScale * scaleY * cornerEase)
+            .clamp(0.0, effectiveMaxCap);
         final y = d <= 0.02 ? 0.0 : (offsetY + d);
         return Offset(x, y);
       });
@@ -1453,7 +1477,7 @@ class _DynamicSnowCapPainter extends CustomPainter {
       return path;
     }
 
-    final mainPath = buildDriftPath(1.0, 0.8);
+    final mainPath = buildDriftPath(1.0, size.height <= 44.0 ? 0.45 : 0.8);
     final innerHighlightPath = buildDriftPath(0.56, 0.2);
 
     // 1. Soft GPU-friendly layered drop shadow beneath the snow drift
@@ -1462,7 +1486,7 @@ class _DynamicSnowCapPainter extends CustomPainter {
       ..color = Colors.black.withValues(alpha: isDark ? 0.16 : 0.06)
       ..style = PaintingStyle.fill;
     canvas.save();
-    canvas.translate(0, 2.0);
+    canvas.translate(0, size.height <= 44.0 ? 1.2 : 2.0);
     canvas.drawPath(mainPath, outerShadowPaint);
     canvas.restore();
 
@@ -1470,12 +1494,12 @@ class _DynamicSnowCapPainter extends CustomPainter {
       ..color = Colors.black.withValues(alpha: isDark ? 0.22 : 0.09)
       ..style = PaintingStyle.fill;
     canvas.save();
-    canvas.translate(0, 1.0);
+    canvas.translate(0, size.height <= 44.0 ? 0.6 : 1.0);
     canvas.drawPath(mainPath, innerShadowPaint);
     canvas.restore();
 
     // 2. Primary multi-stop snow-white to soft ice-blue gradient fill
-    final fillRect = Rect.fromLTWH(0, 0, size.width, maxCapHeight + 2.0);
+    final fillRect = Rect.fromLTWH(0, 0, size.width, effectiveMaxCap + 2.0);
     final fillPaint = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,

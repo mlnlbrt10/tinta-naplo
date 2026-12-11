@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,29 +25,54 @@ import 'animation_helpers.dart';
 import 'bug_report_sheet.dart';
 import 'frosted_inspection_modal.dart';
 import 'glass_card.dart';
+import 'grade_streak_widgets.dart';
 import 'real_liquid_glass.dart';
 import 'tinta_liquid_glass.dart';
 import 'tinta_toast.dart';
+
+/// In-memory cache avoiding repeated synchronous `File.existsSync()` disk
+/// calls during 120Hz `build()` / app-exit lifecycle transitions.
+final Map<String, bool> _avatarFileExistsCache = <String, bool>{};
+
+File? _resolveCachedExistingPhotoFile(String? rawPath) {
+  final path = rawPath?.trim();
+  if (path == null || path.isEmpty) return null;
+  final cached = _avatarFileExistsCache[path];
+  if (cached != null) {
+    return cached ? File(path) : null;
+  }
+  final file = File(path);
+  final exists = file.existsSync();
+  if (_avatarFileExistsCache.length > 24) {
+    _avatarFileExistsCache.clear();
+  }
+  _avatarFileExistsCache[path] = exists;
+  return exists ? file : null;
+}
 
 /// Sleek top-right CircleAvatar icon for the HomeScreen AppBar.
 /// Wrapped in a `Hero('profile_avatar_hero')` so tapping animates the avatar
 /// smoothly into the expanded Profile sheet and boomerangs it back on dismiss.
 class ProfileTopBarAvatar extends StatelessWidget {
   final UserProfilePrefs prefs;
+  final String? accountKey;
   final VoidCallback onTap;
 
   const ProfileTopBarAvatar({
     super.key,
     required this.prefs,
+    this.accountKey,
     required this.onTap,
   });
 
-  File? _resolveValidPhotoFile() {
+  File? _resolveValidPhotoFile(BuildContext context) {
     if (prefs.demoModeEnabled) return null;
-    final path = prefs.customPhotoPath;
-    if (path == null || path.trim().isEmpty) return null;
-    final file = File(path);
-    return file.existsSync() ? file : null;
+    final resolvedKey = accountKey ??
+        AppProvidersScope.maybeOf(context)?.settings.activeAccountKey;
+    final path = resolvedKey != null && resolvedKey.isNotEmpty
+        ? prefs.photoPathForAccount(resolvedKey)
+        : prefs.customPhotoPath;
+    return _resolveCachedExistingPhotoFile(path);
   }
 
   @override
@@ -55,7 +81,7 @@ class ProfileTopBarAvatar extends StatelessWidget {
     final avatarAccent = prefs.christmasModeEnabled
         ? OledTheme.christmasRedDark
         : scheme.primary;
-    final photoFile = _resolveValidPhotoFile();
+    final photoFile = _resolveValidPhotoFile(context);
     final isDemo = prefs.demoModeEnabled;
     final isMinimalist = prefs.minimalistModeEnabled;
     final avatarRadius = isMinimalist ? 14.0 : 19.0;
@@ -248,6 +274,7 @@ Future<void> showStreamlinedProfileSheet({
   required StoredSession session,
   KretaClient? kretaClient,
   WearSyncService? wearSyncService,
+  DashboardData? dashboardData,
   required UserProfilePrefs prefs,
   required ValueChanged<UserProfilePrefs> onPrefsChanged,
   required VoidCallback onOpenFullSettings,
@@ -271,6 +298,7 @@ Future<void> showStreamlinedProfileSheet({
         session: session,
         kretaClient: kretaClient,
         wearSyncService: wearSyncService,
+        dashboardData: dashboardData,
         initialPrefs: prefs,
         onPrefsChanged: onPrefsChanged,
         onOpenFullSettings: () {
@@ -288,6 +316,7 @@ class _StreamlinedProfileModalSheet extends StatefulWidget {
   final StoredSession session;
   final KretaClient? kretaClient;
   final WearSyncService? wearSyncService;
+  final DashboardData? dashboardData;
   final UserProfilePrefs initialPrefs;
   final ValueChanged<UserProfilePrefs> onPrefsChanged;
   final VoidCallback onOpenFullSettings;
@@ -297,6 +326,7 @@ class _StreamlinedProfileModalSheet extends StatefulWidget {
     required this.session,
     this.kretaClient,
     this.wearSyncService,
+    this.dashboardData,
     required this.initialPrefs,
     required this.onPrefsChanged,
     required this.onOpenFullSettings,
@@ -308,12 +338,18 @@ class _StreamlinedProfileModalSheet extends StatefulWidget {
 }
 
 class _StreamlinedProfileModalSheetState
-    extends State<_StreamlinedProfileModalSheet> {
+    extends State<_StreamlinedProfileModalSheet>
+    with SingleTickerProviderStateMixin {
   late UserProfilePrefs _prefs;
   final ImagePicker _imagePicker = ImagePicker();
   WearConnectionStatus _wearStatus = WearConnectionStatus.disconnected;
   SchoolYearSchedule? _schoolYearSchedule;
   String? _pinnedCountdownEventId;
+  late final AnimationController _boomerangSwapCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 340),
+  );
+  bool _isSwappingAccount = false;
 
   WearSyncService get _wearService =>
       widget.wearSyncService ?? WearSyncService.instance;
@@ -326,6 +362,27 @@ class _StreamlinedProfileModalSheetState
       unawaited(_loadWearStatus());
     }
     unawaited(_loadSchoolYearPreview());
+  }
+
+  @override
+  void dispose() {
+    _boomerangSwapCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _performBoomerangAccountSwitch(
+    SettingsProvider? settings,
+    String targetAccountKey,
+  ) async {
+    if (_isSwappingAccount) return;
+    _isSwappingAccount = true;
+    HapticFeedback.selectionClick();
+    try {
+      await _boomerangSwapCtrl.forward(from: 0.0);
+    } catch (_) {}
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    await settings?.onSwitchAccount?.call(targetAccountKey);
   }
 
   Future<void> _loadSchoolYearPreview() async {
@@ -357,9 +414,9 @@ class _StreamlinedProfileModalSheetState
       scope.settings.updatePrefs(next);
     } else {
       TokenStorageService.saveProfilePrefsToSharedPrefs(next);
+      widget.onPrefsChanged(next);
     }
     setState(() => _prefs = next);
-    widget.onPrefsChanged(next);
   }
 
   Future<void> _openNicknameEditorPopup(UserProfilePrefs activePrefs) async {
@@ -807,6 +864,7 @@ class _StreamlinedProfileModalSheetState
           resolvedPath = dest.path;
         } catch (_) {}
         if (!mounted) return;
+        _avatarFileExistsCache[resolvedPath] = true;
         _applyPrefs(activePrefs.withAccountPhotoPath(currentKey, resolvedPath));
       }
     } catch (e) {
@@ -820,9 +878,7 @@ class _StreamlinedProfileModalSheetState
     final path = accountKey != null
         ? prefs.photoPathForAccount(accountKey)
         : prefs.customPhotoPath;
-    if (path == null || path.trim().isEmpty) return null;
-    final file = File(path);
-    return file.existsSync() ? file : null;
+    return _resolveCachedExistingPhotoFile(path);
   }
 
   Widget _buildMenuIconBubble({
@@ -927,220 +983,278 @@ class _StreamlinedProfileModalSheetState
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Center(
-                      child: GestureDetector(
-                        key: const ValueKey<String>('profile-avatar-tap'),
-                        onTap: isDemo
-                            ? null
-                            : () => _openAvatarOptionsPopup(
-                                  activePrefs,
-                                  photoFile,
-                                ),
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Hero(
-                              tag: 'profile_avatar_hero',
-                              createRectTween: createLinearHeroRectTween,
-                              flightShuttleBuilder:
-                                  buildBoomerangBadgeHeroShuttle,
-                              child: Material(
-                                type: MaterialType.transparency,
-                                child: SizedBox.square(
-                                  dimension: 91,
-                                  child: FittedBox(
-                                    fit: BoxFit.contain,
-                                    child: Container(
-                                      padding: const EdgeInsets.all(3),
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: avatarAccent,
-                                          width: 2.5,
-                                        ),
-                                      ),
-                                      child: isDemo
-                                          ? DemoStudentAvatar(
-                                              size: 80,
-                                              accentColor: avatarAccent,
-                                              showClassBadge: true,
-                                            )
-                                          : CircleAvatar(
-                                              radius: 40,
-                                              backgroundColor: avatarAccent
-                                                  .withValues(alpha: 0.2),
-                                              backgroundImage: photoFile != null
-                                                  ? FileImage(photoFile)
-                                                  : null,
-                                              child: photoFile == null
-                                                  ? Icon(
-                                                      Icons.person_rounded,
-                                                      color: avatarAccent,
-                                                      size: 40,
-                                                    )
-                                                  : null,
-                                            ),
-                                    ),
-                                  ),
-                                ),
+                LayoutBuilder(
+                  builder: (headerCtx, constraints) {
+                    final maxW = constraints.maxWidth.isFinite
+                        ? constraints.maxWidth
+                        : 320.0;
+                    // Vector from center primary avatar (91x91, center at
+                    // maxW/2, 45.5) to top-right secondary avatar (40x40,
+                    // center at maxW - 20, 20).
+                    final swapDx = (maxW * 0.5 - 20.0).clamp(48.0, 220.0);
+                    const swapDy = 25.5;
+                    final primaryAvatarWidget = GestureDetector(
+                      key: const ValueKey<String>('profile-avatar-tap'),
+                      onTap: isDemo || _isSwappingAccount
+                          ? null
+                          : () => _openAvatarOptionsPopup(
+                                activePrefs,
+                                photoFile,
                               ),
-                            ),
-                            if (!isDemo)
-                              Positioned(
-                                bottom: -2,
-                                right: -2,
-                                child: _DeferredCameraBadge(
-                                  backgroundColor: scheme.primary,
-                                  iconColor: scheme.onPrimary,
-                                  borderColor: theme.scaffoldBackgroundColor,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      child: Tooltip(
-                        message: uwuLabel(
-                          'Hibabejelentés',
-                          enabled: activePrefs.uwuModeEnabled,
-                        ),
-                        child: TactileBounce(
-                          key: const ValueKey<String>(
-                            'profile-header-bug-report-btn',
-                          ),
-                          pressedScale: 0.92,
-                          onTap: () => showBugReportSheet(
-                            context,
-                            student: widget.student,
-                            prefs: activePrefs,
-                          ),
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.08)
-                                  : Colors.black.withValues(alpha: 0.06),
-                              border: Border.all(
-                                color: isDark
-                                    ? Colors.white.withValues(alpha: 0.14)
-                                    : Colors.black.withValues(alpha: 0.08),
-                                width: 0.9,
-                              ),
-                            ),
-                            child: Icon(
-                              Icons.bug_report_outlined,
-                              size: 20,
-                              color: OledTheme.semanticForeground(
-                                const Color(0xFFF59E0B),
-                                theme.brightness,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (secondaryAccount != null)
-                      Positioned(
-                        top: 0,
-                        right: 0,
-                        child: Tooltip(
-                          message: uwuLabel(
-                            'Váltás: $secondaryLabel',
-                            enabled: activePrefs.uwuModeEnabled,
-                          ),
-                          child: TactileBounce(
-                            key: const ValueKey<String>(
-                              'profile-quick-switch-btn',
-                            ),
-                            pressedScale: 0.92,
-                            onTap: () async {
-                              HapticFeedback.selectionClick();
-                              final nav = Navigator.of(context);
-                              nav.pop();
-                              await settings?.onSwitchAccount
-                                  ?.call(secondaryAccount.accountKey);
-                            },
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                Container(
-                                  width: 40,
-                                  height: 40,
-                                  padding: const EdgeInsets.all(2),
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: scheme.primary.withValues(alpha: 0.16),
-                                    border: Border.all(
-                                      color: scheme.primary.withValues(alpha: 0.55),
-                                      width: 1.4,
-                                    ),
-                                  ),
-                                  child: CircleAvatar(
-                                    radius: 17,
-                                    backgroundColor:
-                                        scheme.primary.withValues(alpha: 0.20),
-                                    backgroundImage: secondaryPhoto != null
-                                        ? FileImage(secondaryPhoto)
-                                        : null,
-                                    child: secondaryPhoto == null
-                                        ? Text(
-                                            secondaryLabel.isNotEmpty
-                                                ? secondaryLabel.characters.first
-                                                    .toUpperCase()
-                                                : '?',
-                                            style: theme.textTheme.labelMedium
-                                                ?.copyWith(
-                                              fontWeight: FontWeight.w900,
-                                              color: scheme.primary,
-                                            ),
-                                          )
-                                        : null,
-                                  ),
-                                ),
-                                Positioned(
-                                  right: -2,
-                                  bottom: -2,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Hero(
+                            tag: 'profile_avatar_hero',
+                            createRectTween: createLinearHeroRectTween,
+                            flightShuttleBuilder:
+                                buildBoomerangBadgeHeroShuttle,
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: SizedBox.square(
+                                dimension: 91,
+                                child: FittedBox(
+                                  fit: BoxFit.contain,
                                   child: Container(
-                                    width: 16,
-                                    height: 16,
+                                    padding: const EdgeInsets.all(3),
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
-                                      color: scheme.primary,
                                       border: Border.all(
-                                        color: theme.scaffoldBackgroundColor,
-                                        width: 1.5,
+                                        color: avatarAccent,
+                                        width: 2.5,
+                                      ),
+                                    ),
+                                    child: isDemo
+                                        ? DemoStudentAvatar(
+                                            size: 80,
+                                            accentColor: avatarAccent,
+                                            showClassBadge: true,
+                                          )
+                                        : CircleAvatar(
+                                            radius: 40,
+                                            backgroundColor: avatarAccent
+                                                .withValues(alpha: 0.2),
+                                            backgroundImage: photoFile != null
+                                                ? FileImage(photoFile)
+                                                : null,
+                                            child: photoFile == null
+                                                ? Icon(
+                                                    Icons.person_rounded,
+                                                    color: avatarAccent,
+                                                    size: 40,
+                                                  )
+                                                : null,
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (!isDemo)
+                            Positioned(
+                              bottom: -2,
+                              right: -2,
+                              child: _DeferredCameraBadge(
+                                backgroundColor: scheme.primary,
+                                iconColor: scheme.onPrimary,
+                                borderColor: theme.scaffoldBackgroundColor,
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+
+                    final secondaryAvatarWidget = secondaryAccount == null
+                        ? null
+                        : Tooltip(
+                            message: uwuLabel(
+                              'Váltás: $secondaryLabel',
+                              enabled: activePrefs.uwuModeEnabled,
+                            ),
+                            child: TactileBounce(
+                              key: const ValueKey<String>(
+                                'profile-quick-switch-btn',
+                              ),
+                              pressedScale: 0.92,
+                              onTap: () => _performBoomerangAccountSwitch(
+                                settings,
+                                secondaryAccount.accountKey,
+                              ),
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    padding: const EdgeInsets.all(2),
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color:
+                                          scheme.primary.withValues(alpha: 0.16),
+                                      border: Border.all(
+                                        color: scheme.primary
+                                            .withValues(alpha: 0.55),
+                                        width: 1.4,
+                                      ),
+                                    ),
+                                    child: CircleAvatar(
+                                      radius: 17,
+                                      backgroundColor: scheme.primary
+                                          .withValues(alpha: 0.20),
+                                      backgroundImage: secondaryPhoto != null
+                                          ? FileImage(secondaryPhoto)
+                                          : null,
+                                      child: secondaryPhoto == null
+                                          ? Text(
+                                              secondaryLabel.isNotEmpty
+                                                  ? secondaryLabel
+                                                      .characters.first
+                                                      .toUpperCase()
+                                                  : '?',
+                                              style: theme.textTheme.labelMedium
+                                                  ?.copyWith(
+                                                fontWeight: FontWeight.w900,
+                                                color: scheme.primary,
+                                              ),
+                                            )
+                                          : null,
+                                    ),
+                                  ),
+                                  Positioned(
+                                    right: -2,
+                                    bottom: -2,
+                                    child: Container(
+                                      width: 16,
+                                      height: 16,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: scheme.primary,
+                                        border: Border.all(
+                                          color: theme.scaffoldBackgroundColor,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                      child: Icon(
+                                        Icons.swap_horiz_rounded,
+                                        size: 10,
+                                        color: scheme.onPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+
+                    return AnimatedBuilder(
+                      animation: _boomerangSwapCtrl,
+                      builder: (_, __) {
+                        final t = Curves.easeInOutCubicEmphasized.transform(
+                          _boomerangSwapCtrl.value.clamp(0.0, 1.0),
+                        );
+                        final arc = math.sin(t * math.pi);
+                        // Primary avatar boomerangs up-right along upper arc
+                        // while shrinking from 91px -> 40px.
+                        final primaryOffset = Offset(
+                          swapDx * t,
+                          -swapDy * t - arc * 26.0,
+                        );
+                        final primaryScale = 1.0 - 0.56 * t;
+                        // Secondary avatar boomerangs down-left along lower arc
+                        // while growing from 40px -> 91px into center stage.
+                        final secondaryOffset = Offset(
+                          -swapDx * t,
+                          swapDy * t + arc * 22.0,
+                        );
+                        final secondaryScale = 1.0 + 1.275 * t;
+
+                        return Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.center,
+                          children: [
+                            Center(
+                              child: Transform.translate(
+                                offset: primaryOffset,
+                                child: Transform.scale(
+                                  scale: primaryScale,
+                                  child: primaryAvatarWidget,
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              child: Tooltip(
+                                message: uwuLabel(
+                                  'Hibabejelentés',
+                                  enabled: activePrefs.uwuModeEnabled,
+                                ),
+                                child: TactileBounce(
+                                  key: const ValueKey<String>(
+                                    'profile-header-bug-report-btn',
+                                  ),
+                                  pressedScale: 0.92,
+                                  onTap: () => showBugReportSheet(
+                                    context,
+                                    student: widget.student,
+                                    prefs: activePrefs,
+                                  ),
+                                  child: Container(
+                                    width: 40,
+                                    height: 40,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: isDark
+                                          ? Colors.white.withValues(alpha: 0.08)
+                                          : Colors.black
+                                              .withValues(alpha: 0.06),
+                                      border: Border.all(
+                                        color: isDark
+                                            ? Colors.white
+                                                .withValues(alpha: 0.14)
+                                            : Colors.black
+                                                .withValues(alpha: 0.08),
+                                        width: 0.9,
                                       ),
                                     ),
                                     child: Icon(
-                                      Icons.swap_horiz_rounded,
-                                      size: 10,
-                                      color: scheme.onPrimary,
+                                      Icons.bug_report_outlined,
+                                      size: 20,
+                                      color: OledTheme.semanticForeground(
+                                        const Color(0xFFF59E0B),
+                                        theme.brightness,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ],
+                              ),
                             ),
-                          ),
-                        ),
-                      )
-                    else if (activePrefs.modalCloseMode.showTopX)
-                      Positioned(
-                        top: 0,
-                        right: 0,
-                        child: PopupTopCloseButton(
-                          onTap: () => Navigator.of(context).pop(),
-                        ),
-                      ),
-                  ],
+                            if (secondaryAvatarWidget != null)
+                              Positioned(
+                                top: 0,
+                                right: 0,
+                                child: Transform.translate(
+                                  offset: secondaryOffset,
+                                  child: Transform.scale(
+                                    scale: secondaryScale,
+                                    child: secondaryAvatarWidget,
+                                  ),
+                                ),
+                              )
+                            else if (activePrefs.modalCloseMode.showTopX)
+                              Positioned(
+                                top: 0,
+                                right: 0,
+                                child: PopupTopCloseButton(
+                                  onTap: () => Navigator.of(context).pop(),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    );
+                  },
                 ),
                 const SizedBox(height: 12),
                 Center(
@@ -1209,7 +1323,16 @@ class _StreamlinedProfileModalSheetState
                     ),
                   ),
                 ],
-                const SizedBox(height: 16),
+                const SizedBox(height: 10),
+                Center(
+                  child: GradeStreakHeaderPill(
+                    allGrades: widget.dashboardData?.allGrades ?? const <Grade>[],
+                    omissions: widget.dashboardData?.omissions ?? const <Omission>[],
+                    accountKey: currentKey,
+                    prefs: activePrefs,
+                  ),
+                ),
+                const SizedBox(height: 14),
               if (isAndroidPlatform && _wearStatus.isConnected) ...[
                 Container(
                   key: const ValueKey<String>('profile-wear-sync-card'),

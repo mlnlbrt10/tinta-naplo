@@ -18,7 +18,9 @@ class TintaBootAndTimeReceiver : BroadcastReceiver() {
             action == Intent.ACTION_DATE_CHANGED
         ) {
             runCatching { TintaLiveTickReceiver.refreshAndSchedule(context) }
+            runCatching { HomeworkWidgetProvider.updateAllWidgets(context) }
             runCatching { KretaNotificationDispatcher.rescheduleFromSavedPrefs(context) }
+            runCatching { HomeworkReminderReceiver.rescheduleAll(context) }
         }
     }
 }

@@ -614,9 +614,12 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     double ratio(DateTime start, DateTime end) {
       if (!localNow.isAfter(start)) return 0.0;
       if (!localNow.isBefore(end)) return 1.0;
-      final span = end.difference(start).inDays;
+      final startUtc = DateTime.utc(start.year, start.month, start.day);
+      final endUtc = DateTime.utc(end.year, end.month, end.day);
+      final nowUtc = DateTime.utc(localNow.year, localNow.month, localNow.day);
+      final span = endUtc.difference(startUtc).inDays;
       if (span <= 0) return 0.0;
-      return (localNow.difference(start).inDays / span).clamp(0.0, 1.0);
+      return (nowUtc.difference(startUtc).inDays / span).clamp(0.0, 1.0);
     }
 
     return _TermProgressSnapshot(

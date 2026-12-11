@@ -6775,6 +6775,7 @@ class _MoreScreenState extends State<MoreScreen>
                 onPrefsChanged: _updatePrefs,
                 kretaClient: widget.kretaClient,
                 wearSyncService: widget.wearSyncService,
+                dashboardData: widget.dashboardData,
               ),
             ),
           );
@@ -9729,6 +9730,7 @@ class _MoreScreenState extends State<MoreScreen>
                   onPrefsChanged: _updatePrefs,
                   kretaClient: widget.kretaClient,
                   wearSyncService: widget.wearSyncService,
+                  dashboardData: widget.dashboardData,
                 ),
               ),
             );
@@ -14725,7 +14727,7 @@ class _AppearanceLiveActivitySectionState
                           ),
                           Text(
                             uwuLabel(
-                              '214-es terem • 18 perc hátra',
+                              '214-es terem • 18p',
                               enabled: uwuOn,
                             ),
                             style: theme.textTheme.labelSmall?.copyWith(
@@ -14746,7 +14748,7 @@ class _AppearanceLiveActivitySectionState
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '10:45-ig',
+                        '18p',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w800,

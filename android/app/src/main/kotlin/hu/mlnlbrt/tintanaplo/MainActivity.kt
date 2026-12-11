@@ -1,6 +1,7 @@
 package hu.mlnlbrt.tintanaplo
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -44,6 +45,8 @@ open class MainActivity : FlutterActivity() {
         private const val WEAR_SYNC_CHANNEL_NAME = "hu.mlnlbrt.tintanaplo/wear_sync"
         private const val HOME_WIDGET_CHANNEL_NAME = "hu.mlnlbrt.tintanaplo/home_widget"
         private const val NOTIFICATIONS_CHANNEL_NAME = "hu.mlnlbrt.tintanaplo/notifications"
+        private const val DEVICE_PERF_CHANNEL_NAME = "hu.mlnlbrt.tintanaplo/device_perf"
+        private const val SHARE_CHANNEL_NAME = "hu.mlnlbrt.tintanaplo/share"
         private const val CALENDAR_PERMISSION_REQUEST_CODE = 4208
         private const val LIVE_ACTIVITY_PERMISSION_REQUEST_CODE = 4209
         private const val KRETA_NOTIFICATIONS_PERMISSION_REQUEST_CODE = 4210
@@ -248,6 +251,7 @@ open class MainActivity : FlutterActivity() {
     private var pendingLiveActivityPermissionResult: MethodChannel.Result? = null
     private var pendingKretaNotificationPermissionResult: MethodChannel.Result? = null
     private var pendingOpenTimetableTab: Boolean = false
+    private var pendingOpenHomeworkTab: Boolean = false
     private var pendingNotificationPayload: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -309,6 +313,14 @@ open class MainActivity : FlutterActivity() {
                 activeChannel.invokeMethod("openTimetableTab", null)
             } else {
                 pendingOpenTimetableTab = true
+            }
+        } else if (tab == HomeworkWidgetProvider.TAB_HOMEWORK) {
+            incoming.removeExtra(TintaLiveLessonResolver.EXTRA_OPEN_TAB)
+            val activeChannel = homeWidgetChannel
+            if (fromNewIntent && activeChannel != null) {
+                activeChannel.invokeMethod("openHomeworkTab", null)
+            } else {
+                pendingOpenHomeworkTab = true
             }
         }
     }
@@ -432,6 +444,76 @@ open class MainActivity : FlutterActivity() {
         notifChannel.setMethodCallHandler { call, result ->
             handleNotificationsMethodCall(call, result)
         }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DEVICE_PERF_CHANNEL_NAME,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getGraphicsProfile" -> {
+                    val activityManager =
+                        getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                    val socModel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Build.SOC_MODEL ?: ""
+                    } else {
+                        ""
+                    }
+                    result.success(
+                        mapOf(
+                            "socModel" to socModel,
+                            "hardware" to (Build.HARDWARE ?: ""),
+                            "board" to (Build.BOARD ?: ""),
+                            "model" to (Build.MODEL ?: ""),
+                            "manufacturer" to (Build.MANUFACTURER ?: ""),
+                            "sdkInt" to Build.VERSION.SDK_INT,
+                            "isLowRam" to (activityManager?.isLowRamDevice ?: false),
+                        ),
+                    )
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            SHARE_CHANNEL_NAME,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "shareImage" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val filePath = args?.get("filePath")?.toString()
+                    val shareText = args?.get("text")?.toString().orEmpty()
+                    if (filePath.isNullOrBlank()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val file = ensureFileInCacheDir(filePath)
+                        val uri = FileProvider.getUriForFile(
+                            this,
+                            "${applicationContext.packageName}.fileprovider",
+                            file,
+                        )
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "image/png"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            if (shareText.isNotEmpty()) {
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            clipData = ClipData.newRawUri("wrapped", uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(
+                            Intent.createChooser(shareIntent, "Tinta Wrapped megosztása"),
+                        )
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("SHARE_FAILED", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     private fun handleNotificationsMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -499,6 +581,27 @@ open class MainActivity : FlutterActivity() {
                 KretaNotificationDispatcher.enqueueImmediateSync(applicationContext)
                 result.success(true)
             }
+            "scheduleHomeworkReminders" -> {
+                val args = call.arguments as? Map<*, *>
+                val accountKey = args?.get("accountKey")?.toString() ?: "default"
+                val completedRaw = args?.get("completedHomeworkIds") as? List<*>
+                val completedIds = completedRaw?.mapNotNull { it?.toString() } ?: emptyList()
+                val iconPreset = args?.get("appIconPreset")?.toString()
+                val remindersRaw = args?.get("reminders") as? List<*>
+                val reminders = remindersRaw?.mapNotNull { it as? Map<*, *> } ?: emptyList()
+                HomeworkReminderReceiver.scheduleFromDart(
+                    applicationContext,
+                    accountKey = accountKey,
+                    completedIds = completedIds,
+                    iconPreset = iconPreset,
+                    reminders = reminders,
+                )
+                result.success(true)
+            }
+            "cancelHomeworkReminders" -> {
+                HomeworkReminderReceiver.cancelAll(applicationContext)
+                result.success(true)
+            }
             else -> result.notImplemented()
         }
     }
@@ -526,6 +629,26 @@ open class MainActivity : FlutterActivity() {
                 )
                 TintaLiveTickReceiver.refreshAndSchedule(applicationContext)
                 result.success(true)
+            }
+            "syncHomeworkData" -> {
+                val args = call.arguments as? Map<*, *>
+                val json = args?.get("homeworkJson")?.toString()
+                if (json.isNullOrBlank()) {
+                    result.success(false)
+                    return
+                }
+                val accent = (args["accentColorArgb"] as? Number)?.toInt()
+                HomeworkWidgetProvider.saveAndUpdate(
+                    context = applicationContext,
+                    homeworkJson = json,
+                    accentColorArgb = accent,
+                )
+                result.success(true)
+            }
+            "consumePendingOpenHomeworkTab" -> {
+                val pending = pendingOpenHomeworkTab
+                pendingOpenHomeworkTab = false
+                result.success(pending)
             }
             "setLiveActivityEnabled" -> {
                 val args = call.arguments as? Map<*, *>

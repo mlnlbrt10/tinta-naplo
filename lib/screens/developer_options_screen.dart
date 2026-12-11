@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:kreta_api/kreta_api.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/kreta_auth_config.dart';
@@ -13,11 +14,13 @@ import '../providers/app_providers.dart';
 import '../services/demo_data_service.dart';
 import '../services/dynamic_icon_service.dart';
 import '../services/github_updater_service.dart';
+import '../services/grade_streak_service.dart';
 import '../services/held_lessons_service.dart';
 import '../services/home_widget_sync_service.dart';
 import '../services/kreta_client.dart';
 import '../services/kreta_notification_service.dart';
 import '../services/menetrend_service.dart';
+import '../services/tinta_wrapped_service.dart';
 import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
 import '../theme/custom_skin_config.dart';
@@ -28,9 +31,11 @@ import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/grade_streak_widgets.dart';
 import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_toast.dart';
+import 'tinta_wrapped_screen.dart';
 
 /// Shared rounded icon bubble matching the Tinta Napló landing page aesthetic
 /// (`width: 40, height: 40`, `BorderRadius.circular(13)`, subtle tint, `1px` border).
@@ -119,6 +124,7 @@ class DeveloperOptionsMenuList extends StatelessWidget {
   final TokenStorageService? tokenStorage;
   final KretaClient? kretaClient;
   final WearSyncService? wearSyncService;
+  final DashboardData? dashboardData;
 
   const DeveloperOptionsMenuList({
     super.key,
@@ -129,7 +135,64 @@ class DeveloperOptionsMenuList extends StatelessWidget {
     this.tokenStorage,
     this.kretaClient,
     this.wearSyncService,
+    this.dashboardData,
   });
+
+  String _activeAccountKey(BuildContext context) {
+    final fromScope = AppProvidersScope.maybeOf(context)
+        ?.settings
+        .activeAccountKey;
+    if (fromScope != null && fromScope.trim().isNotEmpty) return fromScope;
+    final fromDash = dashboardData?.activeSession;
+    if (fromDash != null) {
+      return TokenStorageService.accountKeyForSession(fromDash);
+    }
+    return 'default';
+  }
+
+  Future<DashboardData?> _resolveDashboardForPreview() async {
+    if (dashboardData != null) return dashboardData;
+    final storage = tokenStorage ?? const TokenStorageService();
+    final session = await storage.loadSession();
+    if (session != null) {
+      final client = kretaClient ?? KretaClient(storage: storage);
+      try {
+        final cached = await client.loadCachedDashboard(session);
+        if (cached != null) return cached;
+      } catch (_) {
+      } finally {
+        if (kretaClient == null) client.close();
+      }
+    }
+    return null;
+  }
+
+  Future<void> _launchWrappedPreview(
+    BuildContext context,
+    TintaWrappedPeriod period,
+  ) async {
+    HapticFeedback.mediumImpact();
+    final acctKey = _activeAccountKey(context);
+    await GradeStreakService.instance.loadConfig(acctKey);
+    final resolvedData = await _resolveDashboardForPreview();
+    if (!context.mounted) return;
+    final stats = TintaWrappedService.computeStats(
+      period: period,
+      data: resolvedData,
+      prefs: prefs,
+      accountKey: acctKey,
+      allowFallbackMockIfEmpty: true,
+    );
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => TintaWrappedScreen(
+          stats: stats,
+          prefs: prefs,
+        ),
+      ),
+    );
+  }
 
   void _pushSubPage(BuildContext context, Widget page) {
     HapticFeedback.selectionClick();
@@ -669,6 +732,212 @@ class DeveloperOptionsMenuList extends StatelessWidget {
                       ],
                     ),
                   ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // 5. Széria & Szériamentő tesztelés
+        _DevCollapsibleSection(
+          key: const ValueKey<String>('dev-section-streak-test'),
+          prefs: prefs,
+          icon: Icons.local_fire_department_rounded,
+          accent: const Color(0xFFF97316),
+          title: uwu('Széria és Szériamentő tesztelés'),
+          subtitle: uwu('Széria növelése, törés szimuláció, Szériamentő és nullázás'),
+          initiallyExpanded: true,
+          children: [
+            ValueListenableBuilder<int>(
+              valueListenable: GradeStreakService.instance.revision,
+              builder: (ctx, _, __) {
+                final acctKey = _activeAccountKey(ctx);
+                final cfg = GradeStreakService.instance.getCachedConfig(acctKey);
+                final snap = GradeStreakService.evaluate(
+                  allGrades: dashboardData?.allGrades ?? const <Grade>[],
+                  omissions: dashboardData?.omissions ?? const <Omission>[],
+                  config: cfg,
+                  prefs: prefs,
+                );
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        GradeStreakHeaderPill(
+                          allGrades: dashboardData?.allGrades ?? const <Grade>[],
+                          omissions: dashboardData?.omissions ?? const <Omission>[],
+                          accountKey: acctKey,
+                          prefs: prefs,
+                        ),
+                        const Spacer(),
+                        Text(
+                          'Rekord: ${snap.bestStreak}',
+                          style: Theme.of(ctx).textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: Theme.of(ctx)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: 0.72),
+                              ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const ValueKey<String>('dev-streak-plus-one'),
+                          onPressed: () async {
+                            HapticFeedback.lightImpact();
+                            await GradeStreakService.instance
+                                .devIncrementStreak(acctKey);
+                            if (ctx.mounted) {
+                              TintaToast.success(ctx, uwu('+1 Széria hozzáadva 🔥'));
+                            }
+                          },
+                          icon: const Icon(
+                            Icons.local_fire_department_rounded,
+                            size: 16,
+                            color: Color(0xFFF97316),
+                          ),
+                          label: Text(uwu('+1 Streak')),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey<String>(
+                            'dev-streak-simulate-loss',
+                          ),
+                          onPressed: () async {
+                            HapticFeedback.mediumImpact();
+                            final latestCfg = await GradeStreakService.instance
+                                .loadConfig(acctKey);
+                            final latestSnap = GradeStreakService.evaluate(
+                              allGrades:
+                                  dashboardData?.allGrades ?? const <Grade>[],
+                              omissions:
+                                  dashboardData?.omissions ?? const <Omission>[],
+                              config: latestCfg,
+                              prefs: prefs,
+                            );
+                            if (!ctx.mounted) return;
+                            final riskStreak = latestSnap.currentStreak > 0
+                                ? latestSnap.currentStreak
+                                : 5;
+                            await showStreakFreezeRestorePrompt(
+                              ctx,
+                              prefs: prefs,
+                              streakAtRisk: riskStreak,
+                              availableFreezes: latestSnap.availableFreezes,
+                              breakingSubject: 'Matematika (Teszt)',
+                              breakingGradeLabel: '2-es',
+                              onApplyFreeze: () async {
+                                await GradeStreakService.instance
+                                    .devConsumeSimulatedFreeze(acctKey);
+                                if (ctx.mounted) {
+                                  TintaToast.success(
+                                    ctx,
+                                    uwu('Széria megmentve 1 Szériamentővel! ❄️🔥'),
+                                  );
+                                }
+                              },
+                              onDeclineReset: () async {
+                                await GradeStreakService.instance
+                                    .devResetStreak(acctKey);
+                                if (ctx.mounted) {
+                                  TintaToast.info(
+                                    ctx,
+                                    uwu('Széria lenullázva (0)'),
+                                  );
+                                }
+                              },
+                            );
+                          },
+                          icon: const Icon(
+                            Icons.heart_broken_rounded,
+                            size: 16,
+                            color: Color(0xFFEF4444),
+                          ),
+                          label: Text(uwu('Simulate Streak Loss')),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey<String>(
+                            'dev-streak-grant-freeze',
+                          ),
+                          onPressed: () async {
+                            HapticFeedback.lightImpact();
+                            await GradeStreakService.instance
+                                .devGrantFreezeToken(acctKey);
+                            if (ctx.mounted) {
+                              TintaToast.success(
+                                ctx,
+                                uwu('+1 Szériamentő jóváírva (hibátlan hét) ❄️'),
+                              );
+                            }
+                          },
+                          icon: const Icon(
+                            Icons.ac_unit_rounded,
+                            size: 16,
+                            color: Color(0xFF38BDF8),
+                          ),
+                          label: Text(uwu('Grant +1 Szériamentő')),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey<String>('dev-streak-reset'),
+                          onPressed: () async {
+                            HapticFeedback.lightImpact();
+                            await GradeStreakService.instance
+                                .devResetStreak(acctKey);
+                            if (ctx.mounted) {
+                              TintaToast.info(ctx, uwu('Széria alaphelyzetbe állítva'));
+                            }
+                          },
+                          icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                          label: Text(uwu('Reset Streak')),
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // 6. Tinta Wrapped előnézet
+        _DevCollapsibleSection(
+          key: const ValueKey<String>('dev-section-wrapped-preview'),
+          prefs: prefs,
+          icon: Icons.auto_awesome_rounded,
+          accent: const Color(0xFFA855F7),
+          title: uwu('Tinta Wrapped előnézet'),
+          subtitle: uwu('Félévi és Év végi Wrapped történetek azonnali indítása'),
+          initiallyExpanded: true,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const ValueKey<String>('dev-wrapped-semester-btn'),
+                  onPressed: () => _launchWrappedPreview(
+                    context,
+                    TintaWrappedPeriod.semester,
+                  ),
+                  icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
+                  label: Text(uwu('Félévi Wrapped előnézet')),
+                ),
+                FilledButton.tonalIcon(
+                  key: const ValueKey<String>('dev-wrapped-year-btn'),
+                  onPressed: () => _launchWrappedPreview(
+                    context,
+                    TintaWrappedPeriod.endOfYear,
+                  ),
+                  icon: const Icon(Icons.celebration_rounded, size: 18),
+                  label: Text(uwu('Év végi Wrapped előnézet')),
+                ),
               ],
             ),
           ],
@@ -1269,6 +1538,7 @@ class DeveloperOptionsHubScreen extends StatelessWidget {
   final TokenStorageService? tokenStorage;
   final KretaClient? kretaClient;
   final WearSyncService? wearSyncService;
+  final DashboardData? dashboardData;
 
   const DeveloperOptionsHubScreen({
     super.key,
@@ -1279,6 +1549,7 @@ class DeveloperOptionsHubScreen extends StatelessWidget {
     this.tokenStorage,
     this.kretaClient,
     this.wearSyncService,
+    this.dashboardData,
   });
 
   @override
@@ -1313,6 +1584,7 @@ class DeveloperOptionsHubScreen extends StatelessWidget {
               tokenStorage: tokenStorage,
               kretaClient: kretaClient,
               wearSyncService: wearSyncService,
+              dashboardData: dashboardData,
             ),
             const SizedBox(height: 18),
             RealGlassActionButton(

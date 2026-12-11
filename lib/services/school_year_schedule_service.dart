@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/kreta_auth_config.dart';
 import 'demo_data_service.dart';
 
-const String kSchoolYearScheduleCachePrefix = 'school_year_schedule_cache_v2_';
+const String kSchoolYearScheduleCachePrefix = 'school_year_schedule_cache_v3_';
 const String kSchoolYearCustomUrlPrefix = 'school_year_custom_url_v1_';
 const String kSchoolYearCustomEventsPrefix = 'school_year_custom_events_v1_';
 const String kSchoolYearHiddenCategoriesPrefix =
@@ -219,23 +219,19 @@ class SchoolYearEvent {
     return d.isAfter(e);
   }
 
-  int daysUntil(DateTime date) {
-    final d = DateUtils.dateOnly(date.toLocal());
-    final s = DateUtils.dateOnly(startDate.toLocal());
-    return s.difference(d).inDays;
+  static int _calendarDaysBetween(DateTime from, DateTime to) {
+    final a = DateUtils.dateOnly(from.toLocal());
+    final b = DateUtils.dateOnly(to.toLocal());
+    return DateTime.utc(b.year, b.month, b.day)
+        .difference(DateTime.utc(a.year, a.month, a.day))
+        .inDays;
   }
 
-  int daysRemaining(DateTime date) {
-    final d = DateUtils.dateOnly(date.toLocal());
-    final e = DateUtils.dateOnly(endDate.toLocal());
-    return e.difference(d).inDays + 1;
-  }
+  int daysUntil(DateTime date) => _calendarDaysBetween(date, startDate);
 
-  int get durationDays =>
-      DateUtils.dateOnly(endDate.toLocal())
-          .difference(DateUtils.dateOnly(startDate.toLocal()))
-          .inDays +
-      1;
+  int daysRemaining(DateTime date) => _calendarDaysBetween(date, endDate) + 1;
+
+  int get durationDays => _calendarDaysBetween(startDate, endDate) + 1;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -1725,6 +1721,40 @@ class SchoolYearScheduleService {
     );
   }
 
+  /// Validates whether a scraped national school break (e.g. `Téli szünet`)
+  /// has a plausible date span rather than a misparsed 1–2 day fragment like
+  /// "Jan 3–4: Téli szünet" from boundary sentences.
+  static bool _isPlausibleNationalBreak(SchoolYearEvent event, int startYear) {
+    final norm = _normalizeHu(event.title);
+    final s = DateUtils.dateOnly(event.startDate.toLocal());
+    final e = DateUtils.dateOnly(event.endDate.toLocal());
+    final days = event.durationDays;
+    if (norm == 'teli szunet') {
+      return s.year == startYear &&
+          s.month == 12 &&
+          e.year == startYear + 1 &&
+          e.month == 1 &&
+          days >= 8 &&
+          days <= 25;
+    }
+    if (norm == 'oszi szunet') {
+      return s.year == startYear &&
+          s.month == 10 &&
+          days >= 4 &&
+          days <= 16;
+    }
+    if (norm == 'tavaszi szunet') {
+      return s.year == startYear + 1 &&
+          (s.month == 3 || s.month == 4) &&
+          days >= 4 &&
+          days <= 16;
+    }
+    if (norm == 'nyari szunet') {
+      return s.year == startYear + 1 && s.month == 6 && days >= 45;
+    }
+    return true;
+  }
+
   SchoolYearSchedule _buildWebsiteSchedule({
     required int startYear,
     String? schoolName,
@@ -1740,7 +1770,13 @@ class SchoolYearScheduleService {
       schoolName: schoolName,
       fetchedAt: fetchedAt,
     );
-    final combined = <SchoolYearEvent>[...parsedEvents];
+    // Filter out implausible/fragmented scraped copies of statutory Hungarian
+    // breaks (e.g. "Jan 3-4: Téli szünet") so the accurate national Hungarian
+    // decree range is always preserved.
+    final combined = <SchoolYearEvent>[
+      for (final e in parsedEvents)
+        if (_isPlausibleNationalBreak(e, startYear)) e,
+    ];
     for (final nat in national.events) {
       final alreadyCovered = combined.any(
         (e) =>
@@ -1853,9 +1889,11 @@ class SchoolYearScheduleService {
       final rawEnd = dtEndRaw;
       var end = rawEnd != null ? _parseIcsDate(rawEnd) : start;
       end ??= start;
-      // In RFC 5545, VALUE=DATE DTEND is exclusive (next midnight).
-      if (rawEnd != null && !rawEnd.contains('T') && end.isAfter(start)) {
-        end = end.subtract(const Duration(days: 1));
+      // In RFC 5545, VALUE=DATE and midnight DTEND are exclusive (next midnight).
+      final isExclusiveEnd = rawEnd != null &&
+          (!rawEnd.contains('T') || rawEnd.contains('T000000'));
+      if (isExclusiveEnd && end.isAfter(start)) {
+        end = DateTime(end.year, end.month, end.day - 1);
       }
       if (end.isBefore(start)) end = start;
 
@@ -2282,6 +2320,15 @@ class SchoolYearScheduleService {
   static ({String title, SchoolYearEventType type, bool isNational})?
       _classifyLine(String raw, {int? startYear}) {
     final norm = _normalizeHu(raw);
+    // Boundary sentences like "A téli szünet előtti utolsó tanítási nap: dec. 18."
+    // or "A téli szünet utáni első tanítási nap: jan. 4." refer to school days,
+    // NOT the break itself — never misclassify them as "Téli szünet".
+    final isBreakBoundarySchoolDay = norm.contains('szunet') &&
+        ((norm.contains('elotti') && norm.contains('utolso tanitasi nap')) ||
+            (norm.contains('utani') && norm.contains('elso tanitasi nap')));
+    if (isBreakBoundarySchoolDay) {
+      return null;
+    }
     if (norm.contains('oszi szunet')) {
       return (
         title: 'Őszi szünet',
@@ -2555,7 +2602,7 @@ class SchoolYearScheduleService {
       }
     }
 
-    // Pattern 3: Numeric range "2026.10.23 - 2026.11.01", "2026. 11. 14-15.", "2026-11-14 - 2026-11-15"
+    // Pattern 3: Numeric range "2026.10.23 - 2026.11.01", "2026.12.19 - 01.03.", "2026. 11. 14-15."
     final numRangeRegex = RegExp(
       r'(\d{4})[.\-]\s*(\d{1,2})[.\-]\s*(\d{1,2})\.?\s*[-–—]\s*(?:(\d{4})[.\-]\s*)?(?:(\d{1,2})[.\-]\s*)?(\d{1,2})\.?',
     );
@@ -2564,9 +2611,10 @@ class SchoolYearScheduleService {
       final y1 = int.parse(numRange.group(1)!);
       final m1 = int.parse(numRange.group(2)!);
       final d1 = int.parse(numRange.group(3)!);
-      final y2 = int.tryParse(numRange.group(4) ?? '') ?? y1;
       final m2 = int.tryParse(numRange.group(5) ?? '') ?? m1;
       final d2 = int.parse(numRange.group(6)!);
+      final explicitY2 = int.tryParse(numRange.group(4) ?? '');
+      final y2 = explicitY2 ?? (m2 < m1 ? y1 + 1 : y1);
       final start = _safeDate(y1, m1, d1);
       final end = _safeDate(y2, m2, d2);
       if (start != null && end != null) {

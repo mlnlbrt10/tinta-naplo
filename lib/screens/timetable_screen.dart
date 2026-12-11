@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/rendering.dart' show ScrollCacheExtent, ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
@@ -201,7 +201,7 @@ class TimetableScreen extends StatefulWidget {
 }
 
 class _TimetableScreenState extends State<TimetableScreen>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   @override
   bool get wantKeepAlive => true;
 
@@ -231,12 +231,25 @@ class _TimetableScreenState extends State<TimetableScreen>
   Timer? _minuteTicker;
   late DateTime _anchorMonday;
   late int _currentPage;
+  late final ValueNotifier<int> _currentPageNotifier;
+  final ValueNotifier<bool> _isAnimatingPageNotifier =
+      ValueNotifier<bool>(false);
   late PageController _pageController;
   bool _isAnimatingPage = false;
   int? _programmaticTargetPage;
   int _programmaticAnimToken = 0;
   bool _isWeeklyMode = false;
   bool _showFilterPanel = false;
+  AppLifecycleState? _lifecycleState;
+  final _TimetableGestureAxisLock _gestureAxisLock =
+      _TimetableGestureAxisLock();
+  late final _TimetableAngleLockedPagePhysics _angleLockedPagePhysics =
+      _TimetableAngleLockedPagePhysics(
+    axisLock: _gestureAxisLock,
+    parent: const BouncingScrollPhysics(
+      parent: AlwaysScrollableScrollPhysics(),
+    ),
+  );
   late final ValueNotifier<DateTime> _clockNotifier =
       ValueNotifier<DateTime>(_now());
   bool _isLoading = true;
@@ -480,9 +493,49 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   DateTime _now() => widget.clock?.call() ?? DateTime.now();
 
+  void _syncCurrentPage(int nextPage, {bool deferNotify = false}) {
+    _currentPage = nextPage;
+    if (deferNotify) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _currentPageNotifier.value != _currentPage) {
+          _currentPageNotifier.value = _currentPage;
+        }
+      });
+    } else if (_currentPageNotifier.value != nextPage) {
+      _currentPageNotifier.value = nextPage;
+    }
+    if (_isWeeklyMode && !deferNotify && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _setAnimatingPage(bool animating) {
+    _isAnimatingPage = animating;
+    if (_isAnimatingPageNotifier.value != animating) {
+      _isAnimatingPageNotifier.value = animating;
+    }
+  }
+
+  void _startMinuteTicker() {
+    _minuteTicker?.cancel();
+    _minuteTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !widget.isActiveTab) return;
+      if (_lifecycleState != null &&
+          _lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      final current = _now();
+      if (_isSameDay(_currentDate, current)) {
+        _clockNotifier.value = current;
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    _lifecycleState = WidgetsBinding.instance.lifecycleState;
+    WidgetsBinding.instance.addObserver(this);
     final now = _now();
     var initialDay = DateUtils.dateOnly(now);
     final todaysEnded = widget.initialTodaysLessons.isNotEmpty &&
@@ -511,19 +564,31 @@ class _TimetableScreenState extends State<TimetableScreen>
       widget.prefs.showWeekends ? 6 : 4,
     );
     _currentPage = _basePage + initialDayOffset;
+    _currentPageNotifier = ValueNotifier<int>(_currentPage);
     _pageController = PageController(initialPage: _currentPage);
     DemoDataService.instance.revision.addListener(_onDemoDataRevised);
     _hydrateFallbackCompletedHomeworkIds();
     _ensureWeekLoaded(0, isInitialLoad: true, prefetchNeighbors: true);
     // Updates only today's scoped lesson/break clock notifier without rebuilding
     // the full TimetableScreen tree or re-animating day pages.
-    _minuteTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted || !widget.isActiveTab) return;
+    _startMinuteTicker();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
+    if (state != AppLifecycleState.resumed) {
+      _minuteTicker?.cancel();
+      _minuteTicker = null;
+      return;
+    }
+    if (mounted) {
+      _startMinuteTicker();
       final current = _now();
       if (_isSameDay(_currentDate, current)) {
         _clockNotifier.value = current;
       }
-    });
+    }
   }
 
   void _onDemoDataRevised() {
@@ -555,7 +620,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         final targetMonday = _mondayOf(today);
         final weekOffset = _weekOffsetForMonday(targetMonday);
         final targetPage = _pageForWeekAndDay(weekOffset, today.weekday - 1);
-        _currentPage = targetPage;
+        _syncCurrentPage(targetPage, deferNotify: fromDidUpdateWidget);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _pageController.hasClients) {
             _pageController.jumpToPage(targetPage);
@@ -616,7 +681,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           : prevPos.dayIndex;
       final updatedPage = _pageForWeekAndDay(prevPos.weekOffset, targetDayIdx);
       if (updatedPage != _currentPage) {
-        _currentPage = updatedPage;
+        _syncCurrentPage(updatedPage, deferNotify: true);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted &&
               _pageController.hasClients &&
@@ -630,9 +695,12 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     DemoDataService.instance.revision.removeListener(_onDemoDataRevised);
     _minuteTicker?.cancel();
     _clockNotifier.dispose();
+    _currentPageNotifier.dispose();
+    _isAnimatingPageNotifier.dispose();
     _pageController.dispose();
     SystemChrome.setPreferredOrientations(const [
       DeviceOrientation.portraitUp,
@@ -848,7 +916,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           currentPos.dayIndex,
         );
         if (updatedPage != _currentPage) {
-          _currentPage = updatedPage;
+          _syncCurrentPage(updatedPage, deferNotify: true);
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted &&
                 _pageController.hasClients &&
@@ -955,17 +1023,13 @@ class _TimetableScreenState extends State<TimetableScreen>
     final clampedTarget = targetPage.clamp(0, _totalPageCount - 1);
     final token = ++_programmaticAnimToken;
     if (!mounted) return;
-    setState(() {
-      _currentPage = clampedTarget;
-      _programmaticTargetPage = clampedTarget;
-      _isAnimatingPage = _pageController.hasClients;
-    });
+    _programmaticTargetPage = clampedTarget;
+    _setAnimatingPage(_pageController.hasClients);
+    _syncCurrentPage(clampedTarget);
     if (!_pageController.hasClients) {
       if (token == _programmaticAnimToken && mounted) {
-        setState(() {
-          _isAnimatingPage = false;
-          _programmaticTargetPage = null;
-        });
+        _programmaticTargetPage = null;
+        _setAnimatingPage(false);
       }
       return;
     }
@@ -984,10 +1048,8 @@ class _TimetableScreenState extends State<TimetableScreen>
     } finally {
       if (mounted && token == _programmaticAnimToken) {
         final corrected = _currentPage;
-        setState(() {
-          _isAnimatingPage = false;
-          _programmaticTargetPage = null;
-        });
+        _programmaticTargetPage = null;
+        _setAnimatingPage(false);
         if (_pageController.hasClients &&
             (_pageController.page?.round() ?? corrected) != corrected) {
           _pageController.jumpToPage(corrected);
@@ -1070,9 +1132,9 @@ class _TimetableScreenState extends State<TimetableScreen>
     if (pageIdx == _currentPage) return;
     HapticFeedback.selectionClick();
     final pos = _resolvePage(pageIdx);
-    setState(() {
-      _currentPage = pageIdx;
-    });
+    // Update scoped header/weekday listeners without rebuilding the full
+    // TimetableScreen tree or its top AdaptiveLiquidGlassLayer.
+    _syncCurrentPage(pageIdx);
     _ensureWeekLoaded(pos.weekOffset, prefetchNeighbors: true);
   }
 
@@ -1098,20 +1160,14 @@ class _TimetableScreenState extends State<TimetableScreen>
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final pos = _resolvePage(_currentPage);
-    final mondayPage = _mondayPageForWeekOffset(pos.weekOffset);
-    final monday = _mondayOfWeekOffset(pos.weekOffset);
-    final visibleDaysCount = _daysForWeekOffset(pos.weekOffset);
-    final endDay = DateTime(
-      monday.year,
-      monday.month,
-      monday.day + visibleDaysCount - 1,
-    );
     final currentWeekError =
         _weekLessonsCache.containsKey(pos.weekOffset)
             ? null
             : _weekErrors[pos.weekOffset];
 
     if (_isWeeklyMode) {
+      final monday = _mondayOfWeekOffset(pos.weekOffset);
+      final visibleDaysCount = _daysForWeekOffset(pos.weekOffset);
       return SafeArea(
         child: Stack(
           children: [
@@ -1175,187 +1231,241 @@ class _TimetableScreenState extends State<TimetableScreen>
 
     return Column(
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            min.horizontalPagePadding,
-            min.enabled ? 0 : 2,
-            min.horizontalPagePadding,
-            0,
-          ),
-          child: Column(
-            children: [
-              _buildTopControlsCard(
-                theme,
-                scheme,
-                effectivePrefs,
-                monday,
-                endDay,
-                pos,
-              ),
-              SizedBox(height: min.enabled ? 3 : 4),
-              _buildWeekdaySelector(
-                theme,
-                scheme,
-                monday,
-                pos.weekOffset,
-                mondayPage,
-                pos.dayIndex,
-                visibleDaysCount,
-              ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                child: _showFilterPanel
-                    ? Padding(
-                        padding: EdgeInsets.only(top: min.enabled ? 4 : 5),
-                        child: _buildExpandableFilterCard(
-                          theme,
-                          scheme,
-                          effectivePrefs,
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-              SizedBox(height: min.enabled ? 1 : 2),
-            ],
+        // Keep the top date selector and weekday bar's glass layers strictly
+        // outside the swiping day-content PageView rebuild scope with stable
+        // keys so switching days never causes glass bubbles to disappear.
+        KeyedSubtree(
+          key: const ValueKey<String>('timetable-header-scope'),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              min.horizontalPagePadding,
+              min.enabled ? 0 : 2,
+              min.horizontalPagePadding,
+              0,
+            ),
+            child: Column(
+              children: [
+                _buildTopControlsCard(
+                  theme,
+                  scheme,
+                  effectivePrefs,
+                ),
+                SizedBox(height: min.enabled ? 3 : 4),
+                _buildWeekdaySelector(
+                  theme,
+                  scheme,
+                  effectivePrefs,
+                ),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  child: _showFilterPanel
+                      ? Padding(
+                          padding: EdgeInsets.only(top: min.enabled ? 4 : 5),
+                          child: _buildExpandableFilterCard(
+                            theme,
+                            scheme,
+                            effectivePrefs,
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                SizedBox(height: min.enabled ? 1 : 2),
+              ],
+            ),
           ),
         ),
         Expanded(
-          child: VerticalScrollEdgeFades(
-            key: const ValueKey<String>('timetable-lesson-list-fade'),
-            prefs: effectivePrefs,
-            topHeaderHeight: 0.0,
-            topFeatherHeight: min.enabled ? 14.0 : 24.0,
-            bottomFadeHeight: 0.0,
-            scrollDrivenTopFeather: true,
-            child: _isLoading
-                ? TimetableSkeletonList(
-                    key: const ValueKey<String>('timetable-loading-skeleton'),
-                    prefs: effectivePrefs,
-                    cardCount: 6,
-                    includeDayHeader: true,
-                  )
-                : pos.weekOffset == 0 &&
-                        _weekLessonsCache.isEmpty &&
-                        currentWeekError != null
-                    ? Padding(
-                        padding: EdgeInsets.all(min.horizontalPagePadding),
-                        child: _buildErrorCard(
-                          theme,
-                          currentWeekError,
-                          weekOffset: pos.weekOffset,
-                        ),
-                      )
-                    : ScrollConfiguration(
-                        behavior: ScrollConfiguration.of(context)
-                            .copyWith(overscroll: false),
-                        child: PageView.builder(
-                          controller: _pageController,
-                          physics: effectivePrefs.horizontalSwipeTarget ==
-                                  HorizontalSwipeTarget.mainTabs
-                              ? const NeverScrollableScrollPhysics()
-                              : const PageScrollPhysics(
-                                  parent: BouncingScrollPhysics(
-                                    parent: AlwaysScrollableScrollPhysics(),
-                                  ),
-                                ),
-                          allowImplicitScrolling: true,
-                        itemCount: _totalPageCount,
-                        onPageChanged: _onPageSwiped,
-                        itemBuilder: (context, pageIdx) {
-                          final pagePos = _resolvePage(pageIdx);
-                          if (!_weekLessonsCache.containsKey(pagePos.weekOffset) &&
-                              !_inFlightWeekLoads.containsKey(pagePos.weekOffset) &&
-                              !_weekErrors.containsKey(pagePos.weekOffset)) {
-                            Future.microtask(
-                              () => _ensureWeekLoaded(pagePos.weekOffset),
-                            );
-                          }
-                          final pageMonday =
-                              _mondayOfWeekOffset(pagePos.weekOffset);
-                          final day = DateTime(
-                            pageMonday.year,
-                            pageMonday.month,
-                            pageMonday.day + pagePos.dayIndex,
-                          );
-                          final pageError =
-                              _weekLessonsCache.containsKey(pagePos.weekOffset)
+          child: RepaintBoundary(
+            key: const ValueKey<String>('timetable-day-pager-boundary'),
+            child: VerticalScrollEdgeFades(
+              key: const ValueKey<String>('timetable-lesson-list-fade'),
+              prefs: effectivePrefs,
+              topHeaderHeight: 0.0,
+              topFeatherHeight: min.enabled ? 14.0 : 24.0,
+              bottomFadeHeight: 0.0,
+              scrollDrivenTopFeather: true,
+              child: _isLoading
+                  ? TimetableSkeletonList(
+                      key: const ValueKey<String>('timetable-loading-skeleton'),
+                      prefs: effectivePrefs,
+                      cardCount: 6,
+                      includeDayHeader: true,
+                    )
+                  : pos.weekOffset == 0 &&
+                          _weekLessonsCache.isEmpty &&
+                          currentWeekError != null
+                      ? Padding(
+                          padding: EdgeInsets.all(min.horizontalPagePadding),
+                          child: _buildErrorCard(
+                            theme,
+                            currentWeekError,
+                            weekOffset: pos.weekOffset,
+                          ),
+                        )
+                      : ScrollConfiguration(
+                          behavior: ScrollConfiguration.of(context)
+                              .copyWith(overscroll: false),
+                          child: Listener(
+                            key: const ValueKey<String>(
+                              'timetable-horizontal-axis-lock-listener',
+                            ),
+                            behavior: HitTestBehavior.translucent,
+                            onPointerDown: _gestureAxisLock.onPointerDown,
+                            onPointerMove: _gestureAxisLock.onPointerMove,
+                            onPointerUp: (e) =>
+                                _gestureAxisLock.onPointerEnd(e.pointer),
+                            onPointerCancel: (e) =>
+                                _gestureAxisLock.onPointerEnd(e.pointer),
+                            child: NotificationListener<ScrollNotification>(
+                              onNotification: (notification) {
+                                if (notification.metrics.axis ==
+                                    Axis.vertical) {
+                                  if (notification is ScrollStartNotification &&
+                                      notification.dragDetails != null) {
+                                    _gestureAxisLock.verticalScrollActive =
+                                        true;
+                                  } else if (notification
+                                          is ScrollUpdateNotification ||
+                                      notification is OverscrollNotification) {
+                                    if (notification.metrics.pixels <
+                                        notification.metrics.minScrollExtent -
+                                            0.5) {
+                                      _gestureAxisLock.verticalScrollActive =
+                                          true;
+                                    }
+                                  } else if (notification
+                                      is ScrollEndNotification) {
+                                    _gestureAxisLock.verticalScrollActive =
+                                        false;
+                                  } else if (notification
+                                          is UserScrollNotification &&
+                                      notification.direction ==
+                                          ScrollDirection.idle &&
+                                      notification.metrics.pixels >=
+                                          notification.metrics.minScrollExtent -
+                                              0.5) {
+                                    _gestureAxisLock.verticalScrollActive =
+                                        false;
+                                  }
+                                }
+                                return false;
+                              },
+                              child: PageView.builder(
+                                controller: _pageController,
+                                physics: effectivePrefs.horizontalSwipeTarget ==
+                                        HorizontalSwipeTarget.mainTabs
+                                    ? const NeverScrollableScrollPhysics()
+                                    : _angleLockedPagePhysics,
+                                allowImplicitScrolling: true,
+                                itemCount: _totalPageCount,
+                                onPageChanged: _onPageSwiped,
+                                itemBuilder: (context, pageIdx) {
+                              final pagePos = _resolvePage(pageIdx);
+                              if (!_weekLessonsCache
+                                      .containsKey(pagePos.weekOffset) &&
+                                  !_inFlightWeekLoads
+                                      .containsKey(pagePos.weekOffset) &&
+                                  !_weekErrors
+                                      .containsKey(pagePos.weekOffset)) {
+                                Future.microtask(
+                                  () => _ensureWeekLoaded(pagePos.weekOffset),
+                                );
+                              }
+                              final pageMonday =
+                                  _mondayOfWeekOffset(pagePos.weekOffset);
+                              final day = DateTime(
+                                pageMonday.year,
+                                pageMonday.month,
+                                pageMonday.day + pagePos.dayIndex,
+                              );
+                              final pageError = _weekLessonsCache
+                                      .containsKey(pagePos.weekOffset)
                                   ? null
                                   : _weekErrors[pagePos.weekOffset];
-                          final isActiveDayPage = pageIdx == _currentPage;
-                          return _KeepAliveDayPage(
-                            key: ValueKey<int>(pageIdx),
-                            child: HeroMode(
-                              enabled: isActiveDayPage,
-                              child: TintaPullToRefresh(
-                              displacement: 64.0,
-                              edgeOffset: 8.0,
-                              onRefresh: () => _handleTimetablePullToRefresh(
-                                pagePos.weekOffset,
-                              ),
-                              child: ElasticOverscrollStretchWrapper(
-                                child: pageError != null
-                                    ? ListView(
-                                        key: PageStorageKey<int>(pageIdx),
-                                        primary: false,
-                                        physics: const BouncingScrollPhysics(
-                                          parent: AlwaysScrollableScrollPhysics(),
-                                        ),
-                                        padding: EdgeInsets.fromLTRB(
-                                          min.horizontalPagePadding,
-                                          16,
-                                          min.horizontalPagePadding,
-                                          116,
-                                        ),
-                                        children: [
-                                          _buildErrorCard(
-                                            theme,
-                                            pageError,
-                                            weekOffset: pagePos.weekOffset,
+                              final dayPullList = TintaPullToRefresh(
+                                displacement: 64.0,
+                                edgeOffset: 8.0,
+                                onRefresh: () => _handleTimetablePullToRefresh(
+                                  pagePos.weekOffset,
+                                ),
+                                child: ElasticOverscrollStretchWrapper(
+                                  child: pageError != null
+                                      ? ListView(
+                                          key: PageStorageKey<int>(pageIdx),
+                                          primary: false,
+                                          physics: const BouncingScrollPhysics(
+                                            parent:
+                                                AlwaysScrollableScrollPhysics(),
                                           ),
-                                        ],
-                                      )
-                                    : Builder(
-                                        builder: (context) {
-                                          final dailyItems = _buildDailyList(
-                                            theme,
-                                            scheme,
-                                            day,
-                                            pagePos.weekOffset,
-                                          );
-                                          return ListView.builder(
-                                            key: PageStorageKey<int>(pageIdx),
-                                            primary: false,
-                                            scrollCacheExtent:
-                                                const ScrollCacheExtent.pixels(
-                                              600,
+                                          padding: EdgeInsets.fromLTRB(
+                                            min.horizontalPagePadding,
+                                            16,
+                                            min.horizontalPagePadding,
+                                            116,
+                                          ),
+                                          children: [
+                                            _buildErrorCard(
+                                              theme,
+                                              pageError,
+                                              weekOffset: pagePos.weekOffset,
                                             ),
-                                            physics:
-                                                const BouncingScrollPhysics(
-                                              parent:
-                                                  AlwaysScrollableScrollPhysics(),
-                                            ),
-                                            padding: EdgeInsets.fromLTRB(
-                                              min.horizontalPagePadding,
-                                              0,
-                                              min.horizontalPagePadding,
-                                              116 +
-                                                  MediaQuery.paddingOf(context)
-                                                      .bottom,
-                                            ),
-                                            itemCount: dailyItems.length,
-                                            itemBuilder: (_, idx) =>
-                                                dailyItems[idx],
-                                          );
-                                        },
-                                      ),
-                              ),
+                                          ],
+                                        )
+                                      : Builder(
+                                          builder: (context) {
+                                            final dailyItems = _buildDailyList(
+                                              theme,
+                                              scheme,
+                                              day,
+                                              pagePos.weekOffset,
+                                            );
+                                            return ListView.builder(
+                                              key: PageStorageKey<int>(pageIdx),
+                                              primary: false,
+                                              scrollCacheExtent:
+                                                  const ScrollCacheExtent.pixels(
+                                                600,
+                                              ),
+                                              physics:
+                                                  const BouncingScrollPhysics(
+                                                parent:
+                                                    AlwaysScrollableScrollPhysics(),
+                                              ),
+                                              padding: EdgeInsets.fromLTRB(
+                                                min.horizontalPagePadding,
+                                                0,
+                                                min.horizontalPagePadding,
+                                                116 +
+                                                    MediaQuery.paddingOf(
+                                                      context,
+                                                    ).bottom,
+                                              ),
+                                              itemCount: dailyItems.length,
+                                              itemBuilder: (_, idx) =>
+                                                  dailyItems[idx],
+                                            );
+                                          },
+                                        ),
+                                ),
+                              );
+                                return _KeepAliveDayPage(
+                                  key: ValueKey<int>(pageIdx),
+                                  child: ValueListenableBuilder<int>(
+                                    valueListenable: _currentPageNotifier,
+                                    child: dayPullList,
+                                    builder: (_, curPage, child) => HeroMode(
+                                      enabled: pageIdx == curPage,
+                                      child: child!,
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
-                            ),
-                          );
-                        },
+                          ),
                         ),
                       ),
+            ),
           ),
         ),
       ],
@@ -1383,6 +1493,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     VoidCallback? onTap,
     Key? realGlassKey,
     bool isCircular = false,
+    bool useOwnLayer = false,
     double? width,
     double? height,
   }) {
@@ -1400,7 +1511,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         return lgw.GlassButton.custom(
           key: realGlassKey,
           onTap: onTap,
-          useOwnLayer: true,
+          useOwnLayer: useOwnLayer,
           width: width,
           height: height,
           quality: quality,
@@ -1416,7 +1527,7 @@ class _TimetableScreenState extends State<TimetableScreen>
       }
       return lgw.GlassContainer(
         key: realGlassKey,
-        useOwnLayer: true,
+        useOwnLayer: useOwnLayer,
         width: width,
         height: height,
         quality: quality,
@@ -1426,7 +1537,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         child: child,
       );
     }
-    final card = SoftGlassCard(
+    Widget card = SoftGlassCard(
       prefs: prefs,
       color: color,
       padding: padding,
@@ -1434,6 +1545,9 @@ class _TimetableScreenState extends State<TimetableScreen>
       border: border,
       child: child,
     );
+    if (width != null || height != null) {
+      card = SizedBox(width: width, height: height, child: card);
+    }
     if (onTap != null) {
       return TactileBounce(onTap: onTap, child: card);
     }
@@ -1465,18 +1579,13 @@ class _TimetableScreenState extends State<TimetableScreen>
         prefs: prefs,
         realGlassKey: realGlassKey,
         isCircular: isRealGlass,
-        width: isRealGlass ? controlSize : null,
-        height: isRealGlass ? controlSize : null,
+        useOwnLayer: false,
+        width: controlSize,
+        height: controlSize,
         color: null,
         onTap: onTap,
-        padding: isRealGlass
-            ? EdgeInsets.zero
-            : (min.enabled
-                ? const EdgeInsets.symmetric(horizontal: 7, vertical: 6)
-                : (compactWidth
-                    ? const EdgeInsets.symmetric(horizontal: 7, vertical: 8)
-                    : const EdgeInsets.symmetric(horizontal: 10, vertical: 9))),
-        borderRadius: BorderRadius.circular(min.enabled ? 11 : 20),
+        padding: EdgeInsets.zero,
+        borderRadius: BorderRadius.circular(min.enabled ? 11 : 999),
         border: Border.all(color: bubbleBorder, width: min.borderWidth),
         child: Center(
           child: Icon(
@@ -1508,7 +1617,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           Positioned.fill(
             child: lgw.GlassContainer(
               key: const ValueKey<String>('real-glass-timetable-view-track'),
-              useOwnLayer: true,
+              useOwnLayer: false,
               quality: quality,
               shape: const lgw.LiquidRoundedSuperellipse(borderRadius: 999),
               settings: RealLiquidGlassTheme.topControlSettings(
@@ -1534,7 +1643,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                       key: const ValueKey<String>(
                         'real-glass-timetable-view-droplet',
                       ),
-                      useOwnLayer: true,
+                      useOwnLayer: false,
                       quality: quality,
                       shape: const lgw.LiquidOval(),
                       settings: RealLiquidGlassTheme.indicatorSettings(
@@ -1543,7 +1652,15 @@ class _TimetableScreenState extends State<TimetableScreen>
                           alpha: isDark ? 0.16 : 0.22,
                         ),
                       ),
-                      child: const SizedBox.expand(),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: scheme.primary.withValues(
+                            alpha: isDark ? 0.16 : 0.14,
+                          ),
+                        ),
+                        child: const SizedBox.expand(),
+                      ),
                     ),
                   ),
                 ),
@@ -1607,9 +1724,6 @@ class _TimetableScreenState extends State<TimetableScreen>
     ThemeData theme,
     ColorScheme scheme,
     UserProfilePrefs effectivePrefs,
-    DateTime monday,
-    DateTime endDay,
-    ({int weekOffset, int dayIndex}) pos,
   ) {
     final isDark = theme.brightness == Brightness.dark;
     final liquid = effectivePrefs.liquidGlassEnabled;
@@ -1617,21 +1731,16 @@ class _TimetableScreenState extends State<TimetableScreen>
     final min = MinimalistTokens.of(effectivePrefs);
     final compactWidth = MediaQuery.sizeOf(context).width < 410 && !min.enabled;
     final controlSize = min.enabled ? 32.0 : (compactWidth ? 36.0 : 38.0);
-    final selectedDay = DateTime(
-      monday.year,
-      monday.month,
-      monday.day + pos.dayIndex,
-    );
-    final isViewingToday = _isSameDay(selectedDay, _now());
 
     final pillBorder = liquid
         ? Colors.white.withValues(alpha: isDark ? 0.20 : 0.46)
         : theme.dividerColor;
-    final radius = BorderRadius.circular(min.enabled ? 11 : 20);
+    final radius = BorderRadius.circular(min.enabled ? 11 : 999);
     final gap = min.enabled ? 4.0 : (compactWidth ? 4.0 : 6.0);
 
     if (isIOSPlatform) {
       return Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Tooltip(
             message: 'Előző hét',
@@ -1648,19 +1757,34 @@ class _TimetableScreenState extends State<TimetableScreen>
           ),
           SizedBox(width: gap),
           Expanded(
-            child: Tooltip(
-              message: uwu('Dátum választása'),
-              child: NativeIosGlassButton(
-                key: const ValueKey<String>('native-ios-timetable-week-pill'),
-                onTap: _openDatePicker,
-                icon: Icons.date_range_rounded,
-                sfSymbol: 'calendar',
-                title: _formatCompactWeekRange(monday, endDay),
-                shape: NativeIosGlassButtonShape.capsule,
-                height: controlSize,
-                fontSize: min.enabled ? 11.0 : 12.5,
-                iconSize: min.enabled ? 12.0 : 14.0,
-              ),
+            child: ValueListenableBuilder<int>(
+              valueListenable: _currentPageNotifier,
+              builder: (_, curPage, __) {
+                final p = _resolvePage(curPage);
+                final mon = _mondayOfWeekOffset(p.weekOffset);
+                final daysCount = _daysForWeekOffset(p.weekOffset);
+                final end = DateTime(
+                  mon.year,
+                  mon.month,
+                  mon.day + daysCount - 1,
+                );
+                return Tooltip(
+                  message: uwu('Dátum választása'),
+                  child: NativeIosGlassButton(
+                    key: const ValueKey<String>(
+                      'native-ios-timetable-week-pill',
+                    ),
+                    onTap: _openDatePicker,
+                    icon: Icons.date_range_rounded,
+                    sfSymbol: 'calendar',
+                    title: _formatCompactWeekRange(mon, end),
+                    shape: NativeIosGlassButtonShape.capsule,
+                    height: controlSize,
+                    fontSize: min.enabled ? 11.0 : 12.5,
+                    iconSize: min.enabled ? 12.0 : 14.0,
+                  ),
+                );
+              },
             ),
           ),
           SizedBox(width: gap),
@@ -1678,21 +1802,30 @@ class _TimetableScreenState extends State<TimetableScreen>
             ),
           ),
           SizedBox(width: gap),
-          Tooltip(
-            message: uwu('Ugrás a mai napra'),
-            child: NativeIosGlassButton(
-              key: const ValueKey<String>('native-ios-timetable-today-pill'),
-              onTap: _jumpToToday,
-              title: 'Ma',
-              shape: NativeIosGlassButtonShape.capsule,
-              width: min.enabled ? 42 : 48,
-              height: controlSize,
-              fontSize: min.enabled ? 11.0 : 12.5,
-              tintColor: isViewingToday ? null : scheme.primary,
-              foregroundColor: isViewingToday
-                  ? scheme.onSurface.withValues(alpha: 0.78)
-                  : (isDark ? Colors.white : scheme.primary),
-            ),
+          ValueListenableBuilder<int>(
+            valueListenable: _currentPageNotifier,
+            builder: (_, curPage, __) {
+              final p = _resolvePage(curPage);
+              final mon = _mondayOfWeekOffset(p.weekOffset);
+              final selDay = DateTime(mon.year, mon.month, mon.day + p.dayIndex);
+              final viewingToday = _isSameDay(selDay, _now());
+              return Tooltip(
+                message: uwu('Ugrás a mai napra'),
+                child: NativeIosGlassButton(
+                  key: const ValueKey<String>('native-ios-timetable-today-pill'),
+                  onTap: _jumpToToday,
+                  title: 'Ma',
+                  shape: NativeIosGlassButtonShape.capsule,
+                  width: min.enabled ? 42 : 48,
+                  height: controlSize,
+                  fontSize: min.enabled ? 11.0 : 12.5,
+                  tintColor: viewingToday ? null : scheme.primary,
+                  foregroundColor: viewingToday
+                      ? scheme.onSurface.withValues(alpha: 0.78)
+                      : (isDark ? Colors.white : scheme.primary),
+                ),
+              );
+            },
           ),
           SizedBox(width: gap),
           SizedBox(
@@ -1747,6 +1880,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     }
 
     final Widget controlsRow = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         _buildWeekBubbleButton(
           theme: theme,
@@ -1766,44 +1900,60 @@ class _TimetableScreenState extends State<TimetableScreen>
               prefs: effectivePrefs,
               realGlassKey:
                   const ValueKey<String>('real-glass-timetable-week-pill'),
-              height: isRealGlass ? controlSize : null,
+              useOwnLayer: false,
+              height: controlSize,
               color: null,
               onTap: _openDatePicker,
-              padding: min.enabled
-                  ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
-                  : (compactWidth
-                      ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
-                      : const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 9,
-                        )),
+              padding: EdgeInsets.symmetric(
+                horizontal: min.enabled ? 8 : (compactWidth ? 8 : 12),
+                vertical: 0,
+              ),
               borderRadius: radius,
               border: Border.all(color: pillBorder, width: min.borderWidth),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.date_range_rounded,
-                      size: min.enabled ? 12 : (compactWidth ? 13 : 14),
-                      color: scheme.primary,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      _formatCompactWeekRange(monday, endDay),
-                      maxLines: 1,
-                      softWrap: false,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        fontSize: min.enabled
-                            ? 11
-                            : (compactWidth ? 13.0 : 12.5),
-                        color: scheme.onSurface,
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.date_range_rounded,
+                        size: min.enabled ? 12 : (compactWidth ? 13 : 14),
+                        color: scheme.primary,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 5),
+                      ValueListenableBuilder<int>(
+                        valueListenable: _currentPageNotifier,
+                        builder: (_, curPage, __) {
+                          final p = _resolvePage(curPage);
+                          final mon = _mondayOfWeekOffset(p.weekOffset);
+                          final daysCount = _daysForWeekOffset(p.weekOffset);
+                          final end = DateTime(
+                            mon.year,
+                            mon.month,
+                            mon.day + daysCount - 1,
+                          );
+                          return Text(
+                            _formatCompactWeekRange(mon, end),
+                            maxLines: 1,
+                            softWrap: false,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              height: 1.0,
+                              fontSize: min.enabled
+                                  ? 11
+                                  : (compactWidth ? 12.5 : 12.5),
+                              color: scheme.onSurface,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1821,52 +1971,61 @@ class _TimetableScreenState extends State<TimetableScreen>
           onTap: () => _shiftWeek(1),
         ),
         SizedBox(width: gap),
-        Tooltip(
-          message: uwu('Ugrás a mai napra'),
-          child: _buildFloatingTopControlPill(
-            prefs: effectivePrefs,
-            realGlassKey:
-                const ValueKey<String>('real-glass-timetable-today-pill'),
-            height: isRealGlass ? controlSize : null,
-            onTap: _jumpToToday,
-            color: isViewingToday
-                ? null
-                : (liquid
-                    ? scheme.primary.withValues(alpha: isDark ? 0.28 : 0.18)
-                    : scheme.primary),
-            padding: min.enabled
-                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
-                : (compactWidth
-                    ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
-                    : const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 9,
-                      )),
-            borderRadius: radius,
-            border: Border.all(
-              color: isViewingToday
-                  ? pillBorder
-                  : (liquid
-                      ? scheme.primary.withValues(alpha: 0.65)
-                      : scheme.primary),
-              width: min.borderWidth,
-            ),
-            child: Text(
-              'Ma',
-              maxLines: 1,
-              softWrap: false,
-              style: TextStyle(
-                fontSize: min.enabled ? 11 : 12,
-                fontWeight: FontWeight.w800,
-                height: 1.15,
-                color: isViewingToday
-                    ? scheme.onSurface.withValues(alpha: 0.78)
+        ValueListenableBuilder<int>(
+          valueListenable: _currentPageNotifier,
+          builder: (_, curPage, __) {
+            final p = _resolvePage(curPage);
+            final mon = _mondayOfWeekOffset(p.weekOffset);
+            final selDay = DateTime(mon.year, mon.month, mon.day + p.dayIndex);
+            final viewingToday = _isSameDay(selDay, _now());
+            return Tooltip(
+              message: uwu('Ugrás a mai napra'),
+              child: _buildFloatingTopControlPill(
+                prefs: effectivePrefs,
+                realGlassKey:
+                    const ValueKey<String>('real-glass-timetable-today-pill'),
+                useOwnLayer: false,
+                height: controlSize,
+                onTap: _jumpToToday,
+                color: viewingToday
+                    ? null
                     : (liquid
-                        ? (isDark ? Colors.white : scheme.primary)
-                        : scheme.onPrimary),
+                        ? scheme.primary.withValues(alpha: isDark ? 0.28 : 0.18)
+                        : scheme.primary),
+                padding: EdgeInsets.symmetric(
+                  horizontal: min.enabled ? 10 : (compactWidth ? 10 : 14),
+                  vertical: 0,
+                ),
+                borderRadius: radius,
+                border: Border.all(
+                  color: viewingToday
+                      ? pillBorder
+                      : (liquid
+                          ? scheme.primary.withValues(alpha: 0.65)
+                          : scheme.primary),
+                  width: min.borderWidth,
+                ),
+                child: Center(
+                  child: Text(
+                    'Ma',
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: min.enabled ? 11 : 12,
+                      fontWeight: FontWeight.w800,
+                      height: 1.0,
+                      color: viewingToday
+                          ? scheme.onSurface.withValues(alpha: 0.78)
+                          : (liquid
+                              ? (isDark ? Colors.white : scheme.primary)
+                              : scheme.onPrimary),
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
         SizedBox(width: gap),
         if (isRealGlass)
@@ -1879,33 +2038,36 @@ class _TimetableScreenState extends State<TimetableScreen>
         else
           _buildFloatingTopControlPill(
             prefs: effectivePrefs,
+            height: controlSize,
             color: null,
-            padding: min.enabled
-                ? const EdgeInsets.symmetric(horizontal: 3, vertical: 3)
-                : (compactWidth
-                    ? const EdgeInsets.symmetric(horizontal: 3, vertical: 4)
-                    : const EdgeInsets.symmetric(horizontal: 5, vertical: 5)),
+            padding: EdgeInsets.symmetric(
+              horizontal: min.enabled ? 3 : 4,
+              vertical: 0,
+            ),
             borderRadius: radius,
             border: Border.all(color: pillBorder, width: min.borderWidth),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildCompactModeSegment(
-                  scheme: scheme,
-                  tooltip: uwu('Napi nézet'),
-                  icon: Icons.view_day_rounded,
-                  selected: !_isWeeklyMode,
-                  onTap: () => _setWeeklyMode(false),
-                ),
-                const SizedBox(width: 2),
-                _buildCompactModeSegment(
-                  scheme: scheme,
-                  tooltip: uwu('Heti nézet'),
-                  icon: Icons.view_week_rounded,
-                  selected: _isWeeklyMode,
-                  onTap: () => _setWeeklyMode(true),
-                ),
-              ],
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  _buildCompactModeSegment(
+                    scheme: scheme,
+                    tooltip: uwu('Napi nézet'),
+                    icon: Icons.view_day_rounded,
+                    selected: !_isWeeklyMode,
+                    onTap: () => _setWeeklyMode(false),
+                  ),
+                  const SizedBox(width: 2),
+                  _buildCompactModeSegment(
+                    scheme: scheme,
+                    tooltip: uwu('Heti nézet'),
+                    icon: Icons.view_week_rounded,
+                    selected: _isWeeklyMode,
+                    onTap: () => _setWeeklyMode(true),
+                  ),
+                ],
+              ),
             ),
           ),
         SizedBox(width: gap),
@@ -1919,8 +2081,9 @@ class _TimetableScreenState extends State<TimetableScreen>
             realGlassKey:
                 const ValueKey<String>('real-glass-timetable-filter-btn'),
             isCircular: isRealGlass,
-            width: isRealGlass ? controlSize : null,
-            height: isRealGlass ? controlSize : null,
+            useOwnLayer: false,
+            width: controlSize,
+            height: controlSize,
             onTap: () {
               HapticFeedback.selectionClick();
               setState(() => _showFilterPanel = !_showFilterPanel);
@@ -1930,19 +2093,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                     ? scheme.primary.withValues(alpha: isDark ? 0.28 : 0.18)
                     : scheme.primary)
                 : null,
-            padding: isRealGlass
-                ? EdgeInsets.zero
-                : (min.enabled
-                    ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
-                    : (compactWidth
-                        ? const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 8,
-                          )
-                        : const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 9,
-                          ))),
+            padding: EdgeInsets.zero,
             borderRadius: radius,
             border: Border.all(
               color: _showFilterPanel
@@ -2172,45 +2323,54 @@ class _TimetableScreenState extends State<TimetableScreen>
   }
 
   /// Weekday selector with a smooth sliding pill indicator that is driven
-  /// 1:1 by the horizontal [PageView] scroll position.
+  /// 1:1 by the horizontal [PageView] scroll position, scoped via
+  /// [_currentPageNotifier] with a stable [Key] so switching days never drops
+  /// the weekday bar's glass bubbles.
   Widget _buildWeekdaySelector(
     ThemeData theme,
     ColorScheme scheme,
-    DateTime monday,
-    int weekOffset,
-    int mondayPage,
-    int selectedIdx,
-    int visibleDaysCount,
+    UserProfilePrefs effectivePrefs,
   ) {
-    final clampedIdx = selectedIdx.clamp(0, visibleDaysCount - 1);
-    final effectivePrefs =
-        AppProvidersScope.maybeOf(context)?.settings.prefs ?? widget.prefs;
     final min = MinimalistTokens.of(effectivePrefs);
-    return LiquidBubbleTabBar(
-      padding: EdgeInsets.zero,
-      height: min.enabled ? 31 : 42,
-      fontSize: min.enabled ? 10.5 : 12,
-      itemPadding: min.enabled
-          ? const EdgeInsets.symmetric(horizontal: 3, vertical: 3)
-          : const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      equalFlex: true,
-      liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
-      realGlassStyle: RealGlassBarStyle.frostedCapsuleTrack,
-      realGlassSegmentHorizontalPadding: 3.0,
-      pageController: _pageController,
-      pageOffset: mondayPage.toDouble(),
-      ignorePageController: _isAnimatingPage,
-      selectedIndex: clampedIdx,
-      onSelected: (idx) => _onSelectWeekdayPill(idx, weekOffset),
-      items: List.generate(visibleDaysCount, (idx) {
-        final day = DateTime(monday.year, monday.month, monday.day + idx);
-        return LiquidBubbleTabItem(
-          key: ValueKey<String>('weekday-pill-$idx'),
-          label: _weekdayShortNames[idx],
-          subLabel: '${day.day}.',
-          isHighlighted: _isSameDay(day, _now()),
+    return AnimatedBuilder(
+      animation: Listenable.merge(<Listenable>[
+        _currentPageNotifier,
+        _isAnimatingPageNotifier,
+      ]),
+      builder: (context, _) {
+        final pos = _resolvePage(_currentPageNotifier.value);
+        final mondayPage = _mondayPageForWeekOffset(pos.weekOffset);
+        final monday = _mondayOfWeekOffset(pos.weekOffset);
+        final visibleDaysCount = _daysForWeekOffset(pos.weekOffset);
+        final clampedIdx = pos.dayIndex.clamp(0, visibleDaysCount - 1);
+        return LiquidBubbleTabBar(
+          key: const ValueKey<String>('timetable-weekday-selector-bar'),
+          padding: EdgeInsets.zero,
+          height: min.enabled ? 31 : 42,
+          fontSize: min.enabled ? 10.5 : 12,
+          itemPadding: min.enabled
+              ? const EdgeInsets.symmetric(horizontal: 3, vertical: 2)
+              : const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          equalFlex: true,
+          liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
+          realGlassStyle: RealGlassBarStyle.frostedCapsuleTrack,
+          realGlassSegmentHorizontalPadding: 3.0,
+          pageController: _pageController,
+          pageOffset: mondayPage.toDouble(),
+          ignorePageController: _isAnimatingPageNotifier.value,
+          selectedIndex: clampedIdx,
+          onSelected: (idx) => _onSelectWeekdayPill(idx, pos.weekOffset),
+          items: List.generate(visibleDaysCount, (idx) {
+            final day = DateTime(monday.year, monday.month, monday.day + idx);
+            return LiquidBubbleTabItem(
+              key: ValueKey<String>('weekday-pill-$idx'),
+              label: _weekdayShortNames[idx],
+              subLabel: '${day.day}.',
+              isHighlighted: _isSameDay(day, _now()),
+            );
+          }),
         );
-      }),
+      },
     );
   }
 
@@ -3431,4 +3591,81 @@ Future<DateTime?> _showTintaCalendarPicker({
     firstDate: firstDate,
     lastDate: lastDate,
   );
+}
+
+/// Tracks pointer gesture angle (`|dx| > 2.0 * |dy|`) and vertical pull/scroll
+/// state so vertical scrolling and pull-to-refresh on the Timetable screen
+/// never trigger accidental horizontal day switches.
+class _TimetableGestureAxisLock {
+  int? _activePointer;
+  Offset? _pointerDownPos;
+  bool _verticalLocked = false;
+  bool _horizontalApproved = false;
+  bool verticalScrollActive = false;
+
+  bool get blockHorizontalDrag =>
+      verticalScrollActive ||
+      _verticalLocked ||
+      (_pointerDownPos != null && !_horizontalApproved);
+
+  void onPointerDown(PointerDownEvent event) {
+    if (_activePointer != null) return;
+    _activePointer = event.pointer;
+    _pointerDownPos = event.position;
+    _verticalLocked = false;
+    _horizontalApproved = false;
+  }
+
+  void onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _activePointer || _pointerDownPos == null) return;
+    if (_verticalLocked || _horizontalApproved) return;
+    final dx = (event.position.dx - _pointerDownPos!.dx).abs();
+    final dy = (event.position.dy - _pointerDownPos!.dy).abs();
+    if (dx >= 18.0 && dx > 2.0 * dy) {
+      _horizontalApproved = true;
+    } else if (dy >= 8.0 && dx <= 2.0 * dy) {
+      _verticalLocked = true;
+    }
+  }
+
+  void onPointerEnd(int pointer) {
+    if (pointer != _activePointer) return;
+    _activePointer = null;
+    _pointerDownPos = null;
+    _verticalLocked = false;
+    _horizontalApproved = false;
+  }
+}
+
+/// Custom [PageScrollPhysics] with stricter horizontal drag slop and live
+/// vertical/angle locking via [_TimetableGestureAxisLock].
+class _TimetableAngleLockedPagePhysics extends PageScrollPhysics {
+  final _TimetableGestureAxisLock axisLock;
+
+  const _TimetableAngleLockedPagePhysics({
+    required this.axisLock,
+    super.parent,
+  });
+
+  @override
+  _TimetableAngleLockedPagePhysics applyTo(ScrollPhysics? ancestor) {
+    return _TimetableAngleLockedPagePhysics(
+      axisLock: axisLock,
+      parent: buildParent(ancestor),
+    );
+  }
+
+  @override
+  double? get dragStartDistanceMotionThreshold => 24.0;
+
+  @override
+  double get minFlingDistance => 36.0;
+
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
+    if (axisLock.blockHorizontalDrag) {
+      return 0.0;
+    }
+    return super.applyPhysicsToUserOffset(position, offset);
+  }
 }

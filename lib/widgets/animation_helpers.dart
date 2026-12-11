@@ -512,6 +512,8 @@ class _LiquidInteractivePhysics {
   bool _longPressActive = false;
   bool _horizontalDragActive = false;
   bool _disposed = false;
+  final Set<int> _activePointerIds = <int>{};
+  int _pointerSessionEpoch = 0;
   Offset? _downGlobalPos;
   int _hoverIndex = 0;
   int? _pendingSnapTarget;
@@ -583,6 +585,7 @@ class _LiquidInteractivePhysics {
       isInteracting = false;
       _longPressActive = false;
       _horizontalDragActive = false;
+      _activePointerIds.clear();
       _downGlobalPos = null;
       _renderedVel = 0.0;
       _renderedPosY = 0.0;
@@ -1355,6 +1358,44 @@ class _LiquidInteractivePhysics {
     }
   }
 
+  /// Unconditionally resets any pressed / dragged / magnified pill state back
+  /// to idle so the nav bar or segmented slider can NEVER remain stuck in
+  /// grabbed mode after pointer up, pointer cancel, drag cancel, tap cancel,
+  /// or lifecycle pause.
+  void resetPressedStateToIdle({
+    required int currentSelectedIndex,
+    required ValueChanged<int>? onSelected,
+    bool commitHover = false,
+  }) {
+    if (_disposed) return;
+    _downGlobalPos = null;
+    _longPressActive = false;
+    _horizontalDragActive = false;
+    _activePointerIds.clear();
+
+    if (isInteracting) {
+      _endInteractionAndSnap(
+        currentSelectedIndex: currentSelectedIndex,
+        onSelected: onSelected,
+        forcedIndex: commitHover ? null : currentSelectedIndex,
+      );
+      return;
+    }
+
+    final needsVisualReset = pressAnim.value > 0.0 ||
+        pressAnim.isAnimating ||
+        _renderedPosY.abs() > 0.01 ||
+        _dragTargetPosY != 0.0;
+    if (needsVisualReset) {
+      _dragTargetPosY = 0.0;
+      if (pressAnim.value > 0.0 || pressAnim.status == AnimationStatus.forward) {
+        pressAnim.reverse();
+      }
+      launchSpringTo(currentSelectedIndex.toDouble());
+      onScheduleUpdate();
+    }
+  }
+
   Widget wrapGestureDetector({
     required Widget child,
     required bool enabled,
@@ -1397,6 +1438,8 @@ class _LiquidInteractivePhysics {
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (event) {
+        _activePointerIds.add(event.pointer);
+        _pointerSessionEpoch++;
         _downGlobalPos = event.position;
       },
       onPointerMove: (event) {
@@ -1408,23 +1451,47 @@ class _LiquidInteractivePhysics {
             : 0.0;
         _updateInteractionAt(event.localPosition.dx, rawDy: rawDy);
       },
-      onPointerUp: (_) {
+      onPointerUp: (event) {
+        _activePointerIds.remove(event.pointer);
+        if (_activePointerIds.isNotEmpty) return;
         _downGlobalPos = null;
+        final epoch = _pointerSessionEpoch;
         if (isInteracting && !_longPressActive && !_horizontalDragActive) {
           _endInteractionAndSnap(
             currentSelectedIndex: currentSelectedIndex,
             onSelected: onSelected,
           );
         }
+        // Always verify after gesture recognizers finish dispatching this
+        // PointerUp turn that pressed/dragged magnification returned to idle.
+        scheduleMicrotask(() {
+          if (_disposed ||
+              epoch != _pointerSessionEpoch ||
+              _activePointerIds.isNotEmpty) {
+            return;
+          }
+          final stillGrabbed = isInteracting ||
+              _longPressActive ||
+              _horizontalDragActive ||
+              (pressAnim.value > 0.0 &&
+                  pressAnim.status != AnimationStatus.reverse);
+          if (stillGrabbed) {
+            resetPressedStateToIdle(
+              currentSelectedIndex: currentSelectedIndex,
+              onSelected: onSelected,
+              commitHover: true,
+            );
+          }
+        });
       },
-      onPointerCancel: (_) {
-        _downGlobalPos = null;
-        if (isInteracting && !_longPressActive && !_horizontalDragActive) {
-          _endInteractionAndSnap(
-            currentSelectedIndex: currentSelectedIndex,
-            onSelected: onSelected,
-          );
-        }
+      onPointerCancel: (event) {
+        _activePointerIds.remove(event.pointer);
+        if (_activePointerIds.isNotEmpty) return;
+        resetPressedStateToIdle(
+          currentSelectedIndex: currentSelectedIndex,
+          onSelected: onSelected,
+          commitHover: false,
+        );
       },
       child: RawGestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -1459,6 +1526,28 @@ class _LiquidInteractivePhysics {
                 }
                 _downGlobalPos = null;
               };
+              instance.onTapCancel = () {
+                if (!_longPressActive && !_horizontalDragActive) {
+                  final epoch = _pointerSessionEpoch;
+                  scheduleMicrotask(() {
+                    if (_disposed ||
+                        epoch != _pointerSessionEpoch ||
+                        _longPressActive ||
+                        _horizontalDragActive) {
+                      return;
+                    }
+                    if (isInteracting ||
+                        (pressAnim.value > 0.0 &&
+                            pressAnim.status != AnimationStatus.reverse)) {
+                      resetPressedStateToIdle(
+                        currentSelectedIndex: currentSelectedIndex,
+                        onSelected: onSelected,
+                        commitHover: false,
+                      );
+                    }
+                  });
+                }
+              };
             },
           ),
           LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<
@@ -1492,6 +1581,14 @@ class _LiquidInteractivePhysics {
               };
               instance.onLongPressCancel = () {
                 _longPressActive = false;
+                if (!_horizontalDragActive &&
+                    (isInteracting || pressAnim.value > 0.0)) {
+                  resetPressedStateToIdle(
+                    currentSelectedIndex: currentSelectedIndex,
+                    onSelected: onSelected,
+                    commitHover: false,
+                  );
+                }
               };
             },
           ),
@@ -1528,10 +1625,12 @@ class _LiquidInteractivePhysics {
               };
               instance.onCancel = () {
                 _horizontalDragActive = false;
-                if (!_longPressActive && isInteracting) {
-                  _endInteractionAndSnap(
+                _longPressActive = false;
+                if (isInteracting || pressAnim.value > 0.0) {
+                  resetPressedStateToIdle(
                     currentSelectedIndex: currentSelectedIndex,
                     onSelected: onSelected,
+                    commitHover: false,
                   );
                 }
               };
@@ -1677,7 +1776,10 @@ class LiquidSpringPillTrack extends StatefulWidget {
 }
 
 class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
-    with TickerProviderStateMixin, _LiquidGlassTrackMixin {
+    with
+        TickerProviderStateMixin,
+        WidgetsBindingObserver,
+        _LiquidGlassTrackMixin {
   late final _LiquidInteractivePhysics _physics;
 
   @override
@@ -1692,6 +1794,7 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final initialPhysics = widget.bubblePhysicsEnabled ??
         ((widget.liquidGlassEnabled ?? true) ||
             UserProfilePrefs.activeLiquidGlassBubblePhysicsEnabled);
@@ -1709,6 +1812,17 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
       ignore: widget.ignorePageController,
       selectedIndexProvider: () => widget.selectedIndex,
     );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _physics.resetPressedStateToIdle(
+        currentSelectedIndex: widget.selectedIndex,
+        onSelected: widget.onSelected,
+        commitHover: false,
+      );
+    }
   }
 
   @override
@@ -1737,6 +1851,7 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _physics.dispose();
     super.dispose();
   }
@@ -1926,9 +2041,13 @@ class LiquidBubbleTabBar extends StatefulWidget {
 }
 
 class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
-    with TickerProviderStateMixin, _LiquidGlassTrackMixin {
+    with
+        TickerProviderStateMixin,
+        WidgetsBindingObserver,
+        _LiquidGlassTrackMixin {
   late final _LiquidInteractivePhysics _physics;
   bool _isRealGlassInteracting = false;
+  final Set<int> _realGlassPointerIds = <int>{};
   Timer? _realGlassSettleTimer;
 
   void _beginRealGlassInteraction({bool autoSettle = false}) {
@@ -1954,6 +2073,14 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
     });
   }
 
+  void _resetRealGlassInteractionImmediately() {
+    _realGlassSettleTimer?.cancel();
+    _realGlassPointerIds.clear();
+    if (_isRealGlassInteracting && mounted) {
+      setState(() => _isRealGlassInteracting = false);
+    }
+  }
+
   @override
   bool? get explicitLiquidGlassEnabled => widget.liquidGlassEnabled;
 
@@ -1973,6 +2100,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final initialPhysics = widget.bubblePhysicsEnabled ??
         ((widget.liquidGlassEnabled ?? true) ||
             UserProfilePrefs.activeLiquidGlassBubblePhysicsEnabled);
@@ -1991,6 +2119,18 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
       ignore: widget.ignorePageController,
       selectedIndexProvider: () => widget.selectedIndex,
     );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _physics.resetPressedStateToIdle(
+        currentSelectedIndex: widget.selectedIndex,
+        onSelected: widget.onSelected,
+        commitHover: false,
+      );
+      _resetRealGlassInteractionImmediately();
+    }
   }
 
   @override
@@ -2023,6 +2163,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _realGlassSettleTimer?.cancel();
     _physics.dispose();
     super.dispose();
@@ -2103,37 +2244,46 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
               padding: EdgeInsets.symmetric(
                 horizontal: widget.realGlassSegmentHorizontalPadding,
               ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      item.label,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: TextStyle(
-                        fontSize: compactFontSize,
-                        fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
-                        color: item.isHighlighted && !isSel
-                            ? scheme.primary
-                            : fgColor,
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Text(
+                        item.label,
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: compactFontSize,
+                          height: 1.08,
+                          fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
+                          color: item.isHighlighted && !isSel
+                              ? scheme.primary
+                              : fgColor,
+                        ),
                       ),
-                    ),
-                    Text(
-                      item.subLabel!,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: TextStyle(
-                        fontSize: (compactFontSize - 1.5).clamp(9.0, 11.0),
-                        fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
-                        color: item.isHighlighted && !isSel
-                            ? scheme.primary.withValues(alpha: 0.85)
-                            : fgColor.withValues(alpha: isSel ? 0.90 : 0.72),
+                      const SizedBox(height: 1),
+                      Text(
+                        item.subLabel!,
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: (compactFontSize - 1.5).clamp(9.0, 11.0),
+                          height: 1.05,
+                          fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                          color: item.isHighlighted && !isSel
+                              ? scheme.primary.withValues(alpha: 0.85)
+                              : fgColor.withValues(alpha: isSel ? 0.90 : 0.72),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2146,31 +2296,37 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
             padding: EdgeInsets.symmetric(
               horizontal: widget.realGlassSegmentHorizontalPadding,
             ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (item.icon != null) ...[
-                    Icon(
-                      item.icon,
-                      size: (compactFontSize + 1.5).clamp(12.0, 15.0),
-                      color: fgColor,
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.center,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (item.icon != null) ...[
+                      Icon(
+                        item.icon,
+                        size: (compactFontSize + 1.5).clamp(12.0, 15.0),
+                        color: fgColor,
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Text(
+                      item.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: compactFontSize,
+                        height: 1.08,
+                        fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
+                        color: fgColor,
+                      ),
                     ),
-                    const SizedBox(width: 4),
                   ],
-                  Text(
-                    item.label,
-                    maxLines: 1,
-                    softWrap: false,
-                    style: TextStyle(
-                      fontSize: compactFontSize,
-                      fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
-                      color: fgColor,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -2183,6 +2339,9 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
           valueListenable: TintaLiquidGlassManager.revision,
           builder: (context, _, __) {
             final quality = RealLiquidGlassTheme.resolveQuality();
+            final bgQuality = RealLiquidGlassTheme.resolveBackgroundQuality();
+            final innerBlur = RealLiquidGlassTheme.resolveInnerBlur();
+            final enableBlend = RealLiquidGlassTheme.resolveEnableBlend();
             final indSettings = RealLiquidGlassTheme.indicatorSettings(
               brightness: theme.brightness,
             );
@@ -2195,9 +2354,22 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
             if (useCapsuleTrack) {
               return Listener(
                 behavior: HitTestBehavior.translucent,
-                onPointerDown: (_) => _beginRealGlassInteraction(),
-                onPointerUp: (_) => _scheduleRealGlassSettle(),
-                onPointerCancel: (_) => _scheduleRealGlassSettle(),
+                onPointerDown: (e) {
+                  _realGlassPointerIds.add(e.pointer);
+                  _beginRealGlassInteraction();
+                },
+                onPointerUp: (e) {
+                  _realGlassPointerIds.remove(e.pointer);
+                  if (_realGlassPointerIds.isEmpty) {
+                    _scheduleRealGlassSettle();
+                  }
+                },
+                onPointerCancel: (e) {
+                  _realGlassPointerIds.remove(e.pointer);
+                  if (_realGlassPointerIds.isEmpty) {
+                    _resetRealGlassInteractionImmediately();
+                  }
+                },
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -2215,7 +2387,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       verticalPadding: 0,
                       barHeight: math.max(widget.height, 42.0),
                       barBorderRadius: 999,
-                      tabPadding: const EdgeInsets.symmetric(horizontal: 2),
+                      tabPadding: const EdgeInsets.symmetric(horizontal: 3),
                       indicatorExpansion: const EdgeInsets.symmetric(
                         horizontal: 5,
                         vertical: 4,
@@ -2223,9 +2395,9 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       magnification: RealLiquidGlassTheme.segmentedMagnification,
                       indicatorPinchStrength:
                           RealLiquidGlassTheme.indicatorPinchStrength,
-                      innerBlur: 0.75,
-                      enableBlend: true,
-                      blendAmount: 10.0,
+                      innerBlur: innerBlur,
+                      enableBlend: enableBlend,
+                      blendAmount: enableBlend ? 10.0 : 0.0,
                       indicatorLens: RealLiquidGlassTheme.segmentedLensOptics,
                       indicatorColor: !_isRealGlassInteracting
                           ? Colors.transparent
@@ -2237,7 +2409,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       selectedIconColor: activeTextColor,
                       unselectedIconColor: inactiveTextColor,
                       quality: quality,
-                      backgroundQuality: quality,
+                      backgroundQuality: bgQuality,
                       tabs: [
                         for (int i = 0; i < widget.items.length; i++)
                           lgw.GlassTab(
@@ -2246,12 +2418,16 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                           ),
                       ],
                     ),
-                    if (!_isRealGlassInteracting)
-                      Positioned.fill(
+                    // Keep resting lens mounted inside Offstage (never unmount
+                    // or wrap in Opacity) so switching days never drops its
+                    // glass layer on Impeller.
+                    Positioned.fill(
+                      child: Offstage(
+                        offstage: _isRealGlassInteracting,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 4,
+                            horizontal: 3,
+                            vertical: 3,
                           ),
                           child: IgnorePointer(
                             child: AnimatedAlign(
@@ -2281,6 +2457,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                           ),
                         ),
                       ),
+                    ),
                   ],
                 ),
               );
@@ -2290,9 +2467,22 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
             );
             return Listener(
               behavior: HitTestBehavior.translucent,
-              onPointerDown: (_) => _beginRealGlassInteraction(),
-              onPointerUp: (_) => _scheduleRealGlassSettle(),
-              onPointerCancel: (_) => _scheduleRealGlassSettle(),
+              onPointerDown: (e) {
+                _realGlassPointerIds.add(e.pointer);
+                _beginRealGlassInteraction();
+              },
+              onPointerUp: (e) {
+                _realGlassPointerIds.remove(e.pointer);
+                if (_realGlassPointerIds.isEmpty) {
+                  _scheduleRealGlassSettle();
+                }
+              },
+              onPointerCancel: (e) {
+                _realGlassPointerIds.remove(e.pointer);
+                if (_realGlassPointerIds.isEmpty) {
+                  _resetRealGlassInteractionImmediately();
+                }
+              },
               child: DecoratedBox(
                 key: const ValueKey<String>('real-glass-segmented-capsule-track'),
                 decoration: BoxDecoration(
@@ -2310,8 +2500,9 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    if (!_isRealGlassInteracting)
-                      Positioned.fill(
+                    Positioned.fill(
+                      child: Offstage(
+                        offstage: _isRealGlassInteracting,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 3,
@@ -2336,7 +2527,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                                   ),
                                   settings: RealLiquidGlassTheme.trackSettings(
                                     brightness: theme.brightness,
-                                    blurOverride: 0.75,
+                                    blurOverride: innerBlur,
                                   ),
                                   child: const SizedBox.expand(),
                                 ),
@@ -2345,6 +2536,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                           ),
                         ),
                       ),
+                    ),
                     lgw.GlassSegmentedControl(
                       key: const ValueKey<String>('real-glass-segmented-bar'),
                       selectedIndex: safeSelected,
@@ -2487,9 +2679,12 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       pressProgress: pressT,
                     );
                     final highlightBias = _physics.buildHighlightBias(pos: pos);
+                    final innerTrackHeight = math.max(24.0, widget.height - 6.0);
+                    final pillTopOffset =
+                        ((innerTrackHeight - pillHeight) / 2.0).clamp(0.0, 6.0);
                     final pillRect = _physics.interpolatedPillRect(
                       pos,
-                      topOffset: offsetY,
+                      topOffset: pillTopOffset + offsetY,
                     );
                     final hoverIdx = _physics.activeHoverIndex(
                       widget.selectedIndex,

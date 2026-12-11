@@ -43,14 +43,24 @@ class HomeWidgetSyncService {
   /// Increments whenever the native widget or Live Activity asks to open `Órarend`.
   final ValueNotifier<int> openTimetableSignal = ValueNotifier<int>(0);
 
-  /// Binds incoming native-to-Flutter callbacks (e.g., notification tap on a
-  /// warm instance opening `Órarend`). Safe to call repeatedly.
+  /// Increments whenever the native Homework Home Screen Widget asks to open
+  /// the Homework filter view.
+  final ValueNotifier<int> openHomeworkSignal = ValueNotifier<int>(0);
+
+  List<Homework> _cachedHomeworks = const <Homework>[];
+  UserProfilePrefs? _cachedHomeworkPrefs;
+  Color? _cachedHomeworkAccent;
+
+  /// Binds incoming native-to-Flutter callbacks (e.g., widget/notification tap
+  /// on a warm instance opening `Órarend` or `Házik`). Safe to call repeatedly.
   void initialize() {
     if (!isAndroidPlatform || _initialized) return;
     _initialized = true;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'openTimetableTab') {
         openTimetableSignal.value++;
+      } else if (call.method == 'openHomeworkTab') {
+        openHomeworkSignal.value++;
       }
     });
   }
@@ -71,6 +81,9 @@ class HomeWidgetSyncService {
   void clearMemoryCache() {
     _cacheGeneration++;
     _cachedLessonsByDate.clear();
+    _cachedHomeworks = const <Homework>[];
+    _cachedHomeworkPrefs = null;
+    _cachedHomeworkAccent = null;
     _cachedDemoMode = null;
     _lastUpcomingFetchAt = null;
     _lastUpcomingFetchDemo = null;
@@ -445,6 +458,108 @@ class HomeWidgetSyncService {
     }
   }
 
+  static String _hwKey(Homework hw) {
+    final uid = hw.uid.trim();
+    if (uid.isNotEmpty) return uid;
+    return '${hw.subject.uid}_${hw.dueDate.toUtc().toIso8601String()}_${hw.description.hashCode}';
+  }
+
+  /// Builds JSON payload for Android's [HomeworkWidgetProvider] containing
+  /// upcoming incomplete homeworks sorted by due date.
+  static Map<String, Object?> buildHomeworkPayload({
+    required List<Homework> homeworks,
+    required Set<String> completedHomeworkIds,
+    required UserProfilePrefs prefs,
+    Color? themeAccent,
+    DateTime? nowOverride,
+  }) {
+    final now = (nowOverride ?? DateTime.now()).toLocal();
+    final today = DateUtils.dateOnly(now);
+    final accentArgb = resolveAccentColorArgb(prefs, themePrimary: themeAccent);
+    final pending = <Homework>[];
+    for (final hw in homeworks) {
+      if (hw.isDone) continue;
+      if (completedHomeworkIds.contains(_hwKey(hw))) continue;
+      final due = DateUtils.dateOnly(hw.dueDate.toLocal());
+      // Include today's and future incomplete homeworks (plus yesterday's recent due).
+      if (due.isBefore(today.subtract(const Duration(days: 1)))) continue;
+      pending.add(hw);
+    }
+    pending.sort((a, b) => a.dueDate.compareTo(b.dueDate));
+
+    return <String, Object?>{
+      'updatedAtMs': now.millisecondsSinceEpoch,
+      'accentColorArgb': accentArgb,
+      'homeworks': [
+        for (final hw in pending.take(8))
+          <String, Object?>{
+            'uid': hw.uid.trim(),
+            'subject': prefs.resolveSubjectName(
+              hw.subjectName.trim().isNotEmpty
+                  ? hw.subjectName.trim()
+                  : hw.subject.name.trim(),
+              hw.subject.uid,
+            ),
+            'title': hw.description
+                .replaceAll(RegExp(r'\s+'), ' ')
+                .trim(),
+            'dueMs': hw.dueDate.toLocal().millisecondsSinceEpoch,
+          },
+      ],
+    };
+  }
+
+  /// Syncs incomplete upcoming homeworks to Android's `HomeworkWidgetProvider`.
+  Future<bool> syncHomeworks({
+    required List<Homework> homeworks,
+    required Set<String> completedHomeworkIds,
+    required UserProfilePrefs prefs,
+    Color? themeAccent,
+    DateTime? nowOverride,
+  }) async {
+    _cachedHomeworks = List<Homework>.unmodifiable(homeworks);
+    _cachedHomeworkPrefs = prefs;
+    _cachedHomeworkAccent = themeAccent;
+    if (!isAndroidPlatform) return false;
+    final payload = buildHomeworkPayload(
+      homeworks: homeworks,
+      completedHomeworkIds: completedHomeworkIds,
+      prefs: prefs,
+      themeAccent: themeAccent,
+      nowOverride: nowOverride,
+    );
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'syncHomeworkData',
+        <String, Object?>{
+          'homeworkJson': jsonEncode(payload),
+          'accentColorArgb': payload['accentColorArgb'],
+        },
+      );
+      return ok ?? true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Re-syncs the Homework Home Screen Widget immediately after toggling a
+  /// homework checkbox in-app.
+  Future<bool> resyncHomeworksWithCompletedIds(
+    Set<String> completedHomeworkIds, {
+    UserProfilePrefs? prefsOverride,
+  }) async {
+    final prefs = prefsOverride ?? _cachedHomeworkPrefs;
+    if (!isAndroidPlatform || prefs == null) return false;
+    return syncHomeworks(
+      homeworks: _cachedHomeworks,
+      completedHomeworkIds: completedHomeworkIds,
+      prefs: prefs,
+      themeAccent: _cachedHomeworkAccent,
+    );
+  }
+
   /// Checks whether the app was launched from a Home Widget or Live Activity
   /// notification to open the `Órarend` tab directly.
   Future<bool> consumePendingOpenTimetableTab() async {
@@ -452,6 +567,22 @@ class HomeWidgetSyncService {
     try {
       final pending = await _channel.invokeMethod<bool>(
         'consumePendingOpenTimetableTab',
+      );
+      return pending ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Checks whether the app was launched from the Homework Home Screen Widget
+  /// to open the Homeworks view directly.
+  Future<bool> consumePendingOpenHomeworkTab() async {
+    if (!isAndroidPlatform) return false;
+    try {
+      final pending = await _channel.invokeMethod<bool>(
+        'consumePendingOpenHomeworkTab',
       );
       return pending ?? false;
     } on MissingPluginException {
