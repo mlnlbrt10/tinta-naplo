@@ -7,12 +7,13 @@ import 'package:kreta_api/kreta_api.dart';
 
 import '../services/grade_streak_service.dart';
 import '../services/token_storage_service.dart';
+import '../theme/minimalist_tokens.dart';
 import '../theme/oled_theme.dart';
 import '../utils/uwu_helper.dart';
 import 'animation_helpers.dart';
 import 'frosted_inspection_modal.dart';
-import 'glass_card.dart';
 import 'real_liquid_glass.dart';
+import 'tinta_liquid_glass.dart';
 import 'tinta_toast.dart';
 
 /// Compact interactive pill showing the user's live Grade Streak flame counter
@@ -23,6 +24,7 @@ class GradeStreakHeaderPill extends StatefulWidget {
   final String accountKey;
   final UserProfilePrefs prefs;
   final bool compact;
+  final bool headerMode;
 
   const GradeStreakHeaderPill({
     super.key,
@@ -31,6 +33,7 @@ class GradeStreakHeaderPill extends StatefulWidget {
     required this.accountKey,
     required this.prefs,
     this.compact = false,
+    this.headerMode = false,
   });
 
   @override
@@ -74,20 +77,174 @@ class _GradeStreakHeaderPillState extends State<GradeStreakHeaderPill> {
         final hasActiveStreak = snap.currentStreak > 0;
         const flameColor = Color(0xFFF97316);
         const freezeColor = Color(0xFF38BDF8);
+        final min = MinimalistTokens.of(widget.prefs);
+        final isRealGlass =
+            TintaLiquidGlassManager.isRealGlassActive(widget.prefs);
+
+        void openModal() {
+          HapticFeedback.selectionClick();
+          showGradeStreakBreakdownModal(
+            context,
+            allGrades: widget.allGrades,
+            omissions: widget.omissions,
+            accountKey: widget.accountKey,
+            prefs: widget.prefs,
+          );
+        }
+
+        final rowContent = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.local_fire_department_rounded,
+              size: widget.headerMode
+                  ? (min.enabled ? 15 : 17)
+                  : (widget.compact ? 16 : 18),
+              color: hasActiveStreak
+                  ? flameColor
+                  : scheme.onSurface.withValues(alpha: 0.45),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              '${snap.currentStreak}',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontSize: widget.headerMode && min.enabled ? 12.0 : null,
+                fontWeight: FontWeight.w900,
+                color: hasActiveStreak
+                    ? OledTheme.semanticForeground(
+                        flameColor,
+                        theme.brightness,
+                      )
+                    : scheme.onSurface.withValues(alpha: 0.72),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            if (!widget.compact && !widget.headerMode) ...[
+              const SizedBox(width: 4),
+              Text(
+                uwuLabel('Széria', enabled: uwuOn),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface.withValues(alpha: 0.66),
+                ),
+              ),
+            ],
+            if (!widget.headerMode) ...[
+              Container(
+                width: 1,
+                height: 14,
+                margin: const EdgeInsets.symmetric(horizontal: 8),
+                color: theme.dividerColor.withValues(alpha: 0.65),
+              ),
+              Icon(
+                Icons.ac_unit_rounded,
+                size: widget.compact ? 14 : 16,
+                color: snap.availableFreezes > 0
+                    ? freezeColor
+                    : scheme.onSurface.withValues(alpha: 0.40),
+              ),
+              const SizedBox(width: 3),
+              Text(
+                '${snap.availableFreezes}',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: snap.availableFreezes > 0
+                      ? OledTheme.semanticForeground(
+                          freezeColor,
+                          theme.brightness,
+                        )
+                      : scheme.onSurface.withValues(alpha: 0.55),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (snap.canOfferFreezeRestore) ...[
+                const SizedBox(width: 6),
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: const BoxDecoration(
+                    color: freezeColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ],
+            ],
+          ],
+        );
+
+        if (widget.headerMode) {
+          final headerHeight = min.enabled ? 32.0 : 38.0;
+          final isChristmas = widget.prefs.christmasModeEnabled &&
+              !widget.prefs.uwuModeEnabled;
+          final activeRedOutline = isChristmas
+              ? OledTheme.christmasRedDark
+              : const Color(0xFFEF4444);
+          final neutralGrayOutline = isDark
+              ? (isChristmas
+                  ? OledTheme.christmasFrostHairlineDark
+                  : const Color(0xFF6B7280).withValues(alpha: 0.65))
+              : const Color(0xFF9CA3AF).withValues(alpha: 0.78);
+          final borderColor =
+              hasActiveStreak ? activeRedOutline : neutralGrayOutline;
+          final borderWidth = hasActiveStreak ? 1.35 : 1.0;
+          final Widget pill = isRealGlass
+              ? LiquidGlassButton(
+                  key: const ValueKey<String>('grade-streak-header-pill'),
+                  onTap: openModal,
+                  borderRadius: BorderRadius.circular(999),
+                  refractionHeight: 12.0,
+                  blurSigma: 5.0,
+                  tintColor: isDark
+                      ? const Color(0xFF141822).withValues(alpha: 0.16)
+                      : Colors.white.withValues(alpha: 0.28),
+                  child: Container(
+                    height: headerHeight,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: min.enabled ? 10 : 12,
+                    ),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: borderColor,
+                        width: borderWidth,
+                      ),
+                    ),
+                    child: rowContent,
+                  ),
+                )
+              : TactileBounce(
+                  key: const ValueKey<String>('grade-streak-header-pill'),
+                  pressedScale: 0.95,
+                  onTap: openModal,
+                  child: Container(
+                    height: headerHeight,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: min.enabled ? 10 : 12,
+                    ),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      color:
+                          scheme.surfaceContainerHigh.withValues(alpha: 0.72),
+                      border: Border.all(
+                        color: borderColor,
+                        width: borderWidth,
+                      ),
+                    ),
+                    child: rowContent,
+                  ),
+                );
+          return Tooltip(
+            message: uwuLabel('Jegy Széria & Szériamentő', enabled: uwuOn),
+            child: pill,
+          );
+        }
 
         return TactileBounce(
           key: const ValueKey<String>('grade-streak-header-pill'),
           pressedScale: 0.95,
-          onTap: () {
-            HapticFeedback.selectionClick();
-            showGradeStreakBreakdownModal(
-              context,
-              allGrades: widget.allGrades,
-              omissions: widget.omissions,
-              accountKey: widget.accountKey,
-              prefs: widget.prefs,
-            );
-          },
+          onTap: openModal,
           child: Container(
             padding: EdgeInsets.symmetric(
               horizontal: widget.compact ? 10 : 12,
@@ -107,80 +264,7 @@ class _GradeStreakHeaderPillState extends State<GradeStreakHeaderPill> {
                 width: snap.canOfferFreezeRestore ? 1.35 : 1.0,
               ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.local_fire_department_rounded,
-                  size: widget.compact ? 16 : 18,
-                  color: hasActiveStreak
-                      ? flameColor
-                      : scheme.onSurface.withValues(alpha: 0.45),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  '${snap.currentStreak}',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w900,
-                    color: hasActiveStreak
-                        ? OledTheme.semanticForeground(
-                            flameColor,
-                            theme.brightness,
-                          )
-                        : scheme.onSurface.withValues(alpha: 0.70),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                if (!widget.compact) ...[
-                  const SizedBox(width: 4),
-                  Text(
-                    uwuLabel('Széria', enabled: uwuOn),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurface.withValues(alpha: 0.66),
-                    ),
-                  ),
-                ],
-                Container(
-                  width: 1,
-                  height: 14,
-                  margin: const EdgeInsets.symmetric(horizontal: 8),
-                  color: theme.dividerColor.withValues(alpha: 0.65),
-                ),
-                Icon(
-                  Icons.ac_unit_rounded,
-                  size: widget.compact ? 14 : 16,
-                  color: snap.availableFreezes > 0
-                      ? freezeColor
-                      : scheme.onSurface.withValues(alpha: 0.40),
-                ),
-                const SizedBox(width: 3),
-                Text(
-                  '${snap.availableFreezes}',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: snap.availableFreezes > 0
-                        ? OledTheme.semanticForeground(
-                            freezeColor,
-                            theme.brightness,
-                          )
-                        : scheme.onSurface.withValues(alpha: 0.55),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                if (snap.canOfferFreezeRestore) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: const BoxDecoration(
-                      color: freezeColor,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ],
-              ],
-            ),
+            child: rowContent,
           ),
         );
       },
@@ -199,7 +283,7 @@ Future<bool?> showStreakFreezeRestorePrompt(
   required String breakingGradeLabel,
   required Future<void> Function() onApplyFreeze,
   required Future<void> Function() onDeclineReset,
-}) {
+}) async {
   final uwuOn = prefs.uwuModeEnabled;
   final theme = Theme.of(context);
   final scheme = theme.colorScheme;
@@ -285,86 +369,94 @@ Future<bool?> showStreakFreezeRestorePrompt(
     ],
   );
 
-  return showDialog<bool>(
-    context: context,
-    builder: (dlgCtx) => RealGlassDialog(
-      prefs: prefs,
-      title: Text(uwuLabel('Szériamentő', enabled: uwuOn)),
-      content: body,
-      actions: [
-        RealGlassActionButton(
+  TintaLiquidGlassManager.pushModalOverlay();
+  try {
+    return await showDialog<bool>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (dlgCtx) => RepaintBoundary(
+        child: RealGlassDialog(
           prefs: prefs,
-          onTap: () async {
-            Navigator.of(dlgCtx).pop(false);
-            await onDeclineReset();
-          },
-          fallback: TextButton(
-            onPressed: () async {
-              Navigator.of(dlgCtx).pop(false);
-              await onDeclineReset();
-            },
-            child: Text(uwuLabel('Elengedem (0)', enabled: uwuOn)),
-          ),
-          child: Text(
-            uwuLabel('Elengedem (0)', enabled: uwuOn),
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              color: scheme.onSurface.withValues(alpha: 0.78),
-            ),
-          ),
-        ),
-        if (availableFreezes > 0)
-          RealGlassActionButton(
-            buttonKey: const ValueKey<String>('streak-freeze-apply-btn'),
-            prefs: prefs,
-            tintColor: freezeColor,
-            onTap: () async {
-              Navigator.of(dlgCtx).pop(true);
-              await onApplyFreeze();
-            },
-            fallback: FilledButton.icon(
-              key: const ValueKey<String>('streak-freeze-apply-btn'),
-              onPressed: () async {
-                Navigator.of(dlgCtx).pop(true);
-                await onApplyFreeze();
+          title: Text(uwuLabel('Szériamentő', enabled: uwuOn)),
+          content: body,
+          actions: [
+            RealGlassActionButton(
+              prefs: prefs,
+              onTap: () async {
+                Navigator.of(dlgCtx).pop(false);
+                await onDeclineReset();
               },
-              icon: const Icon(Icons.ac_unit_rounded, size: 17),
-              label: Text(uwuLabel('Szériamentő használata', enabled: uwuOn)),
-            ),
-            child: Text(
-              uwuLabel('Szériamentő használata', enabled: uwuOn),
-              style: const TextStyle(
-                fontWeight: FontWeight.w800,
-                color: freezeColor,
+              fallback: TextButton(
+                onPressed: () async {
+                  Navigator.of(dlgCtx).pop(false);
+                  await onDeclineReset();
+                },
+                child: Text(uwuLabel('Elengedem (0)', enabled: uwuOn)),
+              ),
+              child: Text(
+                uwuLabel('Elengedem (0)', enabled: uwuOn),
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface.withValues(alpha: 0.78),
+                ),
               ),
             ),
+            if (availableFreezes > 0)
+              RealGlassActionButton(
+                buttonKey: const ValueKey<String>('streak-freeze-apply-btn'),
+                prefs: prefs,
+                tintColor: freezeColor,
+                onTap: () async {
+                  Navigator.of(dlgCtx).pop(true);
+                  await onApplyFreeze();
+                },
+                fallback: FilledButton.icon(
+                  key: const ValueKey<String>('streak-freeze-apply-btn'),
+                  onPressed: () async {
+                    Navigator.of(dlgCtx).pop(true);
+                    await onApplyFreeze();
+                  },
+                  icon: const Icon(Icons.ac_unit_rounded, size: 17),
+                  label: Text(uwuLabel('Szériamentő használata', enabled: uwuOn)),
+                ),
+                child: Text(
+                  uwuLabel('Szériamentő használata', enabled: uwuOn),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: freezeColor,
+                  ),
+                ),
+              ),
+          ],
+          fallback: AlertDialog(
+            title: Text(uwuLabel('Szériamentő', enabled: uwuOn)),
+            content: body,
+            actions: [
+              TextButton(
+                onPressed: () async {
+                  Navigator.of(dlgCtx).pop(false);
+                  await onDeclineReset();
+                },
+                child: Text(uwuLabel('Elengedem (0)', enabled: uwuOn)),
+              ),
+              if (availableFreezes > 0)
+                FilledButton.icon(
+                  key: const ValueKey<String>('streak-freeze-apply-btn'),
+                  onPressed: () async {
+                    Navigator.of(dlgCtx).pop(true);
+                    await onApplyFreeze();
+                  },
+                  icon: const Icon(Icons.ac_unit_rounded, size: 17),
+                  label: Text(uwuLabel('Szériamentő használata', enabled: uwuOn)),
+                ),
+            ],
           ),
-      ],
-      fallback: AlertDialog(
-        title: Text(uwuLabel('Szériamentő', enabled: uwuOn)),
-        content: body,
-        actions: [
-          TextButton(
-            onPressed: () async {
-              Navigator.of(dlgCtx).pop(false);
-              await onDeclineReset();
-            },
-            child: Text(uwuLabel('Elengedem (0)', enabled: uwuOn)),
-          ),
-          if (availableFreezes > 0)
-            FilledButton.icon(
-              key: const ValueKey<String>('streak-freeze-apply-btn'),
-              onPressed: () async {
-                Navigator.of(dlgCtx).pop(true);
-                await onApplyFreeze();
-              },
-              icon: const Icon(Icons.ac_unit_rounded, size: 17),
-              label: Text(uwuLabel('Szériamentő használata', enabled: uwuOn)),
-            ),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  } finally {
+    TintaLiquidGlassManager.popModalOverlay();
+  }
 }
 
 /// Opens the full Grade Streak ("Széria") breakdown, rule customization
@@ -381,6 +473,7 @@ Future<void> showGradeStreakBreakdownModal(
   await showFloatingGlassSheet<void>(
     context: context,
     prefs: prefs,
+    barrierColor: Colors.black54,
     builder: (sheetCtx) => _GradeStreakBreakdownSheet(
       allGrades: allGrades,
       omissions: omissions,
@@ -441,324 +534,507 @@ class _GradeStreakBreakdownSheet extends StatelessWidget {
         );
         final recent = snap.timeline.reversed.take(8).toList(growable: false);
 
-        return ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 560,
-            maxHeight: (MediaQuery.sizeOf(context).height * 0.86).clamp(320.0, 820.0),
-          ),
-          child: FrostedBottomSheetSurface(
-            key: const ValueKey<String>('grade-streak-breakdown-sheet'),
-            prefs: prefs,
-            topRadius: 26,
-            showDragHandle: true,
-            includeSafeAreaBottom: true,
-            padding: EdgeInsets.zero,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        final translucentFill = scheme.onSurface.withValues(
+          alpha: isDark ? 0.045 : 0.03,
+        );
+        final translucentBorderColor = scheme.onSurface.withValues(
+          alpha: isDark ? 0.09 : 0.08,
+        );
+        final sectionDividerColor = scheme.onSurface.withValues(
+          alpha: isDark ? 0.08 : 0.07,
+        );
+
+        final lazyItems = <WidgetBuilder>[
+          (ctx) => Row(
                 children: [
-                  Row(
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: flameColor.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.local_fire_department_rounded,
+                      color: flameColor,
+                      size: 26,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          uwuLabel('Jegy Széria & Szériamentő',
+                              enabled: uwuOn),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          uwuLabel(
+                            'Tartsd életben a pozitív jegysorozatodat!',
+                            enabled: uwuOn,
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurface.withValues(alpha: 0.68),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (prefs.modalCloseMode.showTopX) ...[
+                    const SizedBox(width: 8),
+                    PopupTopCloseButton(
+                      onTap: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ],
+              ),
+          (_) => Padding(
+                padding: const EdgeInsets.only(top: 18),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _StreakStatTile(
+                        icon: Icons.local_fire_department_rounded,
+                        color: flameColor,
+                        value: '${snap.currentStreak}',
+                        label: uwuLabel('Aktuális', enabled: uwuOn),
+                        isDark: isDark,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _StreakStatTile(
+                        icon: Icons.emoji_events_rounded,
+                        color: const Color(0xFFF59E0B),
+                        value: '${snap.bestStreak}',
+                        label: uwuLabel('Rekord', enabled: uwuOn),
+                        isDark: isDark,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _StreakStatTile(
+                        icon: Icons.ac_unit_rounded,
+                        color: freezeColor,
+                        value: '${snap.availableFreezes}',
+                        label: uwuLabel('Szériamentő', enabled: uwuOn),
+                        isDark: isDark,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          (_) => Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: translucentFill,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: translucentBorderColor),
+                  ),
+                  child: Row(
                     children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: flameColor.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: const Icon(
-                          Icons.local_fire_department_rounded,
-                          color: flameColor,
-                          size: 26,
-                        ),
+                      const Icon(
+                        Icons.verified_rounded,
+                        color: freezeColor,
+                        size: 22,
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              uwuLabel('Jegy Széria & Szériamentő', enabled: uwuOn),
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            Text(
-                              uwuLabel(
-                                'Tartsd életben a pozitív jegysorozatodat!',
-                                enabled: uwuOn,
-                              ),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurface.withValues(alpha: 0.68),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (prefs.modalCloseMode.showTopX)
-                        PopupTopCloseButton(
-                          onTap: () => Navigator.of(context).pop(),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _StreakStatTile(
-                          icon: Icons.local_fire_department_rounded,
-                          color: flameColor,
-                          value: '${snap.currentStreak}',
-                          label: uwuLabel('Aktuális', enabled: uwuOn),
-                          isDark: isDark,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _StreakStatTile(
-                          icon: Icons.emoji_events_rounded,
-                          color: const Color(0xFFF59E0B),
-                          value: '${snap.bestStreak}',
-                          label: uwuLabel('Rekord', enabled: uwuOn),
-                          isDark: isDark,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _StreakStatTile(
-                          icon: Icons.ac_unit_rounded,
-                          color: freezeColor,
-                          value: '${snap.availableFreezes}',
-                          label: uwuLabel('Szériamentő', enabled: uwuOn),
-                          isDark: isDark,
+                        child: Text(
+                          uwuLabel(
+                            'Hibátlan hetek (0 hiányzás, 0 késés): ${snap.flawlessWeeksCount} hét • Minden hibátlan iskolai hét +1 Szériamentőt ad.',
+                            enabled: uwuOn,
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            height: 1.38,
+                            color: scheme.onSurface.withValues(alpha: 0.80),
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  SoftGlassCard(
-                    prefs: prefs,
-                    padding: const EdgeInsets.all(12),
-                    child: Row(
+                ),
+              ),
+          if (snap.canOfferFreezeRestore)
+            (ctx) => Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: freezeColor.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: freezeColor.withValues(alpha: 0.65),
+                        width: 1.35,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Icon(
-                          Icons.verified_rounded,
-                          color: freezeColor,
-                          size: 20,
+                        Text(
+                          uwuLabel(
+                            'Menthető széria (${snap.streakBeforeRestorableBreak} → 0)',
+                            enabled: uwuOn,
+                          ),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: freezeColor,
+                          ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
+                        const SizedBox(height: 6),
+                        Text(
+                          uwuLabel(
+                            'A(z) ${prefs.resolveSubjectName(snap.restorableBreakEntry!.grade.subject.name, snap.restorableBreakEntry!.grade.subject.uid)} (${snap.restorableBreakEntry!.grade.numericValue}) jegy megszakította a szériádat. Szeretnél felhasználni 1 Szériamentőt?',
+                            enabled: uwuOn,
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            height: 1.35,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: () async {
+                            HapticFeedback.mediumImpact();
+                            await GradeStreakService.instance
+                                .applyFreezeToGrade(
+                              accountKey,
+                              snap.restorableBreakEntry!.gradeKey,
+                            );
+                            if (ctx.mounted) {
+                              TintaToast.success(
+                                ctx,
+                                uwuLabel(
+                                  'Széria megmentve egy Szériamentővel! ❄️🔥',
+                                  enabled: uwuOn,
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.ac_unit_rounded, size: 17),
+                          label: Text(
                             uwuLabel(
-                              'Hibátlan hetek (0 hiányzás, 0 késés): ${snap.flawlessWeeksCount} hét • Minden hibátlan iskolai hét +1 Szériamentőt ad.',
+                              'Széria megmentése (-1 Szériamentő)',
                               enabled: uwuOn,
-                            ),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurface.withValues(alpha: 0.78),
-                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  if (snap.canOfferFreezeRestore) ...[
-                    const SizedBox(height: 12),
-                    SoftGlassCard(
-                      prefs: prefs,
-                      padding: const EdgeInsets.all(14),
-                      border: Border.all(
-                        color: freezeColor.withValues(alpha: 0.65),
-                        width: 1.35,
+                ),
+          (_) => Padding(
+                padding: const EdgeInsets.only(top: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Divider(height: 1, color: sectionDividerColor),
+                    const SizedBox(height: 18),
+                    Text(
+                      uwuLabel('Globális széria szabály', enabled: uwuOn),
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: StreakRuleMode.values.map((mode) {
+                        final selected = cfg.globalRule == mode;
+                        return ChoiceChip(
+                          key: ValueKey<String>(
+                            'streak-global-rule-${mode.key}',
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          label: Text(uwuLabel(mode.label, enabled: uwuOn)),
+                          selected: selected,
+                          onSelected: (_) async {
+                            HapticFeedback.selectionClick();
+                            await GradeStreakService.instance
+                                .setGlobalRule(accountKey, mode);
+                          },
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              ),
+          if (subjectEntries.isNotEmpty) ...[
+            (_) => Padding(
+                  padding: const EdgeInsets.only(top: 22, bottom: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Divider(height: 1, color: sectionDividerColor),
+                      const SizedBox(height: 18),
+                      Text(
+                        uwuLabel(
+                          'Tantárgyankénti szabály (opcionális)',
+                          enabled: uwuOn,
+                        ),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            for (final entry in subjectEntries)
+              (ctx) {
+                final override = cfg.subjectRules[entry.key];
+                final isOverridden = override != null;
+                final pillText = isOverridden
+                    ? override.shortLabel
+                    : 'Globális (${cfg.globalRule.shortLabel})';
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TactileBounce(
+                    key: ValueKey<String>(
+                      'streak-subject-rule-row-${entry.key}',
+                    ),
+                    pressedScale: 0.985,
+                    onTap: () async {
+                      HapticFeedback.selectionClick();
+                      final picked = await _showSubjectStreakRulePickerSheet(
+                        ctx,
+                        subjectName: entry.value,
+                        currentOverride: override,
+                        globalRule: cfg.globalRule,
+                        prefs: prefs,
+                      );
+                      if (picked != null) {
+                        await GradeStreakService.instance.setSubjectRule(
+                          accountKey,
+                          entry.key,
+                          picked.mode,
+                        );
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: translucentFill,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: isOverridden
+                              ? scheme.primary.withValues(alpha: 0.42)
+                              : translucentBorderColor,
+                        ),
+                      ),
+                      child: Row(
                         children: [
-                          Text(
-                            uwuLabel(
-                              'Menthető széria (${snap.streakBeforeRestorableBreak} → 0)',
-                              enabled: uwuOn,
-                            ),
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: freezeColor,
+                          Expanded(
+                            child: Text(
+                              entry.value,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            uwuLabel(
-                              'A(z) ${prefs.resolveSubjectName(snap.restorableBreakEntry!.grade.subject.name, snap.restorableBreakEntry!.grade.subject.uid)} (${snap.restorableBreakEntry!.grade.numericValue}) jegy megszakította a szériádat. Szeretnél felhasználni 1 Szériamentőt?',
-                              enabled: uwuOn,
+                          const SizedBox(width: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
                             ),
-                            style: theme.textTheme.bodySmall,
-                          ),
-                          const SizedBox(height: 10),
-                          FilledButton.icon(
-                            onPressed: () async {
-                              HapticFeedback.mediumImpact();
-                              await GradeStreakService.instance
-                                  .applyFreezeToGrade(
-                                accountKey,
-                                snap.restorableBreakEntry!.gradeKey,
-                              );
-                              if (context.mounted) {
-                                TintaToast.success(
-                                  context,
-                                  uwuLabel(
-                                    'Széria megmentve egy Szériamentővel! ❄️🔥',
-                                    enabled: uwuOn,
+                            decoration: BoxDecoration(
+                              color: isOverridden
+                                  ? scheme.primary.withValues(
+                                      alpha: isDark ? 0.18 : 0.12,
+                                    )
+                                  : scheme.onSurface.withValues(
+                                      alpha: isDark ? 0.08 : 0.055,
+                                    ),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isOverridden
+                                    ? scheme.primary.withValues(alpha: 0.45)
+                                    : scheme.onSurface.withValues(
+                                        alpha: isDark ? 0.12 : 0.09,
+                                      ),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  uwuLabel(pillText, enabled: uwuOn),
+                                  softWrap: false,
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: isOverridden
+                                        ? scheme.primary
+                                        : scheme.onSurface
+                                            .withValues(alpha: 0.85),
                                   ),
-                                );
-                              }
-                            },
-                            icon: const Icon(Icons.ac_unit_rounded, size: 17),
-                            label: Text(
-                              uwuLabel('Széria megmentése (-1 Szériamentő)',
-                                  enabled: uwuOn),
+                                ),
+                                const SizedBox(width: 6),
+                                Icon(
+                                  Icons.unfold_more_rounded,
+                                  size: 16,
+                                  color: isOverridden
+                                      ? scheme.primary
+                                      : scheme.onSurface
+                                          .withValues(alpha: 0.65),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
                     ),
-                  ],
-                  const SizedBox(height: 16),
-                  Text(
-                    uwuLabel('Globális széria szabály', enabled: uwuOn),
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
+                  ),
+                );
+              },
+          ],
+          if (recent.isNotEmpty) ...[
+            (_) => Padding(
+                  padding: const EdgeInsets.only(top: 18, bottom: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Divider(height: 1, color: sectionDividerColor),
+                      const SizedBox(height: 18),
+                      Text(
+                        uwuLabel('Legutóbbi jegyek hatása', enabled: uwuOn),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            for (final item in recent)
+              (_) {
+                final subj = prefs.resolveSubjectName(
+                  item.grade.subject.name,
+                  item.grade.subject.uid,
+                );
+                final (icon, color, badge) = switch (item.outcome) {
+                  StreakStepOutcome.incremented => (
+                      Icons.local_fire_department_rounded,
+                      flameColor,
+                      '+1 (${item.streakAfter})',
                     ),
+                  StreakStepOutcome.frozen => (
+                      Icons.ac_unit_rounded,
+                      freezeColor,
+                      'Mentve (${item.streakAfter})',
+                    ),
+                  StreakStepOutcome.broken => (
+                      Icons.heart_broken_rounded,
+                      const Color(0xFFEF4444),
+                      'Megszakadt',
+                    ),
+                };
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
                   ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: StreakRuleMode.values.map((mode) {
-                      final selected = cfg.globalRule == mode;
-                      return ChoiceChip(
-                        key: ValueKey<String>('streak-global-rule-${mode.key}'),
-                        label: Text(uwuLabel(mode.label, enabled: uwuOn)),
-                        selected: selected,
-                        onSelected: (_) async {
-                          HapticFeedback.selectionClick();
-                          await GradeStreakService.instance
-                              .setGlobalRule(accountKey, mode);
-                        },
-                      );
-                    }).toList(),
-                  ),
-                  if (subjectEntries.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    Text(
-                      uwuLabel('Tantárgyankénti szabály (opcionális)',
-                          enabled: uwuOn),
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
+                  decoration: BoxDecoration(
+                    color: scheme.onSurface.withValues(
+                      alpha: isDark ? 0.04 : 0.025,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: scheme.onSurface.withValues(
+                        alpha: isDark ? 0.07 : 0.06,
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    ...subjectEntries.take(12).map((entry) {
-                      final override = cfg.subjectRules[entry.key];
-                      return ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          entry.value,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(icon, color: color, size: 19),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '$subj • ${item.grade.numericValue ?? item.grade.strValue} (${dateFmt.format(item.grade.recordedAt)})',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        trailing: DropdownButton<StreakRuleMode?>(
-                          value: override,
-                          underline: const SizedBox.shrink(),
-                          items: [
-                            DropdownMenuItem<StreakRuleMode?>(
-                              value: null,
-                              child: Text(
-                                'Globális (${cfg.globalRule.shortLabel})',
-                                style: theme.textTheme.labelSmall,
-                              ),
-                            ),
-                            for (final m in StreakRuleMode.values)
-                              DropdownMenuItem<StreakRuleMode?>(
-                                value: m,
-                                child: Text(
-                                  m.shortLabel,
-                                  style: theme.textTheme.labelSmall,
-                                ),
-                              ),
-                          ],
-                          onChanged: (val) async {
-                            HapticFeedback.selectionClick();
-                            await GradeStreakService.instance
-                                .setSubjectRule(accountKey, entry.key, val);
-                          },
-                        ),
-                      );
-                    }),
-                  ],
-                  if (recent.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    Text(
-                      uwuLabel('Legutóbbi jegyek hatása', enabled: uwuOn),
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    ...recent.map((item) {
-                      final subj = prefs.resolveSubjectName(
-                        item.grade.subject.name,
-                        item.grade.subject.uid,
-                      );
-                      final (icon, color, badge) = switch (item.outcome) {
-                        StreakStepOutcome.incremented => (
-                            Icons.local_fire_department_rounded,
-                            flameColor,
-                            '+1 (${item.streakAfter})',
-                          ),
-                        StreakStepOutcome.frozen => (
-                            Icons.ac_unit_rounded,
-                            freezeColor,
-                            'Mentve (${item.streakAfter})',
-                          ),
-                        StreakStepOutcome.broken => (
-                            Icons.heart_broken_rounded,
-                            const Color(0xFFEF4444),
-                            'Megszakadt',
-                          ),
-                      };
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Row(
-                          children: [
-                            Icon(icon, color: color, size: 18),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                '$subj • ${item.grade.numericValue ?? item.grade.strValue} (${dateFmt.format(item.grade.recordedAt)})',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              badge,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: color,
-                              ),
-                            ),
-                          ],
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
                         ),
-                      );
-                    }),
-                  ],
-                ],
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          badge,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: color,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+          ],
+          if (prefs.modalCloseMode.showBottomButton)
+            (ctx) => Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: PopupBottomCloseButton(
+                    onTap: () => Navigator.of(ctx).pop(),
+                    uwuEnabled: uwuOn,
+                  ),
+                ),
+        ];
+
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 560,
+            maxHeight: (MediaQuery.sizeOf(context).height * 0.86)
+                .clamp(320.0, 820.0),
+          ),
+          child: FrostedBottomSheetSurface(
+            key: const ValueKey<String>('grade-streak-breakdown-sheet'),
+            prefs: prefs,
+            useStaticSurface: true,
+            topRadius: 26,
+            showDragHandle: true,
+            includeSafeAreaBottom: true,
+            padding: EdgeInsets.zero,
+            child: ListView.builder(
+              key: const ValueKey<String>('grade-streak-breakdown-list'),
+              shrinkWrap: true,
+              physics: const FloatingSheetScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              padding: const EdgeInsets.fromLTRB(22, 12, 22, 28),
+              itemCount: lazyItems.length,
+              itemBuilder: (ctx, index) => RepaintBoundary(
+                child: lazyItems[index](ctx),
               ),
             ),
           ),
@@ -766,6 +1042,277 @@ class _GradeStreakBreakdownSheet extends StatelessWidget {
       },
     );
   }
+}
+
+class _StreakRuleChoice {
+  final StreakRuleMode? mode;
+  const _StreakRuleChoice(this.mode);
+}
+
+Future<_StreakRuleChoice?> _showSubjectStreakRulePickerSheet(
+  BuildContext context, {
+  required String subjectName,
+  required StreakRuleMode? currentOverride,
+  required StreakRuleMode globalRule,
+  required UserProfilePrefs prefs,
+}) {
+  final uwuOn = prefs.uwuModeEnabled;
+  final closeMode = prefs.modalCloseMode;
+
+  final options = <({
+    StreakRuleMode? mode,
+    String label,
+    String description,
+    IconData icon,
+    bool selected,
+  })>[
+    (
+      mode: null,
+      label: 'Globális alapértelmezett',
+      description: 'A globális szabály alkalmazása (${globalRule.label})',
+      icon: Icons.public_rounded,
+      selected: currentOverride == null,
+    ),
+    (
+      mode: StreakRuleMode.positiveImpact,
+      label: 'Átlagjavító (pozitív hatás)',
+      description: StreakRuleMode.positiveImpact.description,
+      icon: Icons.trending_up_rounded,
+      selected: currentOverride == StreakRuleMode.positiveImpact,
+    ),
+    (
+      mode: StreakRuleMode.minGrade5,
+      label: 'Csak 5-ös',
+      description: StreakRuleMode.minGrade5.description,
+      icon: Icons.star_rounded,
+      selected: currentOverride == StreakRuleMode.minGrade5,
+    ),
+    (
+      mode: StreakRuleMode.minGrade4,
+      label: '4 vagy jobb',
+      description: StreakRuleMode.minGrade4.description,
+      icon: Icons.thumb_up_alt_rounded,
+      selected: currentOverride == StreakRuleMode.minGrade4,
+    ),
+    (
+      mode: StreakRuleMode.minGrade3,
+      label: '3 vagy jobb',
+      description: StreakRuleMode.minGrade3.description,
+      icon: Icons.check_circle_outline_rounded,
+      selected: currentOverride == StreakRuleMode.minGrade3,
+    ),
+  ];
+
+  return showFloatingGlassSheet<_StreakRuleChoice>(
+    context: context,
+    prefs: prefs,
+    barrierColor: Colors.black54,
+    builder: (sheetCtx) {
+      final sheetTheme = Theme.of(sheetCtx);
+      final sheetScheme = sheetTheme.colorScheme;
+      final isDark = sheetTheme.brightness == Brightness.dark;
+      final hairline =
+          sheetScheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.07);
+
+      return Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1.0,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 540,
+            maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.80,
+          ),
+          child: FrostedBottomSheetSurface(
+            key: const ValueKey<String>('streak-subject-rule-picker-sheet'),
+            prefs: prefs,
+            useStaticSurface: true,
+            showDragHandle: true,
+            includeSafeAreaBottom: true,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: sheetScheme.primary.withValues(alpha: 0.14),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: sheetScheme.primary.withValues(alpha: 0.28),
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.tune_rounded,
+                        size: 20,
+                        color: sheetScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            subjectName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: sheetTheme.textTheme.titleMedium?.copyWith(
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                          Text(
+                            uwuLabel(
+                              'Válassz egyéni széria szabályt ehhez a tantárgyhoz',
+                              enabled: uwuOn,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: sheetTheme.textTheme.labelSmall?.copyWith(
+                              color: sheetScheme.onSurface
+                                  .withValues(alpha: 0.65),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (closeMode.showTopX) ...[
+                      const SizedBox(width: 8),
+                      PopupTopCloseButton(
+                        onTap: () => Navigator.of(sheetCtx).pop(),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Divider(height: 1, thickness: 1, color: hairline),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    physics: const FloatingSheetScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
+                    itemCount: options.length,
+                    itemBuilder: (_, index) {
+                      final opt = options[index];
+                      final selected = opt.selected;
+                      return RepaintBoundary(
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: TactileBounce(
+                            pressedScale: 0.985,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              Navigator.of(sheetCtx)
+                                  .pop(_StreakRuleChoice(opt.mode));
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? sheetScheme.primary
+                                        .withValues(alpha: 0.14)
+                                    : sheetScheme.onSurface.withValues(
+                                        alpha: isDark ? 0.045 : 0.03,
+                                      ),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: selected
+                                      ? sheetScheme.primary
+                                          .withValues(alpha: 0.62)
+                                      : hairline,
+                                  width: selected ? 1.4 : 1.0,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 36,
+                                    height: 36,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: sheetScheme.primary
+                                          .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(11),
+                                    ),
+                                    child: Icon(
+                                      opt.icon,
+                                      size: 18,
+                                      color: sheetScheme.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          uwuLabel(opt.label, enabled: uwuOn),
+                                          style: sheetTheme.textTheme.bodyMedium
+                                              ?.copyWith(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          uwuLabel(
+                                            opt.description,
+                                            enabled: uwuOn,
+                                          ),
+                                          style: sheetTheme.textTheme.labelSmall
+                                              ?.copyWith(
+                                            height: 1.3,
+                                            color: sheetScheme.onSurface
+                                                .withValues(alpha: 0.68),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (selected) ...[
+                                    const SizedBox(width: 8),
+                                    Icon(
+                                      Icons.check_circle_rounded,
+                                      size: 20,
+                                      color: sheetScheme.primary,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                if (closeMode.showBottomButton) ...[
+                  const SizedBox(height: 10),
+                  PopupBottomCloseButton(
+                    onTap: () => Navigator.of(sheetCtx).pop(),
+                    uwuEnabled: uwuOn,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class _StreakStatTile extends StatelessWidget {
@@ -787,7 +1334,7 @@ class _StreakStatTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
         color: isDark
@@ -808,13 +1355,17 @@ class _StreakStatTile extends StatelessWidget {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
-              fontWeight: FontWeight.w700,
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],

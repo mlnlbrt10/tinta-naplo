@@ -240,7 +240,18 @@ class _TimetableScreenState extends State<TimetableScreen>
   int _programmaticAnimToken = 0;
   bool _isWeeklyMode = false;
   bool _showFilterPanel = false;
+  bool _horizontalSwipeActive = false;
   AppLifecycleState? _lifecycleState;
+
+  void _setHorizontalSwipeActive(bool active) {
+    if (_horizontalSwipeActive == active) return;
+    _horizontalSwipeActive = active;
+    if (active) {
+      TintaLiquidGlassManager.beginHorizontalSwipe();
+    } else {
+      TintaLiquidGlassManager.endHorizontalSwipe();
+    }
+  }
   final _TimetableGestureAxisLock _gestureAxisLock =
       _TimetableGestureAxisLock();
   late final _TimetableAngleLockedPagePhysics _angleLockedPagePhysics =
@@ -520,6 +531,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     _minuteTicker?.cancel();
     _minuteTicker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || !widget.isActiveTab) return;
+      if (!TintaLiquidGlassManager.isAppForeground) return;
       if (_lifecycleState != null &&
           _lifecycleState != AppLifecycleState.resumed) {
         return;
@@ -531,11 +543,28 @@ class _TimetableScreenState extends State<TimetableScreen>
     });
   }
 
+  void _onAppForegroundChanged() {
+    if (!mounted) return;
+    if (!TintaLiquidGlassManager.isAppForeground) {
+      _minuteTicker?.cancel();
+      _minuteTicker = null;
+      return;
+    }
+    if (_minuteTicker == null || !(_minuteTicker?.isActive ?? false)) {
+      _startMinuteTicker();
+    }
+    final current = _now();
+    if (_isSameDay(_currentDate, current)) {
+      _clockNotifier.value = current;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _lifecycleState = WidgetsBinding.instance.lifecycleState;
     WidgetsBinding.instance.addObserver(this);
+    TintaLiquidGlassManager.appForeground.addListener(_onAppForegroundChanged);
     final now = _now();
     var initialDay = DateUtils.dateOnly(now);
     final todaysEnded = widget.initialTodaysLessons.isNotEmpty &&
@@ -695,12 +724,15 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   @override
   void dispose() {
+    _setHorizontalSwipeActive(false);
+    TintaLiquidGlassManager.appForeground.removeListener(_onAppForegroundChanged);
     WidgetsBinding.instance.removeObserver(this);
     DemoDataService.instance.revision.removeListener(_onDemoDataRevised);
     _minuteTicker?.cancel();
     _clockNotifier.dispose();
     _currentPageNotifier.dispose();
     _isAnimatingPageNotifier.dispose();
+    _gestureAxisLock.dispose();
     _pageController.dispose();
     SystemChrome.setPreferredOrientations(const [
       DeviceOrientation.portraitUp,
@@ -1319,7 +1351,16 @@ class _TimetableScreenState extends State<TimetableScreen>
                                 _gestureAxisLock.onPointerEnd(e.pointer),
                             child: NotificationListener<ScrollNotification>(
                               onNotification: (notification) {
-                                if (notification.metrics.axis ==
+                                if (notification.depth == 0 &&
+                                    notification.metrics.axis ==
+                                        Axis.horizontal) {
+                                  if (notification is ScrollStartNotification) {
+                                    _setHorizontalSwipeActive(true);
+                                  } else if (notification
+                                      is ScrollEndNotification) {
+                                    _setHorizontalSwipeActive(false);
+                                  }
+                                } else if (notification.metrics.axis ==
                                     Axis.vertical) {
                                   if (notification is ScrollStartNotification &&
                                       notification.dragDetails != null) {
@@ -1384,8 +1425,8 @@ class _TimetableScreenState extends State<TimetableScreen>
                                   ? null
                                   : _weekErrors[pagePos.weekOffset];
                               final dayPullList = TintaPullToRefresh(
-                                displacement: 64.0,
-                                edgeOffset: 8.0,
+                                displacement: 36.0,
+                                edgeOffset: 0.0,
                                 onRefresh: () => _handleTimetablePullToRefresh(
                                   pagePos.weekOffset,
                                 ),
@@ -1394,9 +1435,9 @@ class _TimetableScreenState extends State<TimetableScreen>
                                       ? ListView(
                                           key: PageStorageKey<int>(pageIdx),
                                           primary: false,
-                                          physics: const BouncingScrollPhysics(
-                                            parent:
-                                                AlwaysScrollableScrollPhysics(),
+                                          physics:
+                                              const AlwaysScrollableScrollPhysics(
+                                            parent: BouncingScrollPhysics(),
                                           ),
                                           padding: EdgeInsets.fromLTRB(
                                             min.horizontalPagePadding,
@@ -1428,9 +1469,8 @@ class _TimetableScreenState extends State<TimetableScreen>
                                                 600,
                                               ),
                                               physics:
-                                                  const BouncingScrollPhysics(
-                                                parent:
-                                                    AlwaysScrollableScrollPhysics(),
+                                                  const AlwaysScrollableScrollPhysics(
+                                                parent: BouncingScrollPhysics(),
                                               ),
                                               padding: EdgeInsets.fromLTRB(
                                                 min.horizontalPagePadding,
@@ -1460,9 +1500,9 @@ class _TimetableScreenState extends State<TimetableScreen>
                                     ),
                                   ),
                                 );
-                              },
-                            ),
-                          ),
+                                  },
+                                ),
+                              ),
                         ),
                       ),
             ),
@@ -2524,15 +2564,17 @@ class _TimetableScreenState extends State<TimetableScreen>
           children: [
             for (final lesson in dayLessons) ...[
               if (breakPrevByNextUid.containsKey(lesson.uid))
-                _TimetableBreakSlot(
-                  key: ValueKey<String>(
-                    'break_${breakPrevByNextUid[lesson.uid]!.uid}_${lesson.uid}',
+                RepaintBoundary(
+                  child: _TimetableBreakSlot(
+                    key: ValueKey<String>(
+                      'break_${breakPrevByNextUid[lesson.uid]!.uid}_${lesson.uid}',
+                    ),
+                    breakStart: breakPrevByNextUid[lesson.uid]!.end.toLocal(),
+                    breakEnd: lesson.start.toLocal(),
+                    clockNotifier: _clockNotifier,
+                    clock: widget.clock,
+                    textTransform: uwu,
                   ),
-                  breakStart: breakPrevByNextUid[lesson.uid]!.end.toLocal(),
-                  breakEnd: lesson.start.toLocal(),
-                  clockNotifier: _clockNotifier,
-                  clock: widget.clock,
-                  textTransform: uwu,
                 ),
               Builder(
                 builder: (context) {
@@ -2957,7 +2999,7 @@ class _TimetableBreakSlot extends StatefulWidget {
 }
 
 class _TimetableBreakSlotState extends State<_TimetableBreakSlot>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _enterCtrl;
   late final Animation<double> _curved;
   late final Animation<double> _scaleAnim;
@@ -2974,6 +3016,7 @@ class _TimetableBreakSlotState extends State<_TimetableBreakSlot>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _isActive = _isInBreakAt(_sampleNow());
     _enterCtrl = AnimationController(
       vsync: this,
@@ -2987,6 +3030,25 @@ class _TimetableBreakSlotState extends State<_TimetableBreakSlot>
     );
     _scaleAnim = Tween<double>(begin: 0.96, end: 1.0).animate(_curved);
     widget.clockNotifier.addListener(_handleClockTick);
+    TintaLiquidGlassManager.appForeground.addListener(_onAppForegroundChanged);
+  }
+
+  void _onAppForegroundChanged() {
+    if (!mounted) return;
+    if (!TintaLiquidGlassManager.isAppForeground) {
+      _enterCtrl.stop();
+      return;
+    }
+    _syncBreakState();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _enterCtrl.stop();
+      return;
+    }
+    _syncBreakState();
   }
 
   @override
@@ -3002,6 +3064,7 @@ class _TimetableBreakSlotState extends State<_TimetableBreakSlot>
   void _handleClockTick() => _syncBreakState();
 
   void _syncBreakState() {
+    if (!TintaLiquidGlassManager.isAppForeground) return;
     final nextActive = _isInBreakAt(_sampleNow());
     if (nextActive == _isActive) return;
     _isActive = nextActive;
@@ -3014,6 +3077,10 @@ class _TimetableBreakSlotState extends State<_TimetableBreakSlot>
 
   @override
   void dispose() {
+    TintaLiquidGlassManager.appForeground.removeListener(
+      _onAppForegroundChanged,
+    );
+    WidgetsBinding.instance.removeObserver(this);
     widget.clockNotifier.removeListener(_handleClockTick);
     _enterCtrl.dispose();
     super.dispose();
@@ -3185,8 +3252,6 @@ Widget buildOledLessonCard(
   final metadataLine = metaParts.join(' • ');
 
   final resolvedCardPrefs = prefs ?? const UserProfilePrefs();
-  final isOledBorderless =
-      OledTheme.isOledBorderlessCardMode(resolvedCardPrefs, theme.brightness);
   final bool hasSemanticBorder =
       !isPlaceholder && (isCancelled || omissionColor != null || hasSubstitute || hasExam);
 
@@ -3202,33 +3267,25 @@ Widget buildOledLessonCard(
       tests: showExams ? tests : const <Test>[],
       omission: effectiveOmission,
     ),
-    child: ChristmasSnowCap(
-      enabled: prefs?.christmasModeEnabled == true,
-      child: SoftGlassCard(
-        prefs: resolvedCardPrefs,
-        padding: min.enabled
-            ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
-            : const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        color: isPlaceholder
-            ? theme.cardTheme.color?.withValues(alpha: 0.45)
-            : null,
-        borderRadius: min.enabled ? min.cardRadius : BorderRadius.circular(18),
-        border: (isOledBorderless && !hasSemanticBorder)
-            ? null
-            : Border.all(
-                color: isPlaceholder
-                    ? theme.dividerColor.withValues(alpha: 0.45)
-                    : isCancelled
-                        ? cancelledRed.withValues(alpha: 0.45)
-                        : omissionColor != null
-                            ? omissionColor.withValues(alpha: 0.56)
-                            : hasSubstitute
-                                ? substituteAmber.withValues(alpha: 0.45)
-                                : (hasExam
-                                    ? substituteAmber.withValues(alpha: 0.42)
-                                    : theme.dividerColor),
-                width: min.borderWidth,
-              ),
+    child: SoftGlassCard(
+      prefs: resolvedCardPrefs,
+      padding: min.enabled
+          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+          : const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      color: isPlaceholder
+          ? theme.cardTheme.color?.withValues(alpha: 0.45)
+          : null,
+      borderRadius: min.enabled ? min.cardRadius : BorderRadius.circular(18),
+      border: hasSemanticBorder
+          ? Border.all(
+              color: isCancelled
+                  ? cancelledRed.withValues(alpha: 0.36)
+                  : omissionColor != null
+                      ? omissionColor.withValues(alpha: 0.42)
+                      : substituteAmber.withValues(alpha: 0.36),
+              width: min.borderWidth,
+            )
+          : null,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -3385,22 +3442,27 @@ Widget buildOledLessonCard(
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: onToggleHomework,
-                            child: Opacity(
-                              opacity: isHomeworkCompleted ? 0.58 : 1.0,
-                              child: Container(
+                            child: () {
+                              final hwOpacityScale =
+                                  isHomeworkCompleted ? 0.58 : 1.0;
+                              final hwAccent = const Color(0xFF00BFA5)
+                                  .withValues(alpha: hwOpacityScale);
+                              return Container(
                                 padding: EdgeInsets.symmetric(
                                   horizontal: min.enabled ? 5 : 7,
                                   vertical: min.enabled ? 1.5 : 2.5,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF00BFA5)
-                                      .withValues(alpha: 0.14),
+                                  color: const Color(0xFF00BFA5).withValues(
+                                    alpha: 0.14 * hwOpacityScale,
+                                  ),
                                   borderRadius: BorderRadius.circular(
                                     min.enabled ? 5 : 7,
                                   ),
                                   border: Border.all(
-                                    color: const Color(0xFF00BFA5)
-                                        .withValues(alpha: 0.42),
+                                    color: const Color(0xFF00BFA5).withValues(
+                                      alpha: 0.42 * hwOpacityScale,
+                                    ),
                                   ),
                                 ),
                                 child: Row(
@@ -3411,7 +3473,7 @@ Widget buildOledLessonCard(
                                           ? Icons.check_circle_rounded
                                           : Icons.radio_button_unchecked_rounded,
                                       size: min.enabled ? 10 : 11.5,
-                                      color: const Color(0xFF00BFA5),
+                                      color: hwAccent,
                                     ),
                                     const SizedBox(width: 3),
                                     Text(
@@ -3422,7 +3484,7 @@ Widget buildOledLessonCard(
                                       style: TextStyle(
                                         fontSize: min.enabled ? 9 : 10,
                                         fontWeight: FontWeight.w700,
-                                        color: const Color(0xFF00BFA5),
+                                        color: hwAccent,
                                         decoration: isHomeworkCompleted
                                             ? TextDecoration.lineThrough
                                             : null,
@@ -3430,8 +3492,8 @@ Widget buildOledLessonCard(
                                     ),
                                   ],
                                 ),
-                              ),
-                            ),
+                              );
+                            }(),
                           ),
                         ],
                       ],
@@ -3564,7 +3626,6 @@ Widget buildOledLessonCard(
           ],
         ),
       ),
-    ),
   );
 
   return RepaintBoundary(
@@ -3593,26 +3654,35 @@ Future<DateTime?> _showTintaCalendarPicker({
   );
 }
 
-/// Tracks pointer gesture angle (`|dx| > 2.0 * |dy|`) and vertical pull/scroll
+/// Tracks pointer gesture angle (`|dy| > |dx|`) and vertical pull/scroll
 /// state so vertical scrolling and pull-to-refresh on the Timetable screen
-/// never trigger accidental horizontal day switches.
+/// always take priority over horizontal day switches.
 class _TimetableGestureAxisLock {
   int? _activePointer;
   Offset? _pointerDownPos;
   bool _verticalLocked = false;
   bool _horizontalApproved = false;
   bool verticalScrollActive = false;
+  final ValueNotifier<bool> verticalLockedNotifier = ValueNotifier<bool>(false);
+
+  bool get isVerticalLocked => _verticalLocked || verticalScrollActive;
 
   bool get blockHorizontalDrag =>
       verticalScrollActive ||
       _verticalLocked ||
       (_pointerDownPos != null && !_horizontalApproved);
 
+  void _setVerticalLocked(bool locked) {
+    if (_verticalLocked == locked) return;
+    _verticalLocked = locked;
+    verticalLockedNotifier.value = locked;
+  }
+
   void onPointerDown(PointerDownEvent event) {
     if (_activePointer != null) return;
     _activePointer = event.pointer;
     _pointerDownPos = event.position;
-    _verticalLocked = false;
+    _setVerticalLocked(false);
     _horizontalApproved = false;
   }
 
@@ -3621,10 +3691,10 @@ class _TimetableGestureAxisLock {
     if (_verticalLocked || _horizontalApproved) return;
     final dx = (event.position.dx - _pointerDownPos!.dx).abs();
     final dy = (event.position.dy - _pointerDownPos!.dy).abs();
-    if (dx >= 18.0 && dx > 2.0 * dy) {
+    if (dy > dx && dy >= 6.0) {
+      _setVerticalLocked(true);
+    } else if (dx > dy && dx >= 14.0 && dx > 1.35 * dy) {
       _horizontalApproved = true;
-    } else if (dy >= 8.0 && dx <= 2.0 * dy) {
-      _verticalLocked = true;
     }
   }
 
@@ -3632,8 +3702,12 @@ class _TimetableGestureAxisLock {
     if (pointer != _activePointer) return;
     _activePointer = null;
     _pointerDownPos = null;
-    _verticalLocked = false;
+    _setVerticalLocked(false);
     _horizontalApproved = false;
+  }
+
+  void dispose() {
+    verticalLockedNotifier.dispose();
   }
 }
 
@@ -3660,6 +3734,14 @@ class _TimetableAngleLockedPagePhysics extends PageScrollPhysics {
 
   @override
   double get minFlingDistance => 36.0;
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) {
+    if (axisLock.isVerticalLocked) {
+      return false;
+    }
+    return super.shouldAcceptUserOffset(position);
+  }
 
   @override
   double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {

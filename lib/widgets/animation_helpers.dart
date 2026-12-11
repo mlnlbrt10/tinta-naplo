@@ -19,8 +19,8 @@ import 'native_ios_glass.dart';
 import 'real_liquid_glass.dart';
 import 'tinta_liquid_glass.dart';
 
-/// Solid Material 3 tonal indicator pill rendered inside segmented bars and
-/// the bottom navigation dock when Liquid Glass mode is disabled.
+/// Refined Material 3 tonal indicator pill rendered inside segmented bars and
+/// the floating bottom navigation dock.
 class Material3TonalPillSurface extends StatelessWidget {
   final BorderRadius borderRadius;
 
@@ -31,10 +31,17 @@ class Material3TonalPillSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final borderColor = isDark
+        ? scheme.primary.withValues(alpha: 0.22)
+        : scheme.primary.withValues(alpha: 0.14);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.secondaryContainer,
+        color: scheme.secondaryContainer,
         borderRadius: borderRadius,
+        border: Border.all(color: borderColor, width: 1.0),
       ),
       child: const SizedBox.expand(),
     );
@@ -2101,6 +2108,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    TintaLiquidGlassManager.appForeground.addListener(_onAppForegroundChanged);
     final initialPhysics = widget.bubblePhysicsEnabled ??
         ((widget.liquidGlassEnabled ?? true) ||
             UserProfilePrefs.activeLiquidGlassBubblePhysicsEnabled);
@@ -2119,6 +2127,18 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
       ignore: widget.ignorePageController,
       selectedIndexProvider: () => widget.selectedIndex,
     );
+  }
+
+  void _onAppForegroundChanged() {
+    if (!mounted) return;
+    if (!TintaLiquidGlassManager.isAppForeground) {
+      _physics.resetPressedStateToIdle(
+        currentSelectedIndex: widget.selectedIndex,
+        onSelected: widget.onSelected,
+        commitHover: false,
+      );
+      _resetRealGlassInteractionImmediately();
+    }
   }
 
   @override
@@ -2163,6 +2183,9 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
 
   @override
   void dispose() {
+    TintaLiquidGlassManager.appForeground.removeListener(
+      _onAppForegroundChanged,
+    );
     WidgetsBinding.instance.removeObserver(this);
     _realGlassSettleTimer?.cancel();
     _physics.dispose();
@@ -2335,9 +2358,9 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
 
       return Padding(
         padding: widget.padding,
-        child: ValueListenableBuilder<int>(
-          valueListenable: TintaLiquidGlassManager.revision,
-          builder: (context, _, __) {
+        child: ListenableBuilder(
+          listenable: TintaLiquidGlassManager.glassBoxListenable,
+          builder: (context, _) {
             final quality = RealLiquidGlassTheme.resolveQuality();
             final bgQuality = RealLiquidGlassTheme.resolveBackgroundQuality();
             final innerBlur = RealLiquidGlassTheme.resolveInnerBlur();
@@ -2370,13 +2393,18 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                     _resetRealGlassInteractionImmediately();
                   }
                 },
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    lgw.GlassTabBar.inline(
-                      key: const ValueKey<String>(
-                        'real-glass-inline-capsule-bar',
-                      ),
+                child: StaticFrameBackdropBoundary(
+                  child: KeyedSubtree(
+                    key: ValueKey<int>(
+                      TintaLiquidGlassManager.glassRebindRevision.value,
+                    ),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        lgw.GlassTabBar.inline(
+                          key: const ValueKey<String>(
+                            'real-glass-inline-capsule-bar',
+                          ),
                       selectedIndex: safeSelected,
                       onTabSelected: (idx) {
                         HapticFeedback.selectionClick();
@@ -2460,6 +2488,8 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                     ),
                   ],
                 ),
+                  ),
+                ),
               );
             }
             final trackSettings = RealLiquidGlassTheme.trackSettings(
@@ -2483,8 +2513,13 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                   _resetRealGlassInteractionImmediately();
                 }
               },
-              child: DecoratedBox(
-                key: const ValueKey<String>('real-glass-segmented-capsule-track'),
+              child: StaticFrameBackdropBoundary(
+                child: KeyedSubtree(
+                  key: ValueKey<int>(
+                    TintaLiquidGlassManager.glassRebindRevision.value,
+                  ),
+                  child: DecoratedBox(
+                    key: const ValueKey<String>('real-glass-segmented-capsule-track'),
                 decoration: BoxDecoration(
                   color: isDark
                       ? Colors.white.withValues(alpha: 0.06)
@@ -2577,6 +2612,8 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       ],
                     ),
                   ],
+                ),
+                  ),
                 ),
               ),
             );
@@ -2679,7 +2716,9 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       pressProgress: pressT,
                     );
                     final highlightBias = _physics.buildHighlightBias(pos: pos);
-                    final innerTrackHeight = math.max(24.0, widget.height - 6.0);
+                    final innerTrackHeight = constraints.maxHeight.isFinite
+                        ? constraints.maxHeight
+                        : math.max(24.0, widget.height - 8.0);
                     final pillTopOffset =
                         ((innerTrackHeight - pillHeight) / 2.0).clamp(0.0, 6.0);
                     final pillRect = _physics.interpolatedPillRect(
@@ -3387,6 +3426,17 @@ class _HorizontalSubTabSwipeDetectorState
   final ValueNotifier<int> _heightVersion = ValueNotifier<int>(0);
   int? _lastEmittedIndex;
   double _dragDx = 0.0;
+  bool _reportedHorizontalSwipe = false;
+
+  void _setHorizontalSwipeActive(bool active) {
+    if (_reportedHorizontalSwipe == active) return;
+    _reportedHorizontalSwipe = active;
+    if (active) {
+      TintaLiquidGlassManager.beginHorizontalSwipe();
+    } else {
+      TintaLiquidGlassManager.endHorizontalSwipe();
+    }
+  }
 
   PageController? get _effectivePageController {
     if (widget.pageBuilder == null) return null;
@@ -3432,6 +3482,7 @@ class _HorizontalSubTabSwipeDetectorState
 
   @override
   void dispose() {
+    _setHorizontalSwipeActive(false);
     _internalPageController?.dispose();
     _heightVersion.dispose();
     super.dispose();
@@ -3508,6 +3559,7 @@ class _HorizontalSubTabSwipeDetectorState
             return false;
           }
           if (notification is ScrollStartNotification) {
+            _setHorizontalSwipeActive(true);
             final isUserDrag = notification.dragDetails != null;
             _dragTracker.isUserDragging = isUserDrag;
             if (isUserDrag) {
@@ -3543,6 +3595,7 @@ class _HorizontalSubTabSwipeDetectorState
               _dragTracker.isUserDragging = false;
             }
           } else if (notification is ScrollEndNotification) {
+            _setHorizontalSwipeActive(false);
             final wasUserScroll = _dragTracker.userControlledScroll;
             _dragTracker.isUserDragging = false;
             _dragTracker.userControlledScroll = false;

@@ -326,7 +326,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.byKey(const ValueKey<String>('home-messages-native-btn')),
+          find.byKey(const ValueKey<String>('grade-streak-header-pill')),
           findsOneWidget,
         );
         expect(find.byType(lgw.GlassTabBar), findsNothing);

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
@@ -821,7 +820,6 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     );
     final liquidGlass = resolveLiquidGlassEnabled(activePrefs);
     final isDark = theme.brightness == Brightness.dark;
-    final blurSigma = resolveSoftBlurBackdropSigma(activePrefs);
     final appBarBorderColor = scheme.outlineVariant.withValues(
       alpha: isDark ? 0.24 : 0.36,
     );
@@ -853,18 +851,16 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                     ),
                   ],
                 )
-              : OpticalBackdropGlass(
-                  blurSigma: blurSigma,
-                  zoomFactor: 1.02,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: tintColor,
-                      border: Border(
-                        bottom: BorderSide(color: appBarBorderColor, width: 0.7),
-                      ),
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF111413).withValues(alpha: 0.94)
+                        : tintColor.withValues(alpha: 0.94),
+                    border: Border(
+                      bottom: BorderSide(color: appBarBorderColor, width: 0.7),
                     ),
-                    child: const SizedBox.expand(),
                   ),
+                  child: const SizedBox.expand(),
                 ),
         ),
       );

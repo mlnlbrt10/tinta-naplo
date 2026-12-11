@@ -18,7 +18,15 @@ String sfSymbolForMaterialIcon(IconData? icon) {
   if (code == Icons.timer_outlined.codePoint) return 'clock';
   if (code == Icons.timer_rounded.codePoint) return 'clock.fill';
   if (code == Icons.mail_outline_rounded.codePoint) return 'envelope';
+  if (code == Icons.mail_rounded.codePoint) return 'envelope.fill';
   if (code == Icons.mark_email_unread_rounded.codePoint) return 'envelope.badge';
+  if (code == Icons.menu_book_outlined.codePoint) return 'book';
+  if (code == Icons.account_balance_wallet_outlined.codePoint) {
+    return 'creditcard';
+  }
+  if (code == Icons.account_balance_wallet_rounded.codePoint) {
+    return 'creditcard.fill';
+  }
   if (code == Icons.chevron_left_rounded.codePoint) return 'chevron.left';
   if (code == Icons.chevron_right_rounded.codePoint) return 'chevron.right';
   if (code == Icons.date_range_rounded.codePoint) return 'calendar';

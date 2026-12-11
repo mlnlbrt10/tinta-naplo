@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
@@ -397,11 +399,15 @@ class AppBrandIconBadge extends StatelessWidget {
 class ChristmasAndBackgroundOverlay extends StatefulWidget {
   final UserProfilePrefs prefs;
   final Widget child;
+  final ValueListenable<bool>? snowPausedListenable;
+  final ValueListenable<int>? snowResumeEpochListenable;
 
   const ChristmasAndBackgroundOverlay({
     super.key,
     required this.prefs,
     required this.child,
+    this.snowPausedListenable,
+    this.snowResumeEpochListenable,
   });
 
   /// Returns true when the active theme and preferences render an ambient
@@ -721,6 +727,8 @@ class _ChristmasAndBackgroundOverlayState
     return ChristmasSnowOverlay(
       enabled: activePrefs.christmasModeEnabled,
       backdrop: backdropWidget,
+      pausedListenable: widget.snowPausedListenable,
+      resumeEpochListenable: widget.snowResumeEpochListenable,
       child: contentChild,
     );
   }
@@ -852,16 +860,15 @@ class _VerticalScrollEdgeFadesState extends State<VerticalScrollEdgeFades> {
         builder: (context, scrolledTopFactor, child) {
           final topFactor =
               widget.scrollDrivenTopFeather ? scrolledTopFactor : 1.0;
+          final bool fadeActive =
+              topFactor > 0.001 || widget.bottomFadeHeight > 0.001;
 
-          // Skip expensive full-screen ShaderMask saveLayer when neither top
-          // nor bottom edge fade is active (zero GPU overhead at rest or when
-          // Real Liquid Glass disables bottom fade).
-          if (topFactor <= 0.001 && widget.bottomFadeHeight <= 0.001) {
-            return child!;
-          }
-
+          // Keep a stable widget tree structure across scroll-offset 0 so
+          // reversing scroll direction never remounts the child scroll subtree,
+          // while skipping ShaderMaskLayer saveLayer whenever fades are idle.
           if (hasAmbient) {
-            return ShaderMask(
+            return _ConditionalShaderMask(
+              active: fadeActive,
               shaderCallback: (Rect bounds) {
                 if (bounds.height <= 0) {
                   return const LinearGradient(
@@ -910,7 +917,7 @@ class _VerticalScrollEdgeFadesState extends State<VerticalScrollEdgeFades> {
                 ).createShader(bounds);
               },
               blendMode: BlendMode.dstIn,
-              child: child,
+              child: child!,
             );
           }
 
@@ -984,6 +991,96 @@ class _VerticalScrollEdgeFadesState extends State<VerticalScrollEdgeFades> {
   }
 }
 
+class _ConditionalShaderMask extends SingleChildRenderObjectWidget {
+  final ShaderCallback shaderCallback;
+  final BlendMode blendMode;
+  final bool active;
+
+  const _ConditionalShaderMask({
+    required this.shaderCallback,
+    this.blendMode = BlendMode.dstIn,
+    required this.active,
+    required super.child,
+  });
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderConditionalShaderMask(
+        shaderCallback: shaderCallback,
+        blendMode: blendMode,
+        active: active,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderConditionalShaderMask renderObject,
+  ) {
+    renderObject
+      ..shaderCallback = shaderCallback
+      ..blendMode = blendMode
+      ..active = active;
+  }
+}
+
+class _RenderConditionalShaderMask extends RenderProxyBox {
+  _RenderConditionalShaderMask({
+    required ShaderCallback shaderCallback,
+    required BlendMode blendMode,
+    required bool active,
+  }) : _shaderCallback = shaderCallback,
+       _blendMode = blendMode,
+       _active = active;
+
+  ShaderCallback _shaderCallback;
+  set shaderCallback(ShaderCallback value) {
+    if (_shaderCallback == value) return;
+    _shaderCallback = value;
+    if (_active) markNeedsPaint();
+  }
+
+  BlendMode _blendMode;
+  set blendMode(BlendMode value) {
+    if (_blendMode == value) return;
+    _blendMode = value;
+    if (_active) markNeedsPaint();
+  }
+
+  bool _active;
+  set active(bool value) {
+    if (_active == value) return;
+    _active = value;
+    markNeedsCompositingBitsUpdate();
+    markNeedsPaint();
+  }
+
+  @override
+  ShaderMaskLayer? get layer => super.layer as ShaderMaskLayer?;
+
+  @override
+  bool get alwaysNeedsCompositing => _active && child != null;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) {
+      layer = null;
+      return;
+    }
+    if (!_active) {
+      layer = null;
+      context.paintChild(child!, offset);
+      return;
+    }
+    final maskRect = offset & size;
+    layer ??= ShaderMaskLayer();
+    layer!
+      ..shader = _shaderCallback(Offset.zero & size)
+      ..maskRect = maskRect
+      ..blendMode = _blendMode;
+    context.pushLayer(layer!, super.paint, offset);
+  }
+}
+
 /// [Scaffold] that extends its background and effects behind a transparent
 /// [AppBar], seamlessly matching OLED pure black, Standard Dark, Light theme,
 /// and active background gradients/effects.
@@ -1034,10 +1131,9 @@ class AdaptiveBackgroundScaffold extends StatelessWidget {
   }
 }
 
-/// Dynamic snow cap decoration resting along the top border of cards when
-/// Christmas Mode is active. Delegates to [SnowAccumulatingCard] so falling
-/// snowflakes from the ancestor [ChristmasSnowOverlay] accumulate organically
-/// along the card edge.
+/// Retained as a lightweight pass-through wrapper for API compatibility;
+/// card snow-cap overlays are intentionally removed in Material 3 mode so
+/// OLED card borders stay crisp and uncluttered.
 class ChristmasSnowCap extends StatelessWidget {
   final bool enabled;
   final Widget child;
@@ -1051,12 +1147,5 @@ class ChristmasSnowCap extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    if (!enabled || UserProfilePrefs.activeMinimalistModeEnabled) return child;
-    return SnowAccumulatingCard(
-      enabled: enabled,
-      borderRadius: borderRadius,
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) => child;
 }

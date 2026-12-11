@@ -756,14 +756,6 @@ class _NotificationsSettingsScreenState
                         );
                       }
                     : null,
-                child: Text(
-                  '+$h óra',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: selected ? scheme.primary : scheme.onSurface,
-                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                  ),
-                ),
                 fallback: ChoiceChip(
                   key: ValueKey<String>('hw-reminder-hours-$h'),
                   label: Text('+$h óra'),
@@ -779,6 +771,14 @@ class _NotificationsSettingsScreenState
                           );
                         }
                       : null,
+                ),
+                child: Text(
+                  '+$h óra',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: selected ? scheme.primary : scheme.onSurface,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  ),
                 ),
               );
             }).toList(),

@@ -1,6 +1,6 @@
 import 'dart:math';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -58,7 +58,7 @@ class SnowAccumulationController {
   int? _lastBrushedPointer;
   Duration? _lastBrushedTimeStamp;
 
-  SnowAccumulationController({int particleCount = 56, int seed = 42})
+  SnowAccumulationController({int particleCount = 40, int seed = 42})
       : _rng = Random(seed),
         particles = <SnowflakeParticle>[] {
     final safeCount = min(particleCount, maxTotalParticles - 15).clamp(1, maxTotalParticles);
@@ -842,6 +842,8 @@ class ChristmasSnowOverlay extends StatefulWidget {
   final Widget child;
   final Widget? backdrop;
   final SnowAccumulationController? controller;
+  final ValueListenable<bool>? pausedListenable;
+  final ValueListenable<int>? resumeEpochListenable;
 
   const ChristmasSnowOverlay({
     super.key,
@@ -849,6 +851,8 @@ class ChristmasSnowOverlay extends StatefulWidget {
     required this.child,
     this.backdrop,
     this.controller,
+    this.pausedListenable,
+    this.resumeEpochListenable,
   });
 
   /// Returns the nearest active [SnowAccumulationController], if any.
@@ -859,34 +863,28 @@ class ChristmasSnowOverlay extends StatefulWidget {
   State<ChristmasSnowOverlay> createState() => _ChristmasSnowOverlayState();
 }
 
-class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay> {
   final GlobalKey _overlayKey = GlobalKey();
   late SnowAccumulationController _controller;
   late bool _ownsController;
   Ticker? _ticker;
   Duration? _lastElapsed;
-  AppLifecycleState? _lifecycleState;
 
   @override
   void initState() {
     super.initState();
-    _lifecycleState = WidgetsBinding.instance.lifecycleState;
-    WidgetsBinding.instance.addObserver(this);
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? SnowAccumulationController();
-    _ticker = createTicker(_onTick);
+    _ticker = Ticker(_onTick, debugLabel: 'ChristmasSnowOverlay');
+    _syncTicker();
   }
 
-  bool get _isAppForeground =>
-      _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
-
   void _onTick(Duration elapsed) {
-    if (!mounted || !widget.enabled || !_isAppForeground) return;
+    if (!mounted || !widget.enabled) {
+      return;
+    }
     final prev = _lastElapsed;
     _lastElapsed = elapsed;
-    // Discard the first tick's elapsed jump after ticker start/resume so
-    // snowflakes never teleport across screen during route/lifecycle resumes.
     if (prev == null) return;
     final dtMicros = (elapsed - prev).inMicroseconds;
     if (dtMicros <= 0) return;
@@ -903,41 +901,12 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
     );
   }
 
-  bool _handleScrollNotification(ScrollNotification notification) {
-    if (!_isAppForeground) return false;
-    final isHorizontal = notification.metrics.axis == Axis.horizontal;
-    if (notification is ScrollStartNotification) {
-      _controller.notifyScrollActivity(isHorizontal: isHorizontal);
-    } else if (notification is ScrollUpdateNotification) {
-      final delta = notification.scrollDelta ?? 0.0;
-      _controller.notifyScrollActivity(
-        isHorizontal: isHorizontal,
-        deltaPixels: isHorizontal ? 0.0 : delta,
-      );
-    } else if (notification is OverscrollNotification && !isHorizontal) {
-      _controller.notifyScrollActivity(isHorizontal: false);
-    }
-    return false;
-  }
-
   void _syncTicker() {
     if (!mounted) return;
-    final tickerEnabled = TickerMode.valuesOf(context).enabled;
-    final routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
-    final appActive = _isAppForeground;
+    _controller.targetSpeedScale = 1.0;
+    _controller.targetOpacityScale = 1.0;
 
-    // Smoothly ramp snow speed/opacity behind non-opaque popups/sheets instead
-    // of snapping or freezing mid-air during route transitions.
-    if (!routeIsCurrent && tickerEnabled) {
-      _controller.targetSpeedScale = 0.36;
-      _controller.targetOpacityScale = 0.52;
-    } else {
-      _controller.targetSpeedScale = 1.0;
-      _controller.targetOpacityScale = 1.0;
-    }
-
-    final shouldRun = widget.enabled && tickerEnabled && appActive;
-
+    final shouldRun = widget.enabled;
     final ticker = _ticker;
     if (ticker == null) return;
     if (shouldRun && !ticker.isActive) {
@@ -945,6 +914,7 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
       ticker.start();
     } else if (!shouldRun && ticker.isActive) {
       _lastElapsed = null;
+      _controller.clearTouchPointer();
       ticker.stop(canceled: true);
     }
     if (!widget.enabled) {
@@ -955,22 +925,6 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncTicker();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _lifecycleState = state;
-    if (state != AppLifecycleState.resumed) {
-      // Immediately halt snowfall Ticker & clear touch wind on inactive/paused
-      // so Android's 120Hz app-exit gesture experiences zero particle repaints.
-      _lastElapsed = null;
-      _controller.clearTouchPointer();
-      if (_ticker?.isActive ?? false) {
-        _ticker!.stop(canceled: true);
-      }
-      return;
-    }
     _syncTicker();
   }
 
@@ -989,7 +943,6 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _ticker?.dispose();
     if (_ownsController) {
       _controller.dispose();
@@ -1017,22 +970,22 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
         key: const ValueKey<String>('christmas-snow-wind-listener'),
         behavior: HitTestBehavior.translucent,
         onPointerDown: (event) {
-          if (!_isAppForeground) return;
           _controller.updateTouchPointer(event.localPosition);
         },
         onPointerMove: (event) {
-          if (!_isAppForeground) return;
           _controller.updateTouchPointer(
             event.localPosition,
             delta: event.delta,
           );
-          _controller.brushTargetAtOverlayPoint(
-            overlayPosition: event.localPosition,
-            deltaX: event.delta.dx,
-            deltaY: event.delta.dy,
-            pointerId: event.pointer,
-            timeStamp: event.timeStamp,
-          );
+          if (_controller.targets.isNotEmpty) {
+            _controller.brushTargetAtOverlayPoint(
+              overlayPosition: event.localPosition,
+              deltaX: event.delta.dx,
+              deltaY: event.delta.dy,
+              pointerId: event.pointer,
+              timeStamp: event.timeStamp,
+            );
+          }
         },
         onPointerUp: (_) => _controller.clearTouchPointer(),
         onPointerCancel: (_) => _controller.clearTouchPointer(),
@@ -1042,8 +995,8 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
           children: [
             if (widget.backdrop != null) Positioned.fill(child: widget.backdrop!),
             Positioned.fill(
-              child: RepaintBoundary(
-                child: IgnorePointer(
+              child: IgnorePointer(
+                child: RepaintBoundary(
                   child: CustomPaint(
                     key: const ValueKey<String>(
                       'christmas-snow-background-layer',
@@ -1058,13 +1011,10 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
                 ),
               ),
             ),
-            NotificationListener<ScrollNotification>(
-              onNotification: _handleScrollNotification,
-              child: widget.child,
-            ),
+            widget.child,
             Positioned.fill(
-              child: RepaintBoundary(
-                child: IgnorePointer(
+              child: IgnorePointer(
+                child: RepaintBoundary(
                   child: CustomPaint(
                     key: const ValueKey<String>(
                       'christmas-snow-foreground-layer',
@@ -1103,42 +1053,30 @@ class _ChristmasSnowfallPainter extends CustomPainter {
 
     final isBg = layer == _SnowDepthLayer.background;
     final baseColor = isDark
-        ? (isBg ? const Color(0xFFE3F0FF) : Colors.white)
-        : (isBg ? const Color(0xFFC8DFF4) : const Color(0xFFDCECF9));
+        ? (isBg ? const Color(0xFFDDEBF8) : Colors.white)
+        : (isBg ? const Color(0xFFC5DCF2) : const Color(0xFFD8E8F8));
     final opScale = controller.opacityScale.clamp(0.15, 1.0);
 
     final flakePaint = Paint()..style = PaintingStyle.fill;
-    final glowPaint = Paint()..style = PaintingStyle.fill;
 
     for (final p in controller.particles) {
       if (p.isBackground != isBg) continue;
       final center = Offset(p.x * size.width, p.y * size.height);
-      final rawAlpha = isDark ? p.opacity : (p.opacity * 0.85);
-      final alpha = (rawAlpha * opScale).clamp(0.0, 0.92);
+      final rawAlpha = isDark
+          ? (isBg ? p.opacity * 0.72 : p.opacity * 0.88)
+          : (isBg ? p.opacity * 0.65 : p.opacity * 0.78);
+      final alpha = (rawAlpha * opScale).clamp(0.0, 0.85);
       if (alpha <= 0.01) continue;
 
-      if (isBg) {
-        // Soft bokeh halo without expensive per-particle MaskFilter.blur so
-        // 120Hz page/route transitions stay completely stutter-free on Impeller.
-        glowPaint.color = baseColor.withValues(alpha: alpha * 0.28);
-        canvas.drawCircle(center, p.radius * 1.72, glowPaint);
-        flakePaint.color = baseColor.withValues(alpha: alpha * 0.78);
-        canvas.drawCircle(center, p.radius * 0.92, flakePaint);
-      } else {
-        if (p.depth > 0.80) {
-          glowPaint.color = baseColor.withValues(alpha: alpha * 0.22);
-          canvas.drawCircle(center, p.radius * 1.9, glowPaint);
-        }
-        flakePaint.color = baseColor.withValues(alpha: alpha);
-        canvas.drawCircle(center, p.radius, flakePaint);
-      }
+      flakePaint.color = baseColor.withValues(alpha: alpha);
+      canvas.drawCircle(center, p.radius, flakePaint);
     }
 
     if (!isBg && controller.burstParticles.isNotEmpty) {
       for (final bp in controller.burstParticles) {
         final lifeProgress = (bp.age / bp.lifetime).clamp(0.0, 1.0);
         final fade = 1.0 - lifeProgress * lifeProgress;
-        final alpha = (bp.opacity * fade * opScale).clamp(0.0, 0.95);
+        final alpha = (bp.opacity * fade * opScale).clamp(0.0, 0.90);
         if (alpha <= 0.01) continue;
         flakePaint.color = baseColor.withValues(alpha: alpha);
         canvas.drawCircle(Offset(bp.x, bp.y), bp.radius, flakePaint);

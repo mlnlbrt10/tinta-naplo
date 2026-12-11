@@ -5,7 +5,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
@@ -33,6 +32,7 @@ import '../utils/greeting_utils.dart';
 import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
+import '../widgets/bottom_nav_customizer_sheet.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/edge_fade_horizontal_scroll.dart';
 import '../widgets/frosted_inspection_modal.dart';
@@ -3046,7 +3046,8 @@ class _MoreScreenState extends State<MoreScreen>
   _AttendanceFilter _attendanceFilter = _AttendanceFilter.all;
   late final PageController _attendancePageController =
       PageController(initialPage: _attendanceFilter.index);
-  bool _isAnimatingAttendancePage = false;
+  final ValueNotifier<bool> _isAnimatingAttendancePage =
+      ValueNotifier<bool>(false);
   int _attendancePageAnimEpoch = 0;
   List<Lesson> _cachedWeekLessons = const <Lesson>[];
   Map<String, double>? _cachedWeeklyFrequencies;
@@ -3070,7 +3071,8 @@ class _MoreScreenState extends State<MoreScreen>
   bool _showSentMessages = false;
   late final PageController _messagesPageController =
       PageController(initialPage: _showSentMessages ? 1 : 0);
-  bool _isAnimatingMessagesPage = false;
+  final ValueNotifier<bool> _isAnimatingMessagesPage =
+      ValueNotifier<bool>(false);
   int _messagesPageAnimEpoch = 0;
   bool _isLoadingModules = false;
   bool _markingAllRead = false;
@@ -3493,6 +3495,8 @@ class _MoreScreenState extends State<MoreScreen>
     _settingsSearchController.dispose();
     _attendancePageController.dispose();
     _messagesPageController.dispose();
+    _isAnimatingAttendancePage.dispose();
+    _isAnimatingMessagesPage.dispose();
     _homeAddressController.dispose();
     _schoolAddressController.dispose();
     _stateVersion.dispose();
@@ -5763,7 +5767,7 @@ class _MoreScreenState extends State<MoreScreen>
       final curPage = _attendancePageController.page?.round() ?? target;
       if (curPage != target) {
         final epoch = ++_attendancePageAnimEpoch;
-        _isAnimatingAttendancePage = true;
+        _isAnimatingAttendancePage.value = true;
         _attendancePageController
             .animateToPage(
               target,
@@ -5772,8 +5776,8 @@ class _MoreScreenState extends State<MoreScreen>
             )
             .whenComplete(() {
           if (!mounted || epoch != _attendancePageAnimEpoch) return;
-          if (_isAnimatingAttendancePage) {
-            setState(() => _isAnimatingAttendancePage = false);
+          if (_isAnimatingAttendancePage.value) {
+            _isAnimatingAttendancePage.value = false;
           }
         });
       }
@@ -5789,7 +5793,7 @@ class _MoreScreenState extends State<MoreScreen>
       final curPage = _messagesPageController.page?.round() ?? target;
       if (curPage != target) {
         final epoch = ++_messagesPageAnimEpoch;
-        _isAnimatingMessagesPage = true;
+        _isAnimatingMessagesPage.value = true;
         _messagesPageController
             .animateToPage(
               target,
@@ -5798,8 +5802,8 @@ class _MoreScreenState extends State<MoreScreen>
             )
             .whenComplete(() {
           if (!mounted || epoch != _messagesPageAnimEpoch) return;
-          if (_isAnimatingMessagesPage) {
-            setState(() => _isAnimatingMessagesPage = false);
+          if (_isAnimatingMessagesPage.value) {
+            _isAnimatingMessagesPage.value = false;
           }
         });
       }
@@ -5836,8 +5840,8 @@ class _MoreScreenState extends State<MoreScreen>
                 itemCount: 2,
                 pageController: _messagesPageController,
                 onUserDragStart: () {
-                  if (_isAnimatingMessagesPage && mounted) {
-                    setState(() => _isAnimatingMessagesPage = false);
+                  if (_isAnimatingMessagesPage.value) {
+                    _isAnimatingMessagesPage.value = false;
                   }
                 },
                 onIndexChanged: (idx) =>
@@ -5853,55 +5857,112 @@ class _MoreScreenState extends State<MoreScreen>
           ),
         );
       }
+      final min = MinimalistTokens.of(_currentPrefs);
+      final hasAmbientBackdrop = ChristmasAndBackgroundOverlay.hasAmbientBackdrop(
+        context,
+        _currentPrefs,
+      );
+      final stickyBarExtent = min.enabled ? 52.0 : 58.0;
+      final liquidGlassChips =
+          (AppProvidersScope.maybeOf(context)?.settings.prefs ?? _currentPrefs)
+              .liquidGlassEnabled;
+      final minPageHeight = math.max(
+        320.0,
+        MediaQuery.sizeOf(context).height - 280.0,
+      );
+
       return ClipRect(
         child: TintaPullToRefresh(
           displacement: 64.0,
           edgeOffset: 8.0,
-          notificationPredicate: nestedScrollRefreshNotificationPredicate,
+          notificationPredicate: (notification) =>
+              notification.depth == 0 &&
+              notification.metrics.axis == Axis.vertical,
           onRefresh: _refreshModules,
           child: ElasticOverscrollStretchWrapper(
-            child: NestedScrollView(
-              floatHeaderSlivers: true,
-              physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
+            child: CustomScrollView(
+              key: const PageStorageKey<String>('attendance-unified-scroll'),
+              scrollCacheExtent: const ScrollCacheExtent.pixels(500),
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
               ),
-              headerSliverBuilder: (context, _) =>
-                  _buildAttendanceHeaderSlivers(theme, scheme),
-              body: HorizontalSubTabSwipeDetector(
-                key: const ValueKey<String>('attendance-subtab-swipe'),
-                enabled: _currentPrefs.horizontalSwipeTarget ==
-                    HorizontalSwipeTarget.subTabs,
-                currentIndex: _AttendanceFilter.values
-                    .indexOf(_attendanceFilter)
-                    .clamp(0, _AttendanceFilter.values.length - 1),
-                itemCount: _AttendanceFilter.values.length,
-                pageController: _attendancePageController,
-                onUserDragStart: () {
-                  if (_isAnimatingAttendancePage && mounted) {
-                    setState(() => _isAnimatingAttendancePage = false);
-                  }
-                },
-                onIndexChanged: (idx) => _selectAttendanceFilter(
-                  _AttendanceFilter.values[idx],
-                  animatePage: false,
+              slivers: [
+                _buildAttendanceSummaryHeaderSliver(theme, scheme),
+                SliverToBoxAdapter(
+                  child: SizedBox(height: min.enabled ? 4 : 8),
                 ),
-                pageBuilder: (pageCtx, pageIdx) {
-                  final pageFilter = _AttendanceFilter.values[pageIdx];
-                  final isActivePage = pageFilter == _attendanceFilter;
-                  return _KeepAliveAttendanceSubPage(
-                    key: ValueKey<String>('attendance-subpage-${pageFilter.name}'),
-                    child: HeroMode(
-                      enabled: isActivePage,
-                      child: _buildAttendancePageViewBody(
-                        theme,
-                        scheme,
-                        pageFilter,
-                        isActivePage: isActivePage,
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: _AttendanceStickyFilterBarDelegate(
+                    extent: stickyBarExtent,
+                    selected: _attendanceFilter,
+                    ignorePageController: _isAnimatingAttendancePage.value,
+                    liquidGlassEnabled: liquidGlassChips,
+                    uwuModeEnabled: _currentPrefs.uwuModeEnabled,
+                    brightness: theme.brightness,
+                    hasAmbientBackdrop: hasAmbientBackdrop,
+                    surfaceColor: theme.scaffoldBackgroundColor,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _isAnimatingAttendancePage,
+                      builder: (_, ignoring, __) => _buildOmissionFilterChips(
+                        selected: _attendanceFilter,
+                        onSelected: _selectAttendanceFilter,
+                        pageController: _attendancePageController,
+                        ignorePageController: ignoring,
+                        liquidGlassEnabled: liquidGlassChips,
                       ),
                     ),
-                  );
-                },
-              ),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: SizedBox(height: min.enabled ? 4 : 8),
+                ),
+                SliverFadeTransition(
+                  opacity: const AlwaysStoppedAnimation<double>(1.0),
+                  sliver: SliverToBoxAdapter(
+                    child: HorizontalSubTabSwipeDetector(
+                      key: const ValueKey<String>('attendance-subtab-swipe'),
+                      enabled: _currentPrefs.horizontalSwipeTarget ==
+                          HorizontalSwipeTarget.subTabs,
+                      autoHeight: true,
+                      minAutoHeight: minPageHeight,
+                      currentIndex: _AttendanceFilter.values
+                          .indexOf(_attendanceFilter)
+                          .clamp(0, _AttendanceFilter.values.length - 1),
+                      itemCount: _AttendanceFilter.values.length,
+                      pageController: _attendancePageController,
+                      onUserDragStart: () {
+                        if (_isAnimatingAttendancePage.value) {
+                          _isAnimatingAttendancePage.value = false;
+                        }
+                      },
+                      onIndexChanged: (idx) => _selectAttendanceFilter(
+                        _AttendanceFilter.values[idx],
+                        animatePage: false,
+                      ),
+                      pageBuilder: (pageCtx, pageIdx) {
+                        final pageFilter = _AttendanceFilter.values[pageIdx];
+                        final isActivePage = pageFilter == _attendanceFilter;
+                        return _KeepAliveAttendanceSubPage(
+                          key: ValueKey<String>(
+                            'attendance-subpage-${pageFilter.name}',
+                          ),
+                          child: RepaintBoundary(
+                            child: HeroMode(
+                              enabled: isActivePage,
+                              child: _buildAttendancePageViewBody(
+                                theme,
+                                scheme,
+                                pageFilter,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -6496,6 +6557,30 @@ class _MoreScreenState extends State<MoreScreen>
           'navigacio',
           'navigáció',
           'gesztus',
+        ],
+        onTap: () => _pushSettingsSubScreen(
+          'Megjelenés és témák',
+          _buildAppearanceSettingsChildren,
+        ),
+      ),
+      _SettingsSearchEntry(
+        icon: Icons.dashboard_customize_rounded,
+        title: 'Navigációs sáv testreszabása',
+        category: 'Megjelenés és témák',
+        description: 'Alsó navigációs sáv füleinek kiválasztása és sorrendje',
+        keywords: const [
+          'navigacio',
+          'navigáció',
+          'sav',
+          'sáv',
+          'also',
+          'alsó',
+          'menu',
+          'menü',
+          'tab',
+          'fül',
+          'testreszabas',
+          'testreszabás',
         ],
         onTap: () => _pushSettingsSubScreen(
           'Megjelenés és témák',
@@ -7821,6 +7906,24 @@ class _MoreScreenState extends State<MoreScreen>
       ];
     }
 
+    Widget buildBottomNavCustomizerRow(UserProfilePrefs prefs) {
+      final activeLabels =
+          prefs.bottomNavDestinations.map((d) => d.label).join(' • ');
+      return buildAppearanceSelectorRow(
+        rowKey: const ValueKey<String>('appearance-bottom-nav-customizer-row'),
+        icon: Icons.dashboard_customize_rounded,
+        title: 'Navigációs sáv testreszabása',
+        valueLabel: activeLabels,
+        subtitle:
+            'Fülek sorrendje és láthatósága (hosszan nyomva a sávon is elérhető)',
+        onTap: () => showBottomNavCustomizerSheet(
+          context: subCtx,
+          prefs: _livePrefs(subCtx),
+          onPrefsChanged: _updatePrefs,
+        ),
+      );
+    }
+
     Widget buildHorizontalSwipeSelector(UserProfilePrefs prefs) {
       final isSubTabs =
           prefs.horizontalSwipeTarget == HorizontalSwipeTarget.subTabs;
@@ -8467,6 +8570,13 @@ class _MoreScreenState extends State<MoreScreen>
           icon: Icons.view_quilt_rounded,
           title: 'Kezelés & Felület',
           cardChildren: [
+            buildBottomNavCustomizerRow(activePrefs),
+            Divider(
+              height: 1,
+              indent: 16,
+              endIndent: 16,
+              color: theme.dividerColor.withValues(alpha: 0.45),
+            ),
             buildHorizontalSwipeSelector(activePrefs),
             Divider(
               height: 1,
@@ -8848,6 +8958,13 @@ class _MoreScreenState extends State<MoreScreen>
             color: theme.dividerColor.withValues(alpha: 0.45),
           ),
           const SizedBox(height: 2),
+          buildBottomNavCustomizerRow(activePrefs),
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: theme.dividerColor.withValues(alpha: 0.45),
+          ),
           buildHorizontalSwipeSelector(activePrefs),
           Divider(
             height: 1,
@@ -10453,23 +10570,23 @@ class _MoreScreenState extends State<MoreScreen>
     ];
   }
 
-  /// Module 1 header slivers: Hiányzások és Késések summary card + synced chip bar.
-  List<Widget> _buildAttendanceHeaderSlivers(
+  /// Module 1 summary header sliver: Hiányzások és Késések summary card.
+  Widget _buildAttendanceSummaryHeaderSliver(
     ThemeData theme,
     ColorScheme scheme,
   ) {
     final min = MinimalistTokens.of(_currentPrefs);
     final summary = OmissionsSummary.fromList(_omissions);
 
-    return [
-      SliverPadding(
-        padding: EdgeInsets.fromLTRB(
-          min.horizontalPagePadding,
-          min.enabled ? 6 : 12,
-          min.horizontalPagePadding,
-          0,
-        ),
-        sliver: SliverToBoxAdapter(
+    return SliverPadding(
+      padding: EdgeInsets.fromLTRB(
+        min.horizontalPagePadding,
+        min.enabled ? 6 : 12,
+        min.horizontalPagePadding,
+        0,
+      ),
+      sliver: SliverToBoxAdapter(
+        child: RepaintBoundary(
           child: ChristmasSnowCap(
             enabled: _currentPrefs.christmasModeEnabled,
             child: SoftGlassCard(
@@ -10715,21 +10832,7 @@ class _MoreScreenState extends State<MoreScreen>
           ),
         ),
       ),
-      SliverToBoxAdapter(child: SizedBox(height: min.enabled ? 6 : 12)),
-      SliverToBoxAdapter(
-        child: _buildOmissionFilterChips(
-          selected: _attendanceFilter,
-          onSelected: _selectAttendanceFilter,
-          pageController: _attendancePageController,
-          ignorePageController: _isAnimatingAttendancePage,
-          liquidGlassEnabled:
-              (AppProvidersScope.maybeOf(context)?.settings.prefs ??
-                      _currentPrefs)
-                  .liquidGlassEnabled,
-        ),
-      ),
-      SliverToBoxAdapter(child: SizedBox(height: min.enabled ? 6 : 12)),
-    ];
+    );
   }
 
   OmissionsSummary _getMemoizedOmissionsSummary() {
@@ -10789,9 +10892,8 @@ class _MoreScreenState extends State<MoreScreen>
   Widget _buildAttendancePageViewBody(
     ThemeData theme,
     ColorScheme scheme,
-    _AttendanceFilter pageFilter, {
-    required bool isActivePage,
-  }) {
+    _AttendanceFilter pageFilter,
+  ) {
     final min = MinimalistTokens.of(_currentPrefs);
     final summary = _getMemoizedOmissionsSummary();
     final filtered = _filterOmissions(summary, pageFilter);
@@ -10803,122 +10905,48 @@ class _MoreScreenState extends State<MoreScreen>
         ? const <SubjectAbsenceGroup>[]
         : _getMemoizedSubjectGroups(pageFilter, filtered, refLessons);
 
-    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(_currentPrefs);
-    return ShaderMask(
-      key: ValueKey<String>('attendance-list-fade-${pageFilter.name}'),
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (Rect bounds) {
-        final h = bounds.height;
-        if (h <= 1.0) {
-          return const LinearGradient(
-            colors: [Colors.white, Colors.white],
-          ).createShader(bounds);
-        }
-        final topStop = (14.0 / h).clamp(0.015, 0.08);
-        if (isRealGlass) {
-          return LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: <double>[0.0, topStop, 1.0],
-            colors: const <Color>[
-              Colors.transparent,
-              Colors.white,
-              Colors.white,
-            ],
-          ).createShader(bounds);
-        }
-        final bottomStop = (1.0 - (40.0 / h)).clamp(0.84, 0.985);
-        return LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: <double>[0.0, topStop, bottomStop, 1.0],
-          colors: const <Color>[
-            Colors.transparent,
-            Colors.white,
-            Colors.white,
-            Colors.transparent,
-          ],
-        ).createShader(bounds);
-      },
-      child: CustomScrollView(
-      key: PageStorageKey<String>('attendance-scroll-${pageFilter.name}'),
-      scrollCacheExtent: const ScrollCacheExtent.pixels(500),
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
+    return Padding(
+      key: ValueKey<String>('attendance-scroll-${pageFilter.name}'),
+      padding: EdgeInsets.fromLTRB(
+        min.horizontalPagePadding,
+        2,
+        min.horizontalPagePadding,
+        112 + MediaQuery.paddingOf(context).bottom,
       ),
-      slivers: [
-        if (showDenominatorSkeleton)
-          SliverFadeTransition(
-            opacity: const AlwaysStoppedAnimation<double>(1.0),
-            sliver: SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                min.horizontalPagePadding,
-                6,
-                min.horizontalPagePadding,
-                112 + MediaQuery.paddingOf(context).bottom,
+      child: showDenominatorSkeleton
+          ? SubjectAbsenceSkeletonList(
+              key: const ValueKey<String>(
+                'attendance-denominators-skeleton',
               ),
-              sliver: SliverToBoxAdapter(
-                child: SubjectAbsenceSkeletonList(
-                  key: const ValueKey<String>(
-                    'attendance-denominators-skeleton',
-                  ),
-                  prefs: _currentPrefs,
-                  cardCount: filtered.length.clamp(3, 5),
-                ),
-              ),
-            ),
-          )
-        else if (subjectGroups.isEmpty)
-          SliverFadeTransition(
-            opacity: const AlwaysStoppedAnimation<double>(1.0),
-            sliver: SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                min.horizontalPagePadding,
-                6,
-                min.horizontalPagePadding,
-                112 + MediaQuery.paddingOf(context).bottom,
-              ),
-              sliver: SliverToBoxAdapter(
-                child: _buildEmptyOmissionCard(
+              prefs: _currentPrefs,
+              cardCount: filtered.length.clamp(3, 5),
+            )
+          : subjectGroups.isEmpty
+              ? _buildEmptyOmissionCard(
                   prefs: _currentPrefs,
                   message: uwuLabel(
                     'Nincs rögzített mulasztás vagy késés ebben a kategóriában.',
                     enabled: _currentPrefs.uwuModeEnabled,
                   ),
-                ),
-              ),
-            ),
-          )
-        else
-          SliverFadeTransition(
-            opacity: const AlwaysStoppedAnimation<double>(1.0),
-            sliver: SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                min.horizontalPagePadding,
-                6,
-                min.horizontalPagePadding,
-                112 + MediaQuery.paddingOf(context).bottom,
-              ),
-              sliver: SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, i) => RepaintBoundary(
-                    child: Padding(
-                      padding: EdgeInsets.only(bottom: min.enabled ? 5 : 10),
-                      child: _SubjectAbsenceCard(
-                        group: subjectGroups[i],
-                        prefs: _currentPrefs,
-                        dateFormat: _dateFormat,
-                        referenceLessons: refLessons,
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (int i = 0; i < subjectGroups.length; i++)
+                      RepaintBoundary(
+                        child: Padding(
+                          padding: EdgeInsets.only(bottom: min.enabled ? 5 : 10),
+                          child: _SubjectAbsenceCard(
+                            group: subjectGroups[i],
+                            prefs: _currentPrefs,
+                            dateFormat: _dateFormat,
+                            referenceLessons: refLessons,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  childCount: subjectGroups.length,
+                  ],
                 ),
-              ),
-            ),
-          ),
-      ],
-      ),
     );
   }
 
@@ -11152,40 +11180,43 @@ class _MoreScreenState extends State<MoreScreen>
                     ),
                   ),
                   SizedBox(height: min.enabled ? 7 : 12),
-                  LiquidBubbleTabBar(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: min.enabled ? 11 : 18,
-                    ),
-                    height: min.enabled ? 34 : 40,
-                    fontSize: min.enabled ? 11.5 : 12.5,
-                    itemPadding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 4,
-                    ),
-                    equalFlex: true,
-                    realGlassStyle: RealGlassBarStyle.borderlessLens,
-                    realGlassSegmentHorizontalPadding: 6.0,
-                    liquidGlassEnabled: liquidGlass,
-                    pageController: _messagesPageController,
-                    ignorePageController: _isAnimatingMessagesPage,
-                    selectedIndex: _showSentMessages ? 1 : 0,
-                    onSelected: (idx) => _selectMessagesFolder(idx == 1),
-                    items: [
-                      LiquidBubbleTabItem(
-                        label: uwuLabel(
-                          'Beérkezett',
-                          enabled: _currentPrefs.uwuModeEnabled,
-                        ),
-                        icon: Icons.inbox_rounded,
+                  ValueListenableBuilder<bool>(
+                    valueListenable: _isAnimatingMessagesPage,
+                    builder: (_, ignoring, __) => LiquidBubbleTabBar(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: min.enabled ? 11 : 18,
                       ),
-                      LiquidBubbleTabItem(
-                        label: uwuLabel(
-                          'Elküldött',
-                          enabled: _currentPrefs.uwuModeEnabled,
-                        ),
-                        icon: Icons.send_rounded,
+                      height: min.enabled ? 34 : 40,
+                      fontSize: min.enabled ? 11.5 : 12.5,
+                      itemPadding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
                       ),
-                    ],
+                      equalFlex: true,
+                      realGlassStyle: RealGlassBarStyle.borderlessLens,
+                      realGlassSegmentHorizontalPadding: 6.0,
+                      liquidGlassEnabled: liquidGlass,
+                      pageController: _messagesPageController,
+                      ignorePageController: ignoring,
+                      selectedIndex: _showSentMessages ? 1 : 0,
+                      onSelected: (idx) => _selectMessagesFolder(idx == 1),
+                      items: [
+                        LiquidBubbleTabItem(
+                          label: uwuLabel(
+                            'Beérkezett',
+                            enabled: _currentPrefs.uwuModeEnabled,
+                          ),
+                          icon: Icons.inbox_rounded,
+                        ),
+                        LiquidBubbleTabItem(
+                          label: uwuLabel(
+                            'Elküldött',
+                            enabled: _currentPrefs.uwuModeEnabled,
+                          ),
+                          icon: Icons.send_rounded,
+                        ),
+                      ],
+                    ),
                   ),
                   if (!_showSentMessages && unreadMessages.isNotEmpty) ...[
                     SizedBox(height: min.enabled ? 6 : 10),
@@ -11522,30 +11553,48 @@ class _MoreScreenState extends State<MoreScreen>
 
     final isOledBorderless =
         OledTheme.isOledBorderlessCardMode(_currentPrefs, theme.brightness);
+    final isRealGlass =
+        TintaLiquidGlassManager.isRealGlassActive(_currentPrefs);
+    final isDark = theme.brightness == Brightness.dark;
+    final tileColor = isRealGlass
+        ? (isDark
+            ? Colors.white.withValues(alpha: 0.065)
+            : Colors.white.withValues(alpha: 0.72))
+        : (isOledBorderless
+            ? scheme.surfaceContainer
+            : scheme.surfaceContainerHigh);
+    final tileBorder = (!isRead)
+        ? Border.all(
+            color: scheme.primary.withValues(alpha: 0.7),
+            width: min.enabled ? 1.15 : 1.4,
+          )
+        : (isRealGlass
+            ? Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.black.withValues(alpha: 0.08),
+                width: 1.0,
+              )
+            : (isOledBorderless
+                ? null
+                : Border.all(
+                    color: theme.dividerColor,
+                    width: min.borderWidth,
+                  )));
 
-    return TactileBounce(
-      onTap: () => _openMessageDetailModal(msg),
-      child: Container(
-        padding: min.enabled
-            ? const EdgeInsets.symmetric(horizontal: 10, vertical: 7)
-            : const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: isOledBorderless
-              ? scheme.surfaceContainer
-              : scheme.surfaceContainerHigh,
-          borderRadius: min.enabled ? min.cardRadius : BorderRadius.circular(18),
-          border: (!isRead)
-              ? Border.all(
-                  color: scheme.primary.withValues(alpha: 0.7),
-                  width: min.enabled ? 1.15 : 1.4,
-                )
-              : (isOledBorderless
-                  ? null
-                  : Border.all(
-                      color: theme.dividerColor,
-                      width: min.borderWidth,
-                    )),
-        ),
+    return RepaintBoundary(
+      child: TactileBounce(
+        onTap: () => _openMessageDetailModal(msg),
+        child: Container(
+          padding: min.enabled
+              ? const EdgeInsets.symmetric(horizontal: 10, vertical: 7)
+              : const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: tileColor,
+            borderRadius:
+                min.enabled ? min.cardRadius : BorderRadius.circular(18),
+            border: tileBorder,
+          ),
         child: Row(
           children: [
             Container(
@@ -11656,6 +11705,7 @@ class _MoreScreenState extends State<MoreScreen>
               color: scheme.onSurface.withValues(alpha: 0.5),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -11867,6 +11917,81 @@ class _MoreScreenState extends State<MoreScreen>
 
 /// Dedicated full-screen list view for all past absences, tardiness, and
 /// certifications ("Összes hiányzás megtekintése" - Part B #5).
+class _AttendanceStickyFilterBarDelegate
+    extends SliverPersistentHeaderDelegate {
+  final double extent;
+  final _AttendanceFilter selected;
+  final bool ignorePageController;
+  final bool liquidGlassEnabled;
+  final bool uwuModeEnabled;
+  final Brightness brightness;
+  final bool hasAmbientBackdrop;
+  final Color surfaceColor;
+  final Widget child;
+
+  const _AttendanceStickyFilterBarDelegate({
+    required this.extent,
+    required this.selected,
+    required this.ignorePageController,
+    required this.liquidGlassEnabled,
+    required this.uwuModeEnabled,
+    required this.brightness,
+    required this.hasAmbientBackdrop,
+    required this.surfaceColor,
+    required this.child,
+  });
+
+  @override
+  double get minExtent => extent;
+
+  @override
+  double get maxExtent => extent;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final isPinnedOverlap = overlapsContent || shrinkOffset > 0.5;
+    final Color? backdropColor;
+    if (!isPinnedOverlap) {
+      backdropColor = null;
+    } else if (hasAmbientBackdrop) {
+      backdropColor = brightness == Brightness.dark
+          ? const Color(0xD80A0C12)
+          : surfaceColor.withValues(alpha: 0.92);
+    } else {
+      backdropColor = surfaceColor.withValues(alpha: 0.96);
+    }
+
+    return RepaintBoundary(
+      key: const ValueKey<String>('attendance-sticky-filter-bar'),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: backdropColor,
+        ),
+        child: Align(
+          alignment: Alignment.center,
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _AttendanceStickyFilterBarDelegate oldDelegate) {
+    return oldDelegate.extent != extent ||
+        oldDelegate.selected != selected ||
+        oldDelegate.ignorePageController != ignorePageController ||
+        oldDelegate.liquidGlassEnabled != liquidGlassEnabled ||
+        oldDelegate.uwuModeEnabled != uwuModeEnabled ||
+        oldDelegate.brightness != brightness ||
+        oldDelegate.hasAmbientBackdrop != hasAmbientBackdrop ||
+        oldDelegate.surfaceColor != surfaceColor;
+  }
+}
+
 class _KeepAliveAttendanceSubPage extends StatefulWidget {
   final Widget child;
 
@@ -11917,12 +12042,13 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
   _AttendanceFilter _filter = _AttendanceFilter.all;
   late final PageController _omissionPageController =
       PageController(initialPage: _filter.index);
-  bool _isAnimatingFilterPage = false;
+  final ValueNotifier<bool> _isAnimatingFilterPage = ValueNotifier<bool>(false);
   int _filterPageAnimEpoch = 0;
   final DateFormat _dateFormat = DateFormat('yyyy. MM. dd.');
 
   @override
   void dispose() {
+    _isAnimatingFilterPage.dispose();
     _omissionPageController.dispose();
     super.dispose();
   }
@@ -11939,7 +12065,7 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
       final curPage = _omissionPageController.page?.round() ?? target;
       if (curPage != target) {
         final epoch = ++_filterPageAnimEpoch;
-        _isAnimatingFilterPage = true;
+        _isAnimatingFilterPage.value = true;
         _omissionPageController
             .animateToPage(
               target,
@@ -11948,8 +12074,8 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
             )
             .whenComplete(() {
           if (!mounted || epoch != _filterPageAnimEpoch) return;
-          if (_isAnimatingFilterPage) {
-            setState(() => _isAnimatingFilterPage = false);
+          if (_isAnimatingFilterPage.value) {
+            _isAnimatingFilterPage.value = false;
           }
         });
       }
@@ -11975,7 +12101,6 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
             final isDark = theme.brightness == Brightness.dark;
             final effectivePrefs = activePrefs;
           final liquidGlass = resolveLiquidGlassEnabled(effectivePrefs);
-          final blurSigma = resolveSoftBlurBackdropSigma(effectivePrefs);
           final topPad = adaptiveAppBarTopPadding(bodyContext, extra: 4);
           final borderColor = scheme.outlineVariant.withValues(
             alpha: isDark ? 0.28 : 0.42,
@@ -12009,15 +12134,13 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
                             ),
                           ],
                         )
-                      : OpticalBackdropGlass(
-                          blurSigma: blurSigma,
-                          zoomFactor: 1.02,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: tintColor,
-                              border: Border(
-                                bottom: BorderSide(color: borderColor, width: 0.7),
-                              ),
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? const Color(0xFF111413).withValues(alpha: 0.94)
+                                : tintColor.withValues(alpha: 0.94),
+                            border: Border(
+                              bottom: BorderSide(color: borderColor, width: 0.7),
                             ),
                           ),
                         ),
@@ -12047,12 +12170,15 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
                   headerBackdrop,
                   Padding(
                     padding: EdgeInsets.only(top: topPad, bottom: 12),
-                    child: _buildOmissionFilterChips(
-                      selected: _filter,
-                      onSelected: _selectFilter,
-                      pageController: _omissionPageController,
-                      ignorePageController: _isAnimatingFilterPage,
-                      liquidGlassEnabled: liquidGlass,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _isAnimatingFilterPage,
+                      builder: (_, ignoring, __) => _buildOmissionFilterChips(
+                        selected: _filter,
+                        onSelected: _selectFilter,
+                        pageController: _omissionPageController,
+                        ignorePageController: ignoring,
+                        liquidGlassEnabled: liquidGlass,
+                      ),
                     ),
                   ),
                 ],
@@ -12076,8 +12202,8 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
                         itemCount: _AttendanceFilter.values.length,
                         pageController: _omissionPageController,
                         onUserDragStart: () {
-                          if (_isAnimatingFilterPage && mounted) {
-                            setState(() => _isAnimatingFilterPage = false);
+                          if (_isAnimatingFilterPage.value) {
+                            _isAnimatingFilterPage.value = false;
                           }
                         },
                         onIndexChanged: (idx) => _selectFilter(

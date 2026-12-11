@@ -221,9 +221,14 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
         final sizeBytes = pickedFile.existsSync()
             ? pickedFile.lengthSync()
             : await picked.length();
-        final rawName = picked.name.trim().isNotEmpty
+        final rawNameCandidate = picked.name.trim().isNotEmpty
             ? picked.name.trim()
-            : picked.path.split(Platform.pathSeparator).last;
+            : picked.path;
+        final nameParts = rawNameCandidate
+            .split(RegExp(r'[/\\]'))
+            .where((segment) => segment.isNotEmpty)
+            .toList(growable: false);
+        final rawName = nameParts.isNotEmpty ? nameParts.last : 'attachment';
         final validation = BugReportService.validateAttachment(
           path: picked.path,
           name: rawName,

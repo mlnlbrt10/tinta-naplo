@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../services/token_storage_service.dart';
 import '../theme/minimalist_tokens.dart';
 import '../utils/uwu_helper.dart';
+import 'tinta_liquid_glass.dart';
 
 /// Descriptor for a single summary tile inside [HomeSummaryCardStack].
 class HomeSummaryStackItem {
@@ -72,95 +73,99 @@ class _HomeSummaryCardStackState extends State<HomeSummaryCardStack> {
     final isDark = theme.brightness == Brightness.dark;
     final uwuOn = widget.prefs.uwuModeEnabled;
 
+    TintaLiquidGlassManager.pushModalOverlay();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black54,
       builder: (sheetCtx) {
         final maxHeight = MediaQuery.sizeOf(sheetCtx).height * 0.82;
         return SafeArea(
           top: false,
-          child: Container(
-            key: const ValueKey<String>('home-card-stack-sheet'),
-            constraints: BoxConstraints(maxHeight: maxHeight),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF0E1016)
-                  : scheme.surface,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(28),
-              ),
-              border: Border(
-                top: BorderSide(
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.black.withValues(alpha: 0.08),
+          child: RepaintBoundary(
+            child: Container(
+              key: const ValueKey<String>('home-card-stack-sheet'),
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF0E1016)
+                    : scheme.surface,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(28),
                 ),
-              ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(height: 10),
-                Container(
-                  width: 38,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: scheme.onSurface.withValues(alpha: 0.22),
-                    borderRadius: BorderRadius.circular(999),
+                border: Border(
+                  top: BorderSide(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.12)
+                        : Colors.black.withValues(alpha: 0.08),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 14, 10),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.layers_rounded,
-                        size: 20,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          uwuLabel(
-                            'Összes kártya (${widget.items.length})',
-                            enabled: uwuOn,
-                          ),
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: scheme.onSurface.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 14, 10),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.layers_rounded,
+                          size: 20,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            uwuLabel(
+                              'Összes kártya (${widget.items.length})',
+                              enabled: uwuOn,
+                            ),
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ),
-                      IconButton(
-                        onPressed: () => Navigator.of(sheetCtx).pop(),
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                        tooltip: uwuLabel('Bezárás', enabled: uwuOn),
-                      ),
-                    ],
-                  ),
-                ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (int i = 0; i < widget.items.length; i++) ...[
-                          if (i > 0) const SizedBox(height: 12),
-                          widget.items[i].card,
-                        ],
+                        IconButton(
+                          onPressed: () => Navigator.of(sheetCtx).pop(),
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          tooltip: uwuLabel('Bezárás', enabled: uwuOn),
+                        ),
                       ],
                     ),
                   ),
-                ),
-              ],
+                  Flexible(
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (int i = 0; i < widget.items.length; i++) ...[
+                            if (i > 0) const SizedBox(height: 12),
+                            widget.items[i].card,
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         );
       },
-    );
+    ).whenComplete(TintaLiquidGlassManager.popModalOverlay);
   }
 
   @override

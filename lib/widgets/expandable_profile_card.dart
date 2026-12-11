@@ -278,6 +278,8 @@ Future<void> showStreamlinedProfileSheet({
   required UserProfilePrefs prefs,
   required ValueChanged<UserProfilePrefs> onPrefsChanged,
   required VoidCallback onOpenFullSettings,
+  VoidCallback? onOpenMessages,
+  int unreadMessagesCount = 0,
 }) {
   HapticFeedback.lightImpact();
 
@@ -306,6 +308,14 @@ Future<void> showStreamlinedProfileSheet({
           Navigator.of(sheetContext).pop();
           onOpenFullSettings();
         },
+        onOpenMessages: onOpenMessages == null
+            ? null
+            : () {
+                FocusManager.instance.primaryFocus?.unfocus();
+                Navigator.of(sheetContext).pop();
+                onOpenMessages();
+              },
+        unreadMessagesCount: unreadMessagesCount,
       );
     },
   );
@@ -320,6 +330,8 @@ class _StreamlinedProfileModalSheet extends StatefulWidget {
   final UserProfilePrefs initialPrefs;
   final ValueChanged<UserProfilePrefs> onPrefsChanged;
   final VoidCallback onOpenFullSettings;
+  final VoidCallback? onOpenMessages;
+  final int unreadMessagesCount;
 
   const _StreamlinedProfileModalSheet({
     required this.student,
@@ -330,6 +342,8 @@ class _StreamlinedProfileModalSheet extends StatefulWidget {
     required this.initialPrefs,
     required this.onPrefsChanged,
     required this.onOpenFullSettings,
+    this.onOpenMessages,
+    this.unreadMessagesCount = 0,
   });
 
   @override
@@ -1390,6 +1404,17 @@ class _StreamlinedProfileModalSheetState
                 ),
                 const SizedBox(height: 10),
               ],
+              if (widget.onOpenMessages != null) ...[
+                _buildMessagesTile(
+                  context: context,
+                  theme: theme,
+                  scheme: scheme,
+                  activePrefs: activePrefs,
+                  menuTileBg: menuTileBg,
+                  menuTileBorder: menuTileBorder,
+                ),
+                const SizedBox(height: 10),
+              ],
               _buildSchoolYearTile(
                 context: context,
                 theme: theme,
@@ -1466,6 +1491,104 @@ class _StreamlinedProfileModalSheetState
         ),
       ),
     ),
+    );
+  }
+
+  Widget _buildMessagesTile({
+    required BuildContext context,
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required UserProfilePrefs activePrefs,
+    required Color menuTileBg,
+    required Color menuTileBorder,
+  }) {
+    final unread = widget.unreadMessagesCount;
+    final uwuOn = activePrefs.uwuModeEnabled;
+    final subtitle = unread > 0
+        ? '$unread olvasatlan üzenet'
+        : 'Beérkezett és elküldött üzenetek';
+    return TactileBounce(
+      key: const ValueKey<String>('profile-messages-tile'),
+      pressedScale: 0.98,
+      onTap: () {
+        HapticFeedback.lightImpact();
+        widget.onOpenMessages?.call();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: menuTileBg,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: menuTileBorder, width: 1),
+        ),
+        child: Row(
+          children: [
+            _buildMenuIconBubble(
+              context: context,
+              icon: unread > 0
+                  ? Icons.mark_email_unread_rounded
+                  : Icons.mail_outline_rounded,
+              tint: scheme.primary,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    uwu('Üzenetek', enabled: uwuOn),
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  Text(
+                    uwuLabel(subtitle, enabled: uwuOn),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: unread > 0
+                          ? scheme.primary
+                          : scheme.onSurface.withValues(alpha: 0.65),
+                      fontWeight: unread > 0 ? FontWeight.w700 : null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (unread > 0) ...[
+              const SizedBox(width: 8),
+              Container(
+                key: const ValueKey<String>('profile-messages-unread-badge'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                constraints: const BoxConstraints(minWidth: 24),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF5252),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  unread > 99 ? '99+' : '$unread',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                    height: 1.1,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(width: 4),
+            Icon(
+              Icons.chevron_right_rounded,
+              color: scheme.onSurface.withValues(alpha: 0.55),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

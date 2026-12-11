@@ -34,6 +34,108 @@ enum HorizontalSwipeTarget {
   }
 }
 
+/// Customizable bottom navigation bar destinations.
+enum BottomNavDestination {
+  home(
+    id: 'home',
+    label: 'Főoldal',
+    description: 'Áttekintés, közelgő órák és napi hírfolyam',
+    icon: Icons.home_outlined,
+    selectedIcon: Icons.home_rounded,
+  ),
+  grades(
+    id: 'grades',
+    label: 'Jegyek',
+    description: 'Tantárgyi átlagok és érdemjegyek',
+    icon: Icons.star_outline_rounded,
+    selectedIcon: Icons.star_rounded,
+  ),
+  timetable(
+    id: 'timetable',
+    label: 'Órarend',
+    description: 'Napi és heti órarend nézet',
+    icon: Icons.calendar_month_outlined,
+    selectedIcon: Icons.calendar_month_rounded,
+  ),
+  absences(
+    id: 'absences',
+    label: 'Hiányzások',
+    description: 'Mulasztott órák és késések összesítése',
+    icon: Icons.timer_outlined,
+    selectedIcon: Icons.timer_rounded,
+  ),
+  messages(
+    id: 'messages',
+    label: 'Üzenetek',
+    description: 'KRÉTA beérkezett és elküldött üzenetek',
+    icon: Icons.mail_outline_rounded,
+    selectedIcon: Icons.mail_rounded,
+  ),
+  homeworks(
+    id: 'homeworks',
+    label: 'Házik',
+    description: 'Aktív és elvégzett házi feladatok',
+    icon: Icons.menu_book_outlined,
+    selectedIcon: Icons.menu_book_rounded,
+  ),
+  scholarship(
+    id: 'scholarship',
+    label: 'Ösztöndíj',
+    description: 'Szakképzési ösztöndíj és átlag kalkulátor',
+    icon: Icons.account_balance_wallet_outlined,
+    selectedIcon: Icons.account_balance_wallet_rounded,
+  );
+
+  static const int minTabs = 2;
+  static const int maxTabs = 5;
+  static const List<BottomNavDestination> defaultTabs = <BottomNavDestination>[
+    BottomNavDestination.home,
+    BottomNavDestination.grades,
+    BottomNavDestination.timetable,
+    BottomNavDestination.absences,
+  ];
+
+  final String id;
+  final String label;
+  final String description;
+  final IconData icon;
+  final IconData selectedIcon;
+
+  const BottomNavDestination({
+    required this.id,
+    required this.label,
+    required this.description,
+    required this.icon,
+    required this.selectedIcon,
+  });
+
+  static BottomNavDestination? fromId(String? raw) {
+    final norm = raw?.trim();
+    if (norm == null || norm.isEmpty) return null;
+    for (final d in values) {
+      if (d.id == norm || d.name == norm) return d;
+    }
+    return null;
+  }
+
+  static List<BottomNavDestination> sanitize(
+    Iterable<BottomNavDestination> raw,
+  ) {
+    final seen = <BottomNavDestination>{};
+    final out = <BottomNavDestination>[];
+    for (final d in raw) {
+      if (seen.add(d)) {
+        out.add(d);
+        if (out.length >= maxTabs) break;
+      }
+    }
+    if (out.length < minTabs) {
+      return List<BottomNavDestination>.from(defaultTabs);
+    }
+    return out;
+  }
+}
+
 /// Physical-optics Liquid Glass rendering & spring physics presets selectable
 /// in Developer Options (`Fejlesztői beállítások`).
 enum LiquidGlassMode {
@@ -1106,6 +1208,31 @@ class UserProfilePrefs {
 
   UserProfilePrefs withHorizontalSwipeTarget(HorizontalSwipeTarget target) =>
       withExtra('horizontalSwipeTarget', target.key);
+
+  /// Active bottom navigation bar destinations (min 2, max 5, ordered).
+  List<BottomNavDestination> get bottomNavDestinations {
+    final raw = extras['bottomNavDestinations'];
+    if (raw is List) {
+      final parsed = raw
+          .map((e) => BottomNavDestination.fromId(e?.toString()))
+          .whereType<BottomNavDestination>()
+          .toList(growable: false);
+      if (parsed.length >= BottomNavDestination.minTabs) {
+        return BottomNavDestination.sanitize(parsed);
+      }
+    }
+    return BottomNavDestination.defaultTabs;
+  }
+
+  UserProfilePrefs withBottomNavDestinations(
+    List<BottomNavDestination> destinations,
+  ) {
+    final sanitized = BottomNavDestination.sanitize(destinations);
+    return withExtra(
+      'bottomNavDestinations',
+      sanitized.map((d) => d.id).toList(growable: false),
+    );
+  }
 
   /// Grades: whether the vocational Scholarship Calculator (`Ösztöndíj kalkulátor`)
   /// is enabled. When disabled, replaced with a clean overall average & grade
@@ -3110,6 +3237,9 @@ class TokenStorageService {
     } catch (_) {}
   }
 
+  static const String sharedPrefsBottomNavKey =
+      'tinta_bottom_nav_destinations_v1';
+
   /// Persists [prefs] immediately into [SharedPreferences] so UI rebuilds and
   /// restarts see updates synchronously without awaiting slow secure-storage I/O.
   static Future<void> saveProfilePrefsToSharedPrefs(
@@ -3119,6 +3249,10 @@ class TokenStorageService {
       final sp = await _safeSharedPrefs();
       if (sp == null) return;
       await sp.setBool(sharedPrefsMommyUnlockedKey, prefs.mommyModeUnlocked);
+      await sp.setStringList(
+        sharedPrefsBottomNavKey,
+        prefs.bottomNavDestinations.map((d) => d.id).toList(growable: false),
+      );
       await sp.setString(sharedPrefsProfileKey, jsonEncode(prefs.toJson()));
     } catch (_) {
       // Ignore in headless unit tests where platform channels are unmocked.
@@ -3141,6 +3275,18 @@ class TokenStorageService {
         loaded = UserProfilePrefs.fromJson(Map<String, dynamic>.from(decoded));
       }
       if (loaded == null) return null;
+      if (loaded.extras['bottomNavDestinations'] == null) {
+        final navIds = sp.getStringList(sharedPrefsBottomNavKey);
+        if (navIds != null && navIds.isNotEmpty) {
+          final parsedNav = navIds
+              .map(BottomNavDestination.fromId)
+              .whereType<BottomNavDestination>()
+              .toList(growable: false);
+          if (parsedNav.length >= BottomNavDestination.minTabs) {
+            loaded = loaded.withBottomNavDestinations(parsedNav);
+          }
+        }
+      }
       if (!unlockedFlag &&
           (loaded.mommyModeUnlocked ||
               loaded.extras['devMommyModeEnabled'] == true)) {

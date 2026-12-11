@@ -135,12 +135,6 @@ class _FloatingSheetScrollBehavior extends ScrollBehavior {
   }
 }
 
-/// Custom transparent [PageRoute] for all floating detail sheets.
-///
-/// Extends [PageRoute] (rather than [PopupRoute]) so Flutter's [HeroController]
-/// runs smooth boomerang badge Hero transitions between list cards and the
-/// floating popup header, paired with spring/impulse entry, boomerang reverse,
-/// and interactive swipe-down-to-dismiss velocity physics.
 class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   final WidgetBuilder builder;
   final Color _barrierColor;
@@ -149,6 +143,9 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   final bool _useSafeArea;
   final bool enableDrag;
   double _dismissVelocityPxPerSec = 0.0;
+  bool _modalOverlayPushed = false;
+  bool _modalTransitionActive = false;
+  Animation<double>? _trackedAnimation;
 
   FloatingGlassSheetRoute({
     required this.builder,
@@ -183,6 +180,51 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
 
   @override
   Duration get reverseTransitionDuration => const Duration(milliseconds: 280);
+
+  void _setTransitionActive(bool active) {
+    if (_modalTransitionActive == active) return;
+    _modalTransitionActive = active;
+    if (active) {
+      TintaLiquidGlassManager.beginModalTransition();
+    } else {
+      TintaLiquidGlassManager.endModalTransition();
+    }
+  }
+
+  void _onAnimationStatusChanged(AnimationStatus status) {
+    _setTransitionActive(
+      status == AnimationStatus.forward || status == AnimationStatus.reverse,
+    );
+  }
+
+  void _attachAnimationListener(Animation<double> animation) {
+    if (identical(_trackedAnimation, animation)) return;
+    _trackedAnimation?.removeStatusListener(_onAnimationStatusChanged);
+    _trackedAnimation = animation;
+    animation.addStatusListener(_onAnimationStatusChanged);
+    _onAnimationStatusChanged(animation.status);
+  }
+
+  @override
+  void install() {
+    super.install();
+    if (!_modalOverlayPushed) {
+      _modalOverlayPushed = true;
+      TintaLiquidGlassManager.pushModalOverlay();
+    }
+  }
+
+  @override
+  void dispose() {
+    _trackedAnimation?.removeStatusListener(_onAnimationStatusChanged);
+    _trackedAnimation = null;
+    _setTransitionActive(false);
+    if (_modalOverlayPushed) {
+      _modalOverlayPushed = false;
+      TintaLiquidGlassManager.popModalOverlay();
+    }
+    super.dispose();
+  }
 
   @override
   Widget buildPage(
@@ -240,6 +282,8 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    _attachAnimationListener(animation);
+
     final isReverse = animation.status == AnimationStatus.reverse;
     final isVelocityFling = isReverse && _dismissVelocityPxPerSec > 450.0;
     final curved = CurvedAnimation(
@@ -272,9 +316,11 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
       child: ScaleTransition(
         scale: scaleAnimation,
         alignment: Alignment.bottomCenter,
-        child: Material(
-          type: MaterialType.transparency,
-          child: child,
+        child: RepaintBoundary(
+          child: Material(
+            type: MaterialType.transparency,
+            child: child,
+          ),
         ),
       ),
     );
@@ -303,6 +349,11 @@ class _FloatingSheetDragDismissWrapperState
   static const double _deliberateTopDismissOverscrollPx = 36.0;
 
   late final AnimationController _springBackCtrl;
+  final ValueNotifier<({double visualOffset, double topOver, double bottomOver})>
+      _dragVisualNotifier = ValueNotifier<
+          ({double visualOffset, double topOver, double bottomOver})>(
+    (visualOffset: 0.0, topOver: 0.0, bottomOver: 0.0),
+  );
   double _rawDragOffset = 0.0;
   double _visualOffset = 0.0;
   double _topScrollOverscrollPx = 0.0;
@@ -316,25 +367,39 @@ class _FloatingSheetDragDismissWrapperState
   int? _trackingPointer;
   VelocityTracker? _velocityTracker;
 
+  void _publishDragVisualState() {
+    final cur = _dragVisualNotifier.value;
+    if ((cur.visualOffset - _visualOffset).abs() > 0.01 ||
+        (cur.topOver - _topScrollOverscrollPx).abs() > 0.01 ||
+        (cur.bottomOver - _bottomScrollOverscrollPx).abs() > 0.01 ||
+        (_visualOffset == 0.0 && cur.visualOffset != 0.0) ||
+        (_topScrollOverscrollPx == 0.0 && cur.topOver != 0.0) ||
+        (_bottomScrollOverscrollPx == 0.0 && cur.bottomOver != 0.0)) {
+      _dragVisualNotifier.value = (
+        visualOffset: _visualOffset,
+        topOver: _topScrollOverscrollPx,
+        bottomOver: _bottomScrollOverscrollPx,
+      );
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _springBackCtrl = AnimationController.unbounded(vsync: this)
       ..addListener(() {
         if (mounted) {
-          setState(() {
-            _visualOffset = _springBackCtrl.value.clamp(-36.0, 620.0);
-          });
+          _visualOffset = _springBackCtrl.value.clamp(-36.0, 620.0);
+          _publishDragVisualState();
         }
       })
       ..addStatusListener((status) {
         if (status == AnimationStatus.completed ||
             status == AnimationStatus.dismissed) {
           if (mounted && _visualOffset.abs() < 0.15) {
-            setState(() {
-              _visualOffset = 0.0;
-              _rawDragOffset = 0.0;
-            });
+            _visualOffset = 0.0;
+            _rawDragOffset = 0.0;
+            _publishDragVisualState();
           }
         }
       });
@@ -343,6 +408,7 @@ class _FloatingSheetDragDismissWrapperState
   @override
   void dispose() {
     _springBackCtrl.dispose();
+    _dragVisualNotifier.dispose();
     super.dispose();
   }
 
@@ -370,7 +436,8 @@ class _FloatingSheetDragDismissWrapperState
         : computeSheetUpwardRubberBand(_rawDragOffset);
     if ((nextVisual - _visualOffset).abs() > 0.05 ||
         (_rawDragOffset == 0.0 && _visualOffset != 0.0)) {
-      setState(() => _visualOffset = _rawDragOffset == 0.0 ? 0.0 : nextVisual);
+      _visualOffset = _rawDragOffset == 0.0 ? 0.0 : nextVisual;
+      _publishDragVisualState();
     }
     if (_scrollDragActive && _rawDragOffset == 0.0) {
       _scrollDragActive = false;
@@ -400,14 +467,9 @@ class _FloatingSheetDragDismissWrapperState
           (velocityY / 1000.0).clamp(-3.0, 3.0),
         ),
       );
-    } else if (_visualOffset != 0.0 ||
-        _topScrollOverscrollPx != 0.0 ||
-        _bottomScrollOverscrollPx != 0.0) {
-      setState(() {
-        _visualOffset = 0.0;
-        _topScrollOverscrollPx = 0.0;
-        _bottomScrollOverscrollPx = 0.0;
-      });
+    } else {
+      _visualOffset = 0.0;
+      _publishDragVisualState();
     }
   }
 
@@ -570,10 +632,9 @@ class _FloatingSheetDragDismissWrapperState
             (bottomOver - _bottomScrollOverscrollPx).abs() > 0.4 ||
             (topOver == 0.0 && _topScrollOverscrollPx != 0.0) ||
             (bottomOver == 0.0 && _bottomScrollOverscrollPx != 0.0)) {
-          setState(() {
-            _topScrollOverscrollPx = topOver;
-            _bottomScrollOverscrollPx = bottomOver;
-          });
+          _topScrollOverscrollPx = topOver;
+          _bottomScrollOverscrollPx = bottomOver;
+          _publishDragVisualState();
         }
 
         // Bottom overscroll subtle upward rubber-band stretch
@@ -627,10 +688,9 @@ class _FloatingSheetDragDismissWrapperState
       _scrollStartedAtTop = false;
       _scrollableDismissUnlocked = false;
       if (_topScrollOverscrollPx != 0.0 || _bottomScrollOverscrollPx != 0.0) {
-        setState(() {
-          _topScrollOverscrollPx = 0.0;
-          _bottomScrollOverscrollPx = 0.0;
-        });
+        _topScrollOverscrollPx = 0.0;
+        _bottomScrollOverscrollPx = 0.0;
+        _publishDragVisualState();
       }
       if (hadActive && !_gestureDetectorOwnsDrag) {
         if (canDismiss) {
@@ -648,55 +708,65 @@ class _FloatingSheetDragDismissWrapperState
 
   @override
   Widget build(BuildContext context) {
-    final effectiveOffset = _visualOffset.abs() < 0.01 ? 0.0 : _visualOffset;
-    final double translateY;
-    final double scaleX;
-    final double scaleY;
-    final Alignment stretchAlignment;
+    final Widget scrollChild = ScrollConfiguration(
+      behavior: const _FloatingSheetScrollBehavior(),
+      child: widget.child,
+    );
 
-    if (effectiveOffset > 0.0) {
-      translateY = effectiveOffset;
-      final uniformScale =
-          (1.0 - (effectiveOffset / 1800.0)).clamp(0.92, 1.0);
-      scaleX = uniformScale;
-      scaleY = uniformScale;
-      stretchAlignment = Alignment.bottomCenter;
-    } else if (effectiveOffset < 0.0) {
-      translateY = effectiveOffset * 0.45;
-      scaleX = 1.0;
-      scaleY = computeSheetUpwardStretchScale(effectiveOffset);
-      stretchAlignment = Alignment.bottomCenter;
-    } else if (_topScrollOverscrollPx > 0.5) {
-      final clamped = _topScrollOverscrollPx.clamp(0.0, 140.0);
-      translateY = clamped * 0.14;
-      scaleX = 1.0;
-      scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
-      stretchAlignment = Alignment.topCenter;
-    } else if (_bottomScrollOverscrollPx > 0.5) {
-      final clamped = _bottomScrollOverscrollPx.clamp(0.0, 140.0);
-      translateY = -clamped * 0.14;
-      scaleX = 1.0;
-      scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
-      stretchAlignment = Alignment.bottomCenter;
-    } else {
-      translateY = 0.0;
-      scaleX = 1.0;
-      scaleY = 1.0;
-      stretchAlignment = Alignment.bottomCenter;
-    }
+    final Widget content = ValueListenableBuilder<
+        ({double visualOffset, double topOver, double bottomOver})>(
+      valueListenable: _dragVisualNotifier,
+      child: scrollChild,
+      builder: (context, dragState, innerScrollChild) {
+        final effectiveOffset =
+            dragState.visualOffset.abs() < 0.01 ? 0.0 : dragState.visualOffset;
+        final double translateY;
+        final double scaleX;
+        final double scaleY;
+        final Alignment stretchAlignment;
 
-    // Keep Transform nodes unconditionally mounted in the tree so transitioning
-    // between 0 and non-zero drag offsets never unmounts/resets inner Scrollables.
-    final Widget content = Transform.translate(
-      offset: Offset(0, translateY),
-      child: Transform(
-        alignment: stretchAlignment,
-        transform: Matrix4.diagonal3Values(scaleX, scaleY, 1.0),
-        child: ScrollConfiguration(
-          behavior: const _FloatingSheetScrollBehavior(),
-          child: widget.child,
-        ),
-      ),
+        if (effectiveOffset > 0.0) {
+          translateY = effectiveOffset;
+          final uniformScale =
+              (1.0 - (effectiveOffset / 1800.0)).clamp(0.92, 1.0);
+          scaleX = uniformScale;
+          scaleY = uniformScale;
+          stretchAlignment = Alignment.bottomCenter;
+        } else if (effectiveOffset < 0.0) {
+          translateY = effectiveOffset * 0.45;
+          scaleX = 1.0;
+          scaleY = computeSheetUpwardStretchScale(effectiveOffset);
+          stretchAlignment = Alignment.bottomCenter;
+        } else if (dragState.topOver > 0.5) {
+          final clamped = dragState.topOver.clamp(0.0, 140.0);
+          translateY = clamped * 0.14;
+          scaleX = 1.0;
+          scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
+          stretchAlignment = Alignment.topCenter;
+        } else if (dragState.bottomOver > 0.5) {
+          final clamped = dragState.bottomOver.clamp(0.0, 140.0);
+          translateY = -clamped * 0.14;
+          scaleX = 1.0;
+          scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
+          stretchAlignment = Alignment.bottomCenter;
+        } else {
+          translateY = 0.0;
+          scaleX = 1.0;
+          scaleY = 1.0;
+          stretchAlignment = Alignment.bottomCenter;
+        }
+
+        // Keep Transform nodes unconditionally mounted in the tree so
+        // transitioning between 0 and non-zero drag offsets never resets state.
+        return Transform.translate(
+          offset: Offset(0, translateY),
+          child: Transform(
+            alignment: stretchAlignment,
+            transform: Matrix4.diagonal3Values(scaleX, scaleY, 1.0),
+            child: innerScrollChild,
+          ),
+        );
+      },
     );
 
     return Listener(
@@ -737,13 +807,7 @@ Future<T?> showFloatingGlassSheet<T>({
       builder: builder,
       barrierDismissible: barrierDismissible,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: barrierColor ??
-          resolveSoftBlurBarrierColor(
-            context,
-            prefs: prefs,
-            solidDarkAlpha: 0.54,
-            solidLightAlpha: 0.42,
-          ),
+      barrierColor: barrierColor ?? Colors.black54,
       useSafeArea: useSafeArea,
       enableDrag: enableDrag,
     ),
@@ -823,6 +887,7 @@ class FrostedBottomSheetSurface extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final bool showDragHandle;
   final bool includeSafeAreaBottom;
+  final bool useStaticSurface;
 
   const FrostedBottomSheetSurface({
     super.key,
@@ -833,6 +898,7 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     this.padding,
     this.showDragHandle = true,
     this.includeSafeAreaBottom = true,
+    this.useStaticSurface = false,
   });
 
   @override
@@ -845,35 +911,37 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final radius = BorderRadius.circular(topRadius);
 
-    final inner = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (showDragHandle) ...[
-          const SizedBox(height: 10),
-          Center(
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: scheme.onSurface.withValues(alpha: 0.22),
-                borderRadius: BorderRadius.circular(999),
+    final inner = RepaintBoundary(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showDragHandle) ...[
+            const SizedBox(height: 10),
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: scheme.onSurface.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(999),
+                ),
               ),
             ),
+            const SizedBox(height: 8),
+          ],
+          Flexible(
+            fit: FlexFit.loose,
+            child: child,
           ),
-          const SizedBox(height: 8),
         ],
-        Flexible(
-          fit: FlexFit.loose,
-          child: child,
-        ),
-      ],
+      ),
     );
 
     final Widget card;
     if (!liquidGlass) {
       final fill = isDark ? scheme.surfaceContainerHigh : Colors.white;
-      final solidMaterial = Material(
+      card = Material(
         color: fill,
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
@@ -884,7 +952,7 @@ class FrostedBottomSheetSurface extends StatelessWidget {
             borderRadius: radius,
             border: Border.all(
               color: isDark
-                  ? scheme.outlineVariant.withValues(alpha: 0.28)
+                  ? scheme.outlineVariant
                   : Colors.black.withValues(alpha: 0.07),
               width: 1.0,
             ),
@@ -892,21 +960,6 @@ class FrostedBottomSheetSurface extends StatelessWidget {
           child: inner,
         ),
       );
-      card = !isDark
-          ? DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.08),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: solidMaterial,
-            )
-          : solidMaterial;
     } else if (isIOSPlatform) {
       card = Stack(
         fit: StackFit.passthrough,
@@ -982,119 +1035,33 @@ class FrostedBottomSheetSurface extends StatelessWidget {
           ),
         ],
       );
-    } else if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
-      final shaderTint = isDark
-          ? Colors.white.withValues(alpha: 0.06)
-          : Colors.white.withValues(alpha: 0.22);
-      // Keep the GlassContainer as a background sibling of `inner` (never wrapping
-      // inner glass controls directly) and NEVER wrap in Opacity/FadeTransition/ClipRRect.
-      card = Stack(
-        fit: StackFit.passthrough,
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: ValueListenableBuilder<int>(
-                valueListenable: TintaLiquidGlassManager.revision,
-                builder: (context, _, __) {
-                  return lgw.GlassContainer(
-                    key: const ValueKey<String>('real-glass-sheet-surface'),
-                    useOwnLayer: true,
-                    quality: RealLiquidGlassTheme.resolveQuality(),
-                    shape: lgw.LiquidRoundedSuperellipse(
-                      borderRadius: topRadius,
-                    ),
-                    settings: RealLiquidGlassTheme.trackSettings(
-                      brightness: theme.brightness,
-                      tintColor: shaderTint,
-                      blurOverride: (blurSigma * 0.08).clamp(0.5, 1.0),
-                    ),
-                    child: const SizedBox.expand(),
-                  );
-                },
-              ),
-            ),
-          ),
-          Material(
-            type: MaterialType.transparency,
-            child: Padding(
-              padding: padding ?? EdgeInsets.zero,
-              child: inner,
-            ),
-          ),
-        ],
-      );
     } else {
-      final translucentFill = isDark
-          ? (scheme.surface == Colors.black
-              ? const Color(0xFF141820).withValues(alpha: 0.74)
-              : scheme.surface.withValues(alpha: 0.74))
-          : Colors.white.withValues(alpha: 0.82);
-
-      final glassCard = Stack(
-        fit: StackFit.passthrough,
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: ClipRRect(
-                borderRadius: radius,
-                child: RepaintBoundary(
-                  child: OpticalBackdropGlass(
-                    blurSigma: blurSigma,
-                    zoomFactor: 1.028,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: translucentFill,
-                            borderRadius: radius,
-                            border: Border.all(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.16)
-                                  : Colors.black.withValues(alpha: 0.08),
-                              width: 1.0,
-                            ),
-                          ),
-                        ),
-                        OpticalGlassSpecularRim(
-                          borderRadius: radius,
-                          isDark: isDark,
-                          intensity: 0.78,
-                          accentTint: scheme.primary,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+      // Non-iOS modal sheets skip live BackdropFilter / fragment shaders and
+      // heavy BoxShadows so opening, scrolling, and dismissing modals stay
+      // locked at 120fps on Android.
+      final modalFill = isDark
+          ? const Color(0xFF111413).withValues(alpha: 0.96)
+          : Colors.white.withValues(alpha: 0.98);
+      final modalBorder = isDark
+          ? const Color(0xFF1E2321)
+          : Colors.black.withValues(alpha: 0.08);
+      card = Material(
+        color: modalFill,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: modalFill,
+            borderRadius: radius,
+            border: Border.all(
+              color: modalBorder,
+              width: 1.0,
             ),
           ),
-          Material(
-            type: MaterialType.transparency,
-            child: Padding(
-              padding: padding ?? EdgeInsets.zero,
-              child: inner,
-            ),
-          ),
-        ],
+          child: inner,
+        ),
       );
-      card = !isDark
-          ? DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.08),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: glassCard,
-            )
-          : glassCard;
     }
 
     final Widget result = includeSafeAreaBottom

@@ -9,6 +9,7 @@ import 'package:kreta_api/kreta_api.dart';
 
 import '../services/token_storage_service.dart';
 import '../utils/uwu_helper.dart';
+import 'tinta_liquid_glass.dart';
 
 /// Sanitizes nullable KRÉTA strings, collapsing `null`, whitespace, and
 /// literal `"null"` / `"undefined"` tokens to an empty string.
@@ -353,7 +354,8 @@ class _LiveCountdownProgressScopeState
   double _refillFrom = 0.0;
 
   bool get _isAppForeground =>
-      _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
+      (_lifecycleState == null || _lifecycleState == AppLifecycleState.resumed) &&
+      TintaLiquidGlassManager.isAppForeground;
 
   int get _totalMs => widget.endTime
       .difference(widget.startTime)
@@ -371,6 +373,9 @@ class _LiveCountdownProgressScopeState
     super.initState();
     _lifecycleState = WidgetsBinding.instance.lifecycleState;
     WidgetsBinding.instance.addObserver(this);
+    TintaLiquidGlassManager.appForeground.addListener(
+      _onAppForegroundChanged,
+    );
     final remMs = widget.endTime.difference(_sampleNow()).inMilliseconds;
     _lastNormalFraction = (remMs / _totalMs).clamp(0.0, 1.0);
     if (remMs <= 60000) {
@@ -403,6 +408,21 @@ class _LiveCountdownProgressScopeState
       _refillCtrl.value = 1.0;
     }
     _syncTimingState(allowRefillTrigger: !windowChanged, checkTickerMode: true);
+  }
+
+  void _onAppForegroundChanged() {
+    if (!mounted) return;
+    if (!_isAppForeground) {
+      _boundaryTimer?.cancel();
+      _boundaryTimer = null;
+      _stopFinalMinuteTicker();
+      if (_refillCtrl.isAnimating) {
+        _refillCtrl.stop(canceled: false);
+      }
+      return;
+    }
+    _syncTimingState(allowRefillTrigger: false, checkTickerMode: true);
+    _frameTick.value++;
   }
 
   @override
@@ -502,6 +522,9 @@ class _LiveCountdownProgressScopeState
 
   @override
   void dispose() {
+    TintaLiquidGlassManager.appForeground.removeListener(
+      _onAppForegroundChanged,
+    );
     WidgetsBinding.instance.removeObserver(this);
     _boundaryTimer?.cancel();
     _finalMinuteTicker?.dispose();

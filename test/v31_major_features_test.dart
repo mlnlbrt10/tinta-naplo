@@ -1103,7 +1103,7 @@ void main() {
         );
         expect(scrollViewFinder, findsOneWidget);
 
-        final scrollView = tester.widget<SingleChildScrollView>(scrollViewFinder);
+        final scrollView = tester.widget<ListView>(scrollViewFinder);
         final ctrl = scrollView.controller!;
         expect(ctrl.offset, 0.0);
         expect(ctrl.position.maxScrollExtent, greaterThan(120.0));
@@ -2040,7 +2040,17 @@ void main() {
         final gradeTab1 = find.byKey(
           const ValueKey<String>('notification-grade-tab-1'),
         );
+        await tester.ensureVisible(
+          find
+              .ancestor(
+                of: gradeTab1,
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
         await tester.ensureVisible(gradeTab1);
+        await tester.pumpAndSettle();
         await tester.tap(gradeTab1);
         await tester.pumpAndSettle();
         final presetBadBoy = find.byKey(
@@ -2051,6 +2061,15 @@ void main() {
           160,
           scrollable: verticalScroll,
         );
+        await tester.ensureVisible(
+          find
+              .ancestor(
+                of: presetBadBoy,
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
         await tester.ensureVisible(presetBadBoy);
         await tester.pumpAndSettle();
         await tester.tap(presetBadBoy);
