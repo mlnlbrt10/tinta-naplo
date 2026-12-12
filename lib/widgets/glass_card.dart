@@ -4,7 +4,7 @@ import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
-import 'christmas_snow_overlay.dart' show SnowAccumulatingCard;
+import 'christmas_snow_overlay.dart';
 import 'tinta_liquid_glass.dart';
 
 /// Backwards-compatible alias for [SoftGlassCard].
@@ -241,8 +241,9 @@ class LiquidGlassSurface extends StatelessWidget {
 
       final Widget glassContent;
       final useNativeIos = NativeIosLiquidGlassSurface.shouldUseNativeView;
-      final useRealShaderSurface =
-          isDockStyle && TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
+      final useRealShaderSurface = !isIOSPlatform &&
+          (isDockStyle || effectiveRadius.topLeft.x >= 18.0) &&
+          TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
       if (isIOSPlatform) {
         final accentTint = glassTintColor ?? scheme.primary;
         if (useNativeIos) {
@@ -344,29 +345,41 @@ class LiquidGlassSurface extends StatelessWidget {
             ),
           ],
         );
-      } else if (isDockStyle) {
-        // Only top-level floating bottom navigation chrome uses live BackdropFilter
-        // blur on Android/non-iOS, locked with a stable RepaintBoundary so tab
-        // switches never flicker or drop the nav bar blur.
+      } else {
+        // Keep the optical backdrop blur clipped inside the rounded capsule
+        // while allowing child liquid bubbles or popovers to render cleanly.
         glassContent = Stack(
           clipBehavior: Clip.none,
           children: [
             Positioned.fill(
               child: IgnorePointer(
-                child: ClipRRect(
-                  borderRadius: effectiveRadius,
-                  child: OpticalBackdropGlass(
-                    blurSigma: animatedSigma,
-                    zoomFactor: 1.028,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [animTopTint, animBottomTint],
-                        ),
-                        borderRadius: effectiveRadius,
-                        border: animBorder,
+                child: RepaintBoundary(
+                  child: ClipRRect(
+                    borderRadius: effectiveRadius,
+                    child: OpticalBackdropGlass(
+                      blurSigma: animatedSigma,
+                      zoomFactor: isDockStyle ? 1.036 : 1.024,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [animTopTint, animBottomTint],
+                              ),
+                              borderRadius: effectiveRadius,
+                              border: animBorder,
+                            ),
+                          ),
+                          OpticalGlassSpecularRim(
+                            borderRadius: effectiveRadius,
+                            isDark: isDark,
+                            intensity: t * (isDockStyle ? 0.85 : 0.72),
+                            accentTint: scheme.primary,
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -378,24 +391,6 @@ class LiquidGlassSurface extends StatelessWidget {
               child: innerChild,
             ),
           ],
-        );
-      } else {
-        // Non-dock surfaces avoid secondary BackdropFilter / saveLayer passes
-        // to keep scrolling, modals, and app-exit transitions locked at 120fps.
-        final nonDockFill = glassTintColor ??
-            (isDark
-                ? OledTheme.surfaceDark.withValues(alpha: 0.94)
-                : Colors.white.withValues(alpha: 0.96));
-        glassContent = Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: t >= 0.999
-                ? nonDockFill
-                : nonDockFill.withValues(alpha: nonDockFill.a * t),
-            borderRadius: effectiveRadius,
-            border: animBorder,
-          ),
-          child: innerChild,
         );
       }
 
@@ -496,13 +491,18 @@ Future<T?> showSoftBlurDialog<T>({
   bool useRootNavigator = true,
   required Widget Function(BuildContext dialogContext) builder,
 }) {
-  TintaLiquidGlassManager.pushModalOverlay();
-  return Navigator.of(context, rootNavigator: useRootNavigator)
-      .push<T>(
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
     _SoftBlurDialogRoute<T>(
       barrierDismissible: barrierDismissible,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: barrierColor ?? Colors.black54,
+      barrierColor: barrierColor ??
+          resolveSoftBlurBarrierColor(
+            context,
+            prefs: prefs,
+            solidDarkAlpha: 0.52,
+            solidLightAlpha: 0.34,
+          ),
       transitionDuration: const Duration(milliseconds: 295),
       reverseTransitionDuration: const Duration(milliseconds: 240),
       transitionBuilder: (dialogContext, animation, secondaryAnimation, child) =>
@@ -550,6 +550,14 @@ Future<T?> showSoftBlurDialog<T>({
                     padding: contentPadding,
                     highContrastExpanded: false,
                     contentOpacityAnimation: fadeCurved,
+                    boxShadow: [
+                      BoxShadow(
+                        color:
+                            Colors.black.withValues(alpha: isDark ? 0.34 : 0.14),
+                        blurRadius: 24,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
                     child: builder(dialogContext),
                   ),
                 ),
@@ -559,7 +567,7 @@ Future<T?> showSoftBlurDialog<T>({
         );
       },
     ),
-  ).whenComplete(TintaLiquidGlassManager.popModalOverlay);
+  );
 }
 
 /// High-performance GPU-friendly Liquid Glass card surface using a multi-stop
@@ -577,11 +585,6 @@ class SoftGlassCard extends StatelessWidget {
   final bool isExpanded;
   final bool enableSnowCap;
 
-  /// When `true` (Home day cards), snow gradually accumulates along the top edge
-  /// and can be brushed off with a horizontal drag — but only while Christmas
-  /// mode AND the "Reaktív hóesés a kártyákon" setting are both enabled.
-  final bool reactiveSnow;
-
   const SoftGlassCard({
     super.key,
     required this.prefs,
@@ -593,27 +596,10 @@ class SoftGlassCard extends StatelessWidget {
     this.borderColor,
     this.isExpanded = false,
     this.enableSnowCap = true,
-    this.reactiveSnow = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final card = _buildCard(context);
-    if (!reactiveSnow) return card;
-    final activePrefs =
-        AppProvidersScope.maybeOf(context)?.settings.prefs ?? prefs;
-    if (!activePrefs.christmasModeEnabled ||
-        !activePrefs.christmasReactiveCardSnowEnabled) {
-      return card;
-    }
-    return SnowAccumulatingCard(
-      enabled: true,
-      borderRadius: borderRadius,
-      child: card,
-    );
-  }
-
-  Widget _buildCard(BuildContext context) {
     final activePrefs =
         AppProvidersScope.maybeOf(context)?.settings.prefs ?? prefs;
     final skin = activePrefs.customSkinConfig;
@@ -640,6 +626,8 @@ class SoftGlassCard extends StatelessWidget {
             : (hasStudioOrCustomBackdrop
                 ? contrast.cardBorder
                 : scheme.outlineVariant));
+    final borderSide = border ??
+        Border.all(color: resolvedBorderColor, width: effectiveBorderWidth);
     final Widget themedChild = hasStudioOrCustomBackdrop
         ? DefaultTextStyle.merge(
             style: TextStyle(color: contrast.primaryText),
@@ -654,37 +642,59 @@ class SoftGlassCard extends StatelessWidget {
       child: themedChild,
     );
 
-    final isChristmasDark =
-        activePrefs.christmasModeEnabled &&
-        isDark &&
-        !activePrefs.uwuModeEnabled &&
-        !skin.enabled;
-    final christmasFrostBorder =
-        isChristmasDark ? OledTheme.christmasFrostHairlineDark : null;
+    Widget maybeWrapSnowCap(Widget cardWidget) {
+      if (!enableSnowCap ||
+          !activePrefs.christmasModeEnabled ||
+          activePrefs.minimalistModeEnabled ||
+          SnowAccumulatingCard.isInsideSnowCard(context) ||
+          ChristmasSnowOverlay.maybeControllerOf(context) == null) {
+        return cardWidget;
+      }
+      return SnowAccumulatingCard(
+        enabled: true,
+        borderRadius: effectiveRadius,
+        child: cardWidget,
+      );
+    }
 
     if (!resolveLiquidGlassEnabled(activePrefs)) {
+      final isOledBorderless = OledTheme.isOledBorderlessCardMode(
+            activePrefs,
+            theme.brightness,
+          ) &&
+          !hasStudioOrCustomBackdrop &&
+          !skin.enabled;
       final baseSolid = (skin.enabled && skin.surface != null)
           ? (color ?? skin.surface!).withValues(alpha: skin.cardOpacity ?? 1.0)
           : (hasStudioOrCustomBackdrop
               ? (color ?? contrast.cardFill.withValues(alpha: 0.94))
               : (color ?? scheme.surfaceContainer).withValues(alpha: 1.0));
-      final effectiveFlatBorder = border ??
-          Border.all(
-            color: borderColor ??
-                (skin.enabled && skin.borderColor != null
-                    ? skin.borderColor!
-                    : (christmasFrostBorder ?? resolvedBorderColor)),
-            width: effectiveBorderWidth,
-          );
-      return RepaintBoundary(
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: baseSolid,
-            borderRadius: effectiveRadius,
-            border: effectiveFlatBorder,
+      final effectiveFlatBorder = isOledBorderless
+          ? (border ??
+              (borderColor != null
+                  ? Border.all(color: borderColor!, width: effectiveBorderWidth)
+                  : null))
+          : borderSide;
+      return maybeWrapSnowCap(
+        RepaintBoundary(
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: baseSolid,
+              borderRadius: effectiveRadius,
+              border: effectiveFlatBorder,
+              boxShadow: !isDark
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.04),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: contentChild,
           ),
-          child: contentChild,
         ),
       );
     }
@@ -696,10 +706,9 @@ class SoftGlassCard extends StatelessWidget {
                   ? skin.borderColor!
                   : (hasStudioOrCustomBackdrop
                       ? contrast.cardBorder
-                      : (christmasFrostBorder ??
-                          (isDark
-                              ? OledTheme.borderSubtle
-                              : Colors.black.withValues(alpha: 0.07))))),
+                      : (isDark
+                          ? Colors.white.withValues(alpha: 0.08)
+                          : Colors.black.withValues(alpha: 0.06)))),
           width: effectiveBorderWidth,
         );
 
@@ -709,15 +718,17 @@ class SoftGlassCard extends StatelessWidget {
           : (hasStudioOrCustomBackdrop
               ? (color ?? contrast.cardFill.withValues(alpha: 0.95))
               : (color ?? scheme.surfaceContainerHigh).withValues(alpha: 0.96));
-      return RepaintBoundary(
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: expandedFill,
-            borderRadius: effectiveRadius,
-            border: glassBorder,
+      return maybeWrapSnowCap(
+        RepaintBoundary(
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: expandedFill,
+              borderRadius: effectiveRadius,
+              border: glassBorder,
+            ),
+            child: contentChild,
           ),
-          child: contentChild,
         ),
       );
     }
@@ -728,7 +739,7 @@ class SoftGlassCard extends StatelessWidget {
     final surfaceBase = color ??
         (skin.enabled && skin.surface != null
             ? skin.surface!
-            : (isDark ? OledTheme.surfaceDark : Colors.white));
+            : (isDark ? const Color(0xFF141820) : Colors.white));
     final subtleTintAlpha = isDark
         ? (0.14 + opacityScale * 0.70).clamp(0.14, 0.86)
         : (0.18 + opacityScale * 0.72).clamp(0.18, 0.92);
@@ -748,13 +759,123 @@ class SoftGlassCard extends StatelessWidget {
           )
         : contentChild;
 
+    final Color topHighlightStop;
+    final Color midBodyStop;
+    final Color bottomDepthStop;
+    if (color != null) {
+      topHighlightStop = Color.alphaBlend(
+        Colors.white.withValues(alpha: isDark ? 0.03 : 0.12),
+        color!.withValues(alpha: (color!.a * subtleTintAlpha).clamp(0.16, 0.88)),
+      );
+      midBodyStop = color!.withValues(
+        alpha: (color!.a * subtleTintAlpha * 0.90).clamp(0.14, 0.82),
+      );
+      bottomDepthStop = color!.withValues(
+        alpha: (color!.a * subtleTintAlpha * 0.96).clamp(0.16, 0.86),
+      );
+    } else if (hasStudioOrCustomBackdrop) {
+      if (contrast.isLightBackdrop) {
+        topHighlightStop = Colors.white.withValues(
+          alpha: (0.16 + 0.56 * opacityScale).clamp(0.16, 0.76),
+        );
+        midBodyStop = Colors.white.withValues(
+          alpha: (0.14 + 0.44 * opacityScale).clamp(0.14, 0.64),
+        );
+        bottomDepthStop = const Color(0xFFF1F5F9).withValues(
+          alpha: (0.16 + 0.50 * opacityScale).clamp(0.16, 0.70),
+        );
+      } else {
+        topHighlightStop = const Color(0xFF141923).withValues(
+          alpha: (0.18 + 0.56 * opacityScale).clamp(0.18, 0.76),
+        );
+        midBodyStop = const Color(0xFF10141C).withValues(
+          alpha: (0.20 + 0.58 * opacityScale).clamp(0.20, 0.80),
+        );
+        bottomDepthStop = const Color(0xFF0A0D13).withValues(
+          alpha: (0.24 + 0.62 * opacityScale).clamp(0.24, 0.88),
+        );
+      }
+    } else if (isDark) {
+      topHighlightStop = Color.alphaBlend(
+        Colors.white.withValues(alpha: 0.025),
+        surfaceBase.withValues(
+          alpha: (0.16 + opacityScale * 0.54).clamp(0.16, 0.72),
+        ),
+      );
+      midBodyStop = surfaceBase.withValues(
+        alpha: (0.18 + opacityScale * 0.56).clamp(0.18, 0.76),
+      );
+      bottomDepthStop = const Color(0xFF090C11).withValues(
+        alpha: (0.22 + opacityScale * 0.62).clamp(0.22, 0.86),
+      );
+    } else {
+      topHighlightStop = Colors.white.withValues(
+        alpha: (0.80 + 0.10 * opacityScale).clamp(0.80, 0.90),
+      );
+      midBodyStop = Colors.white.withValues(
+        alpha: (0.76 + 0.12 * opacityScale).clamp(0.76, 0.88),
+      );
+      bottomDepthStop = const Color(0xFFF8FAFC).withValues(
+        alpha: (0.78 + 0.10 * opacityScale).clamp(0.78, 0.88),
+      );
+    }
+
+    final glassCard = ClipRRect(
+      borderRadius: effectiveRadius,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                stops: const [0.0, 0.32, 1.0],
+                colors: [topHighlightStop, midBodyStop, bottomDepthStop],
+              ),
+              borderRadius: effectiveRadius,
+              border: glassBorder,
+            ),
+            child: readabilityProtectedContent,
+          ),
+          Positioned.fill(
+            child: OpticalGlassSpecularRim(
+              borderRadius: effectiveRadius,
+              isDark: isDark,
+              intensity: 0.72,
+              accentTint: scheme.primary,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    Widget wrapLightweightStretch(Widget cardWidget) {
+      // Lightweight LiquidStretch press feedback on scrolling feed/timetable
+      // cards without adding heavy per-card shader BackdropFilter passes (120Hz).
+      if (isIOSPlatform ||
+          isExpanded ||
+          !TintaLiquidGlassManager.isRealGlassActive(activePrefs)) {
+        return cardWidget;
+      }
+      return LiquidStretch(
+        interactionScale: 1.018,
+        stretch: 0.22,
+        resistance: 0.12,
+        child: cardWidget,
+      );
+    }
+
     // When Developer Options' "Real Liquid Glass" is enabled, render dense
-    // scrolling cards with a lightweight translucent surface and subtle 1px
-    // border (zero per-card shaders, BackdropFilter, or BoxShadow passes).
-    if (!isExpanded && TintaLiquidGlassManager.isRealGlassActive(activePrefs)) {
+    // scrolling cards with a lightweight translucent frosted-glass surface and
+    // subtle border highlight (zero BackdropFilter for locked 120fps scrolling).
+    if (!isIOSPlatform &&
+        !isExpanded &&
+        TintaLiquidGlassManager.isRealGlassActive(activePrefs)) {
       final baseTranslucent = isDark
           ? Colors.white.withValues(alpha: 0.065)
-          : Colors.white.withValues(alpha: 0.78);
+          : Colors.white.withValues(alpha: 0.72);
       final translucentFill = color != null
           ? Color.alphaBlend(
               color!.withValues(
@@ -765,67 +886,73 @@ class SoftGlassCard extends StatelessWidget {
           : baseTranslucent;
       final translucentBorder = border ??
           Border.all(
-            color: borderColor ??
-                (christmasFrostBorder ??
-                    (isDark
-                        ? Colors.white.withValues(alpha: 0.12)
-                        : Colors.black.withValues(alpha: 0.08))),
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.12)
+                : Colors.black.withValues(alpha: 0.08),
             width: 1.0,
           );
-      final translucentCard = Container(
-        key: const ValueKey<String>('real-glass-translucent-card'),
-        padding: padding,
-        decoration: BoxDecoration(
-          color: translucentFill,
-          borderRadius: effectiveRadius,
-          border: translucentBorder,
+      final translucentCard = ClipRRect(
+        borderRadius: effectiveRadius,
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Container(
+              key: const ValueKey<String>('real-glass-translucent-card'),
+              padding: padding,
+              decoration: BoxDecoration(
+                color: translucentFill,
+                borderRadius: effectiveRadius,
+                border: translucentBorder,
+              ),
+              child: readabilityProtectedContent,
+            ),
+            Positioned.fill(
+              child: OpticalGlassSpecularRim(
+                borderRadius: effectiveRadius,
+                isDark: isDark,
+                intensity: 0.60,
+                accentTint: scheme.primary,
+              ),
+            ),
+          ],
         ),
-        child: readabilityProtectedContent,
       );
-      return RepaintBoundary(child: translucentCard);
-    }
-
-    final Color resolvedCardFill;
-    if (color != null) {
-      resolvedCardFill = color!.withValues(
-        alpha: (color!.a * subtleTintAlpha).clamp(0.16, 0.92),
-      );
-    } else if (hasStudioOrCustomBackdrop) {
-      resolvedCardFill = contrast.isLightBackdrop
-          ? Colors.white.withValues(
-              alpha: (0.76 + 0.16 * opacityScale).clamp(0.76, 0.92),
-            )
-          : OledTheme.surfaceDark.withValues(
-              alpha: (0.68 + 0.24 * opacityScale).clamp(0.68, 0.92),
-            );
-    } else if (isDark) {
-      resolvedCardFill = surfaceBase.withValues(
-        alpha: (0.76 + opacityScale * 0.22).clamp(0.76, 0.98),
-      );
-    } else {
-      resolvedCardFill = Colors.white.withValues(
-        alpha: (0.86 + 0.12 * opacityScale).clamp(0.86, 0.98),
+      return wrapLightweightStretch(
+        maybeWrapSnowCap(RepaintBoundary(child: translucentCard)),
       );
     }
 
-    return RepaintBoundary(
-      child: Container(
-        padding: padding,
-        decoration: BoxDecoration(
-          color: resolvedCardFill,
-          borderRadius: effectiveRadius,
-          border: glassBorder,
+    if (!isDark) {
+      return wrapLightweightStretch(
+        maybeWrapSnowCap(
+          RepaintBoundary(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: effectiveRadius,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: glassCard,
+            ),
+          ),
         ),
-        child: readabilityProtectedContent,
-      ),
+      );
+    }
+
+    return wrapLightweightStretch(
+      maybeWrapSnowCap(RepaintBoundary(child: glassCard)),
     );
   }
 }
 
 /// Subtle highlighted edge indicator rendered on newly arrived ("first-seen")
 /// grade cards and subject tiles before auto-dismissing once inspected.
-/// Returns [child] directly with zero overlay/layer cost when idle or paused.
-class GradeFirstSeenGlow extends StatefulWidget {
+class GradeFirstSeenGlow extends StatelessWidget {
   final bool isGlowing;
   final Color accentColor;
   final BorderRadius borderRadius;
@@ -840,134 +967,58 @@ class GradeFirstSeenGlow extends StatefulWidget {
   });
 
   @override
-  State<GradeFirstSeenGlow> createState() => _GradeFirstSeenGlowState();
-}
-
-class _GradeFirstSeenGlowState extends State<GradeFirstSeenGlow>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    final active =
-        widget.isGlowing && TintaLiquidGlassManager.isAppForeground;
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 500),
-      value: active ? 1.0 : 0.0,
-    );
-    TintaLiquidGlassManager.appForeground.addListener(_syncForegroundState);
-  }
-
-  void _syncForegroundState() {
-    if (!mounted) return;
-    if (!TintaLiquidGlassManager.isAppForeground) {
-      _controller.stop();
-      setState(() {});
-      return;
-    }
-    if (widget.isGlowing) {
-      _controller.forward();
-    } else {
-      _controller.reverse();
-    }
-    setState(() {});
-  }
-
-  @override
-  void didUpdateWidget(covariant GradeFirstSeenGlow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.isGlowing != widget.isGlowing) {
-      if (!TintaLiquidGlassManager.isAppForeground) {
-        _controller.value = 0.0;
-      } else if (widget.isGlowing) {
-        _controller.forward();
-      } else {
-        _controller.reverse();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    TintaLiquidGlassManager.appForeground.removeListener(_syncForegroundState);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (!TintaLiquidGlassManager.isAppForeground ||
-        (!widget.isGlowing &&
-            !_controller.isAnimating &&
-            _controller.value <= 0.001)) {
-      return widget.child;
-    }
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return AnimatedBuilder(
-      animation: _controller,
-      child: widget.child,
-      builder: (context, innerChild) {
-        final t = Curves.easeOutCubic.transform(_controller.value);
-        if (t <= 0.001) {
-          return innerChild!;
-        }
-        return Stack(
-          clipBehavior: Clip.none,
-          fit: StackFit.passthrough,
-          children: [
-            Positioned.fill(
-              child: IgnorePointer(
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        child,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ClipRRect(
+              borderRadius: borderRadius,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 500),
+                curve: Curves.easeOutCubic,
+                opacity: isGlowing ? 1.0 : 0.0,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    borderRadius: widget.borderRadius,
-                    boxShadow: [
-                      BoxShadow(
-                        color: widget.accentColor.withValues(
-                          alpha: (isDark ? 0.34 : 0.24) * t,
-                        ),
-                        blurRadius: 14,
-                        spreadRadius: 0.5,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            innerChild!,
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: widget.borderRadius,
+                    borderRadius: borderRadius,
                     border: Border.all(
-                      color: widget.accentColor.withValues(
-                        alpha: (isDark ? 0.72 : 0.62) * t,
-                      ),
-                      width: 1.5,
+                      color: accentColor.withValues(alpha: isDark ? 0.65 : 0.55),
+                      width: 1.35,
                     ),
                     gradient: LinearGradient(
                       begin: Alignment.centerLeft,
                       end: Alignment.centerRight,
                       colors: [
-                        widget.accentColor.withValues(
-                          alpha: (isDark ? 0.14 : 0.09) * t,
-                        ),
-                        widget.accentColor.withValues(
-                          alpha: (isDark ? 0.04 : 0.02) * t,
-                        ),
+                        accentColor.withValues(alpha: isDark ? 0.16 : 0.10),
+                        accentColor.withValues(alpha: isDark ? 0.04 : 0.02),
                         Colors.transparent,
                       ],
                       stops: const [0.0, 0.45, 1.0],
                     ),
                   ),
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 7, left: 7),
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: accentColor,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ],
-        );
-      },
+          ),
+        ),
+      ],
     );
   }
 }

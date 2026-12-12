@@ -135,6 +135,12 @@ class _FloatingSheetScrollBehavior extends ScrollBehavior {
   }
 }
 
+/// Custom transparent [PageRoute] for all floating detail sheets.
+///
+/// Extends [PageRoute] (rather than [PopupRoute]) so Flutter's [HeroController]
+/// runs smooth boomerang badge Hero transitions between list cards and the
+/// floating popup header, paired with spring/impulse entry, boomerang reverse,
+/// and interactive swipe-down-to-dismiss velocity physics.
 class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   final WidgetBuilder builder;
   final Color _barrierColor;
@@ -143,9 +149,6 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   final bool _useSafeArea;
   final bool enableDrag;
   double _dismissVelocityPxPerSec = 0.0;
-  bool _modalOverlayPushed = false;
-  bool _modalTransitionActive = false;
-  Animation<double>? _trackedAnimation;
 
   FloatingGlassSheetRoute({
     required this.builder,
@@ -181,51 +184,6 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   @override
   Duration get reverseTransitionDuration => const Duration(milliseconds: 280);
 
-  void _setTransitionActive(bool active) {
-    if (_modalTransitionActive == active) return;
-    _modalTransitionActive = active;
-    if (active) {
-      TintaLiquidGlassManager.beginModalTransition();
-    } else {
-      TintaLiquidGlassManager.endModalTransition();
-    }
-  }
-
-  void _onAnimationStatusChanged(AnimationStatus status) {
-    _setTransitionActive(
-      status == AnimationStatus.forward || status == AnimationStatus.reverse,
-    );
-  }
-
-  void _attachAnimationListener(Animation<double> animation) {
-    if (identical(_trackedAnimation, animation)) return;
-    _trackedAnimation?.removeStatusListener(_onAnimationStatusChanged);
-    _trackedAnimation = animation;
-    animation.addStatusListener(_onAnimationStatusChanged);
-    _onAnimationStatusChanged(animation.status);
-  }
-
-  @override
-  void install() {
-    super.install();
-    if (!_modalOverlayPushed) {
-      _modalOverlayPushed = true;
-      TintaLiquidGlassManager.pushModalOverlay();
-    }
-  }
-
-  @override
-  void dispose() {
-    _trackedAnimation?.removeStatusListener(_onAnimationStatusChanged);
-    _trackedAnimation = null;
-    _setTransitionActive(false);
-    if (_modalOverlayPushed) {
-      _modalOverlayPushed = false;
-      TintaLiquidGlassManager.popModalOverlay();
-    }
-    super.dispose();
-  }
-
   @override
   Widget buildPage(
     BuildContext context,
@@ -237,7 +195,7 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
       child: builder(context),
     );
     final Widget inner = enableDrag
-        ? _FloatingSheetDragDismissWrapper(
+        ? FloatingSheetDragDismissWrapper(
             onDismiss: (velocityY) async {
               _dismissVelocityPxPerSec = velocityY;
               if (isCurrent && navigator != null) {
@@ -282,8 +240,6 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    _attachAnimationListener(animation);
-
     final isReverse = animation.status == AnimationStatus.reverse;
     final isVelocityFling = isReverse && _dismissVelocityPxPerSec > 450.0;
     final curved = CurvedAnimation(
@@ -316,44 +272,38 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
       child: ScaleTransition(
         scale: scaleAnimation,
         alignment: Alignment.bottomCenter,
-        child: RepaintBoundary(
-          child: Material(
-            type: MaterialType.transparency,
-            child: child,
-          ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: child,
         ),
       ),
     );
   }
 }
 
-class _FloatingSheetDragDismissWrapper extends StatefulWidget {
+class FloatingSheetDragDismissWrapper extends StatefulWidget {
   final Widget child;
   final Future<bool> Function(double velocityY) onDismiss;
 
-  const _FloatingSheetDragDismissWrapper({
+  const FloatingSheetDragDismissWrapper({
+    super.key,
     required this.child,
     required this.onDismiss,
   });
 
   @override
-  State<_FloatingSheetDragDismissWrapper> createState() =>
+  State<FloatingSheetDragDismissWrapper> createState() =>
       _FloatingSheetDragDismissWrapperState();
 }
 
 class _FloatingSheetDragDismissWrapperState
-    extends State<_FloatingSheetDragDismissWrapper>
+    extends State<FloatingSheetDragDismissWrapper>
     with SingleTickerProviderStateMixin {
   static const double _dismissDistanceThreshold = 92.0;
   static const double _dismissVelocityThreshold = 520.0;
   static const double _deliberateTopDismissOverscrollPx = 36.0;
 
   late final AnimationController _springBackCtrl;
-  final ValueNotifier<({double visualOffset, double topOver, double bottomOver})>
-      _dragVisualNotifier = ValueNotifier<
-          ({double visualOffset, double topOver, double bottomOver})>(
-    (visualOffset: 0.0, topOver: 0.0, bottomOver: 0.0),
-  );
   double _rawDragOffset = 0.0;
   double _visualOffset = 0.0;
   double _topScrollOverscrollPx = 0.0;
@@ -367,39 +317,25 @@ class _FloatingSheetDragDismissWrapperState
   int? _trackingPointer;
   VelocityTracker? _velocityTracker;
 
-  void _publishDragVisualState() {
-    final cur = _dragVisualNotifier.value;
-    if ((cur.visualOffset - _visualOffset).abs() > 0.01 ||
-        (cur.topOver - _topScrollOverscrollPx).abs() > 0.01 ||
-        (cur.bottomOver - _bottomScrollOverscrollPx).abs() > 0.01 ||
-        (_visualOffset == 0.0 && cur.visualOffset != 0.0) ||
-        (_topScrollOverscrollPx == 0.0 && cur.topOver != 0.0) ||
-        (_bottomScrollOverscrollPx == 0.0 && cur.bottomOver != 0.0)) {
-      _dragVisualNotifier.value = (
-        visualOffset: _visualOffset,
-        topOver: _topScrollOverscrollPx,
-        bottomOver: _bottomScrollOverscrollPx,
-      );
-    }
-  }
-
   @override
   void initState() {
     super.initState();
     _springBackCtrl = AnimationController.unbounded(vsync: this)
       ..addListener(() {
         if (mounted) {
-          _visualOffset = _springBackCtrl.value.clamp(-36.0, 620.0);
-          _publishDragVisualState();
+          setState(() {
+            _visualOffset = _springBackCtrl.value.clamp(-36.0, 620.0);
+          });
         }
       })
       ..addStatusListener((status) {
         if (status == AnimationStatus.completed ||
             status == AnimationStatus.dismissed) {
           if (mounted && _visualOffset.abs() < 0.15) {
-            _visualOffset = 0.0;
-            _rawDragOffset = 0.0;
-            _publishDragVisualState();
+            setState(() {
+              _visualOffset = 0.0;
+              _rawDragOffset = 0.0;
+            });
           }
         }
       });
@@ -408,7 +344,6 @@ class _FloatingSheetDragDismissWrapperState
   @override
   void dispose() {
     _springBackCtrl.dispose();
-    _dragVisualNotifier.dispose();
     super.dispose();
   }
 
@@ -436,8 +371,7 @@ class _FloatingSheetDragDismissWrapperState
         : computeSheetUpwardRubberBand(_rawDragOffset);
     if ((nextVisual - _visualOffset).abs() > 0.05 ||
         (_rawDragOffset == 0.0 && _visualOffset != 0.0)) {
-      _visualOffset = _rawDragOffset == 0.0 ? 0.0 : nextVisual;
-      _publishDragVisualState();
+      setState(() => _visualOffset = _rawDragOffset == 0.0 ? 0.0 : nextVisual);
     }
     if (_scrollDragActive && _rawDragOffset == 0.0) {
       _scrollDragActive = false;
@@ -467,9 +401,14 @@ class _FloatingSheetDragDismissWrapperState
           (velocityY / 1000.0).clamp(-3.0, 3.0),
         ),
       );
-    } else {
-      _visualOffset = 0.0;
-      _publishDragVisualState();
+    } else if (_visualOffset != 0.0 ||
+        _topScrollOverscrollPx != 0.0 ||
+        _bottomScrollOverscrollPx != 0.0) {
+      setState(() {
+        _visualOffset = 0.0;
+        _topScrollOverscrollPx = 0.0;
+        _bottomScrollOverscrollPx = 0.0;
+      });
     }
   }
 
@@ -632,9 +571,10 @@ class _FloatingSheetDragDismissWrapperState
             (bottomOver - _bottomScrollOverscrollPx).abs() > 0.4 ||
             (topOver == 0.0 && _topScrollOverscrollPx != 0.0) ||
             (bottomOver == 0.0 && _bottomScrollOverscrollPx != 0.0)) {
-          _topScrollOverscrollPx = topOver;
-          _bottomScrollOverscrollPx = bottomOver;
-          _publishDragVisualState();
+          setState(() {
+            _topScrollOverscrollPx = topOver;
+            _bottomScrollOverscrollPx = bottomOver;
+          });
         }
 
         // Bottom overscroll subtle upward rubber-band stretch
@@ -688,9 +628,10 @@ class _FloatingSheetDragDismissWrapperState
       _scrollStartedAtTop = false;
       _scrollableDismissUnlocked = false;
       if (_topScrollOverscrollPx != 0.0 || _bottomScrollOverscrollPx != 0.0) {
-        _topScrollOverscrollPx = 0.0;
-        _bottomScrollOverscrollPx = 0.0;
-        _publishDragVisualState();
+        setState(() {
+          _topScrollOverscrollPx = 0.0;
+          _bottomScrollOverscrollPx = 0.0;
+        });
       }
       if (hadActive && !_gestureDetectorOwnsDrag) {
         if (canDismiss) {
@@ -708,65 +649,55 @@ class _FloatingSheetDragDismissWrapperState
 
   @override
   Widget build(BuildContext context) {
-    final Widget scrollChild = ScrollConfiguration(
-      behavior: const _FloatingSheetScrollBehavior(),
-      child: widget.child,
-    );
+    final effectiveOffset = _visualOffset.abs() < 0.01 ? 0.0 : _visualOffset;
+    final double translateY;
+    final double scaleX;
+    final double scaleY;
+    final Alignment stretchAlignment;
 
-    final Widget content = ValueListenableBuilder<
-        ({double visualOffset, double topOver, double bottomOver})>(
-      valueListenable: _dragVisualNotifier,
-      child: scrollChild,
-      builder: (context, dragState, innerScrollChild) {
-        final effectiveOffset =
-            dragState.visualOffset.abs() < 0.01 ? 0.0 : dragState.visualOffset;
-        final double translateY;
-        final double scaleX;
-        final double scaleY;
-        final Alignment stretchAlignment;
+    if (effectiveOffset > 0.0) {
+      translateY = effectiveOffset;
+      final uniformScale =
+          (1.0 - (effectiveOffset / 1800.0)).clamp(0.92, 1.0);
+      scaleX = uniformScale;
+      scaleY = uniformScale;
+      stretchAlignment = Alignment.bottomCenter;
+    } else if (effectiveOffset < 0.0) {
+      translateY = effectiveOffset * 0.45;
+      scaleX = 1.0;
+      scaleY = computeSheetUpwardStretchScale(effectiveOffset);
+      stretchAlignment = Alignment.bottomCenter;
+    } else if (_topScrollOverscrollPx > 0.5) {
+      final clamped = _topScrollOverscrollPx.clamp(0.0, 140.0);
+      translateY = clamped * 0.14;
+      scaleX = 1.0;
+      scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
+      stretchAlignment = Alignment.topCenter;
+    } else if (_bottomScrollOverscrollPx > 0.5) {
+      final clamped = _bottomScrollOverscrollPx.clamp(0.0, 140.0);
+      translateY = -clamped * 0.14;
+      scaleX = 1.0;
+      scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
+      stretchAlignment = Alignment.bottomCenter;
+    } else {
+      translateY = 0.0;
+      scaleX = 1.0;
+      scaleY = 1.0;
+      stretchAlignment = Alignment.bottomCenter;
+    }
 
-        if (effectiveOffset > 0.0) {
-          translateY = effectiveOffset;
-          final uniformScale =
-              (1.0 - (effectiveOffset / 1800.0)).clamp(0.92, 1.0);
-          scaleX = uniformScale;
-          scaleY = uniformScale;
-          stretchAlignment = Alignment.bottomCenter;
-        } else if (effectiveOffset < 0.0) {
-          translateY = effectiveOffset * 0.45;
-          scaleX = 1.0;
-          scaleY = computeSheetUpwardStretchScale(effectiveOffset);
-          stretchAlignment = Alignment.bottomCenter;
-        } else if (dragState.topOver > 0.5) {
-          final clamped = dragState.topOver.clamp(0.0, 140.0);
-          translateY = clamped * 0.14;
-          scaleX = 1.0;
-          scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
-          stretchAlignment = Alignment.topCenter;
-        } else if (dragState.bottomOver > 0.5) {
-          final clamped = dragState.bottomOver.clamp(0.0, 140.0);
-          translateY = -clamped * 0.14;
-          scaleX = 1.0;
-          scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
-          stretchAlignment = Alignment.bottomCenter;
-        } else {
-          translateY = 0.0;
-          scaleX = 1.0;
-          scaleY = 1.0;
-          stretchAlignment = Alignment.bottomCenter;
-        }
-
-        // Keep Transform nodes unconditionally mounted in the tree so
-        // transitioning between 0 and non-zero drag offsets never resets state.
-        return Transform.translate(
-          offset: Offset(0, translateY),
-          child: Transform(
-            alignment: stretchAlignment,
-            transform: Matrix4.diagonal3Values(scaleX, scaleY, 1.0),
-            child: innerScrollChild,
-          ),
-        );
-      },
+    // Keep Transform nodes unconditionally mounted in the tree so transitioning
+    // between 0 and non-zero drag offsets never unmounts/resets inner Scrollables.
+    final Widget content = Transform.translate(
+      offset: Offset(0, translateY),
+      child: Transform(
+        alignment: stretchAlignment,
+        transform: Matrix4.diagonal3Values(scaleX, scaleY, 1.0),
+        child: ScrollConfiguration(
+          behavior: const _FloatingSheetScrollBehavior(),
+          child: widget.child,
+        ),
+      ),
     );
 
     return Listener(
@@ -804,17 +735,16 @@ Future<T?> showFloatingGlassSheet<T>({
 }) {
   return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
     FloatingGlassSheetRoute<T>(
-      builder: (sheetCtx) => Align(
-        alignment: Alignment.bottomCenter,
-        heightFactor: 1.0,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560.0),
-          child: builder(sheetCtx),
-        ),
-      ),
+      builder: builder,
       barrierDismissible: barrierDismissible,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: barrierColor ?? Colors.black54,
+      barrierColor: barrierColor ??
+          resolveSoftBlurBarrierColor(
+            context,
+            prefs: prefs,
+            solidDarkAlpha: 0.54,
+            solidLightAlpha: 0.42,
+          ),
       useSafeArea: useSafeArea,
       enableDrag: enableDrag,
     ),
@@ -894,7 +824,6 @@ class FrostedBottomSheetSurface extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final bool showDragHandle;
   final bool includeSafeAreaBottom;
-  final bool useStaticSurface;
 
   const FrostedBottomSheetSurface({
     super.key,
@@ -905,7 +834,6 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     this.padding,
     this.showDragHandle = true,
     this.includeSafeAreaBottom = true,
-    this.useStaticSurface = false,
   });
 
   @override
@@ -918,37 +846,35 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final radius = BorderRadius.circular(topRadius);
 
-    final inner = RepaintBoundary(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (showDragHandle) ...[
-            const SizedBox(height: 10),
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: scheme.onSurface.withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(999),
-                ),
+    final inner = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showDragHandle) ...[
+          const SizedBox(height: 10),
+          Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: scheme.onSurface.withValues(alpha: 0.22),
+                borderRadius: BorderRadius.circular(999),
               ),
             ),
-            const SizedBox(height: 8),
-          ],
-          Flexible(
-            fit: FlexFit.loose,
-            child: child,
           ),
+          const SizedBox(height: 8),
         ],
-      ),
+        Flexible(
+          fit: FlexFit.loose,
+          child: child,
+        ),
+      ],
     );
 
     final Widget card;
     if (!liquidGlass) {
       final fill = isDark ? scheme.surfaceContainerHigh : Colors.white;
-      card = Material(
+      final solidMaterial = Material(
         color: fill,
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
@@ -959,7 +885,7 @@ class FrostedBottomSheetSurface extends StatelessWidget {
             borderRadius: radius,
             border: Border.all(
               color: isDark
-                  ? scheme.outlineVariant
+                  ? scheme.outlineVariant.withValues(alpha: 0.28)
                   : Colors.black.withValues(alpha: 0.07),
               width: 1.0,
             ),
@@ -967,6 +893,21 @@ class FrostedBottomSheetSurface extends StatelessWidget {
           child: inner,
         ),
       );
+      card = !isDark
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: solidMaterial,
+            )
+          : solidMaterial;
     } else if (isIOSPlatform) {
       card = Stack(
         fit: StackFit.passthrough,
@@ -1042,33 +983,120 @@ class FrostedBottomSheetSurface extends StatelessWidget {
           ),
         ],
       );
-    } else {
-      // Non-iOS modal sheets skip live BackdropFilter / fragment shaders and
-      // heavy BoxShadows so opening, scrolling, and dismissing modals stay
-      // locked at 120fps on Android.
-      final modalFill = isDark
-          ? const Color(0xFF111413).withValues(alpha: 0.96)
-          : Colors.white.withValues(alpha: 0.98);
-      final modalBorder = isDark
-          ? const Color(0xFF1E2321)
-          : Colors.black.withValues(alpha: 0.08);
-      card = Material(
-        color: modalFill,
-        borderRadius: radius,
-        clipBehavior: Clip.antiAlias,
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: modalFill,
-            borderRadius: radius,
-            border: Border.all(
-              color: modalBorder,
-              width: 1.0,
+    } else if (!isIOSPlatform &&
+        TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
+      final shaderTint = isDark
+          ? Colors.white.withValues(alpha: 0.06)
+          : Colors.white.withValues(alpha: 0.22);
+      // Keep the GlassContainer as a background sibling of `inner` (never wrapping
+      // inner glass controls directly) and NEVER wrap in Opacity/FadeTransition/ClipRRect.
+      card = Stack(
+        fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ValueListenableBuilder<int>(
+                valueListenable: TintaLiquidGlassManager.revision,
+                builder: (context, _, __) {
+                  return lgw.GlassContainer(
+                    key: const ValueKey<String>('real-glass-sheet-surface'),
+                    useOwnLayer: true,
+                    quality: RealLiquidGlassTheme.resolveQuality(),
+                    shape: lgw.LiquidRoundedSuperellipse(
+                      borderRadius: topRadius,
+                    ),
+                    settings: RealLiquidGlassTheme.trackSettings(
+                      brightness: theme.brightness,
+                      tintColor: shaderTint,
+                      blurOverride: (blurSigma * 0.08).clamp(0.5, 1.0),
+                    ),
+                    child: const SizedBox.expand(),
+                  );
+                },
+              ),
             ),
           ),
-          child: inner,
-        ),
+          Material(
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: padding ?? EdgeInsets.zero,
+              child: inner,
+            ),
+          ),
+        ],
       );
+    } else {
+      final translucentFill = isDark
+          ? (scheme.surface == Colors.black
+              ? const Color(0xFF141820).withValues(alpha: 0.74)
+              : scheme.surface.withValues(alpha: 0.74))
+          : Colors.white.withValues(alpha: 0.82);
+
+      final glassCard = Stack(
+        fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ClipRRect(
+                borderRadius: radius,
+                child: RepaintBoundary(
+                  child: OpticalBackdropGlass(
+                    blurSigma: blurSigma,
+                    zoomFactor: 1.028,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: translucentFill,
+                            borderRadius: radius,
+                            border: Border.all(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.16)
+                                  : Colors.black.withValues(alpha: 0.08),
+                              width: 1.0,
+                            ),
+                          ),
+                        ),
+                        OpticalGlassSpecularRim(
+                          borderRadius: radius,
+                          isDark: isDark,
+                          intensity: 0.78,
+                          accentTint: scheme.primary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Material(
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: padding ?? EdgeInsets.zero,
+              child: inner,
+            ),
+          ),
+        ],
+      );
+      card = !isDark
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: glassCard,
+            )
+          : glassCard;
     }
 
     final Widget result = includeSafeAreaBottom
@@ -1160,7 +1188,8 @@ class PopupTopCloseButton extends StatelessWidget {
         foregroundColor: scheme.onSurface.withValues(alpha: 0.86),
       );
     }
-    if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
+    if (!isIOSPlatform &&
+        TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       return lgw.GlassButton.custom(
         onTap: onTap,
         width: size,
@@ -1239,7 +1268,8 @@ class PopupBottomCloseButton extends StatelessWidget {
         fontSize: 14,
       );
     }
-    if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
+    if (!isIOSPlatform &&
+        TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       final isDark = theme.brightness == Brightness.dark;
       return lgw.GlassButton.custom(
         onTap: onTap,
@@ -2177,492 +2207,6 @@ Future<void> showLessonInspectionModal(
           ],
     extraBottomSection: isMinimalist ? null : homeworkSection,
   );
-}
-
-/// Inline landscape master-detail lesson inspection pane reusing the same
-/// lesson detail resolution as [showLessonInspectionModal] inside unified M3
-/// OLED containers (`#141816`, 20dp radius, 1px hairline dividers).
-class LessonInspectionInlinePanel extends StatelessWidget {
-  final Lesson lesson;
-  final UserProfilePrefs? prefs;
-  final Homework? homework;
-  final bool? isHomeworkCompleted;
-  final VoidCallback? onToggleHomework;
-  final List<Test> tests;
-  final Omission? omission;
-  final String? countdownLabel;
-
-  const LessonInspectionInlinePanel({
-    super.key,
-    required this.lesson,
-    this.prefs,
-    this.homework,
-    this.isHomeworkCompleted,
-    this.onToggleHomework,
-    this.tests = const <Test>[],
-    this.omission,
-    this.countdownLabel,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scopeSettings =
-        context.getInheritedWidgetOfExactType<AppProvidersScope>()?.settings;
-    final effectivePrefs = prefs ?? scopeSettings?.prefs;
-    final uwuEnabled = effectivePrefs?.uwuModeEnabled;
-    final dayFormat = DateFormat('yyyy. MM. dd.');
-    final timeFormat = DateFormat('HH:mm');
-    final startLocal = lesson.start.toLocal();
-    final endLocal = lesson.end.toLocal();
-    final timeSpan =
-        '${timeFormat.format(startLocal)} - ${timeFormat.format(endLocal)}';
-
-    final isCancelled = isLessonCancelled(lesson);
-    final validSubRaw = validSubstituteTeacherForLesson(lesson);
-    final hasSub = isLessonSubstituted(lesson);
-
-    final theme = Theme.of(context);
-    final brightness = theme.brightness;
-    final scheme = theme.colorScheme;
-    final accent = isCancelled
-        ? const Color(0xFFEF5350)
-        : hasSub
-            ? const Color(0xFFF59E0B)
-            : scheme.primary;
-
-    final rawSubject = sanitizeKretaString(lesson.subject?.name ?? lesson.name);
-    final subjectDisplay = effectivePrefs != null
-        ? effectivePrefs.resolveSubjectName(rawSubject, lesson.subject?.uid)
-        : rawSubject;
-    final teacherClean = (effectivePrefs != null && lesson.teacher != null
-            ? effectivePrefs.resolveTeacherName(lesson.teacher)
-            : sanitizeKretaString(lesson.teacher))
-        .trim();
-    final subTeacherClean = validSubRaw == null
-        ? ''
-        : (effectivePrefs != null
-                ? effectivePrefs.resolveTeacherName(validSubRaw)
-                : validSubRaw)
-            .trim();
-    final roomClean = sanitizeKretaString(lesson.roomName);
-    final themeClean =
-        OledTheme.capitalizeFirst(sanitizeKretaString(lesson.theme));
-
-    final omissionIsLate =
-        omission != null && OmissionsSummary.isTardiness(omission!);
-    final omissionStatusLabel = omission == null
-        ? ''
-        : switch (omission!.state) {
-            OmissionState.excused => 'Igazolt',
-            OmissionState.unexcused => 'Igazolatlan',
-            OmissionState.pending || OmissionState.unknown => 'Igazolandó',
-          };
-    final omissionStatusColor = omission == null
-        ? scheme.primary
-        : switch (omission!.state) {
-            OmissionState.excused => OledTheme.omissionExcusedColor(brightness),
-            OmissionState.unexcused =>
-              OledTheme.omissionUnexcusedRedColor(brightness),
-            OmissionState.pending ||
-            OmissionState.unknown =>
-              OledTheme.omissionPendingOrangeColor(brightness),
-          };
-    final omissionRowValue = omission == null
-        ? ''
-        : (omissionIsLate
-            ? '${omission!.lateForMin ?? 0} perc • $omissionStatusLabel'
-            : omissionStatusLabel);
-
-    final hwKey = homework != null
-        ? SettingsProvider.homeworkCompletionKey(homework!)
-        : (lesson.homeworkUid?.trim() ?? '');
-    final resolvedHwCompleted = isHomeworkCompleted ??
-        (hwKey.isNotEmpty &&
-            (scopeSettings?.isHomeworkKeyCompleted(hwKey) ?? false));
-    final hasHomeworkFlag = homework != null ||
-        (lesson.homeworkUid != null && lesson.homeworkUid!.trim().isNotEmpty);
-    final hwDesc =
-        homework != null ? Homework.stripHtmlTags(homework!.description).trim() : '';
-
-    final rows = <FrostedDetailRow>[
-      if (themeClean.isNotEmpty)
-        FrostedDetailRow(label: 'Téma', value: themeClean),
-      FrostedDetailRow(
-        label: 'Időpont',
-        value: '${dayFormat.format(startLocal)} • $timeSpan',
-      ),
-      if (roomClean.isNotEmpty) FrostedDetailRow(label: 'Terem', value: roomClean),
-      if (teacherClean.isNotEmpty)
-        FrostedDetailRow(label: 'Tanár', value: teacherClean),
-      if (hasSub && subTeacherClean.isNotEmpty)
-        FrostedDetailRow(label: 'Helyettesítő', value: subTeacherClean),
-      if (isCancelled || hasSub)
-        FrostedDetailRow(
-          label: 'Státusz',
-          value: isCancelled ? 'Elmaradt óra' : 'Helyettesítés',
-          valueColor:
-              isCancelled ? const Color(0xFFEF5350) : const Color(0xFFF59E0B),
-        ),
-      if (omission != null)
-        FrostedDetailRow(
-          label: omissionIsLate ? 'Késés' : 'Hiányzás',
-          value: omissionRowValue,
-          valueColor: omissionStatusColor,
-        ),
-    ];
-
-    final cardBg = OledTheme.groupedSurface(scheme, brightness);
-    final cardBorder = OledTheme.groupedBorder(brightness);
-    final dividerColor = OledTheme.groupedDivider(brightness);
-    final resolvedAccent = OledTheme.semanticForeground(accent, brightness);
-    final badgeBg = OledTheme.semanticBadgeBg(accent, brightness);
-    final badgeBorder = OledTheme.semanticBadgeBorder(resolvedAccent, brightness);
-    const hwTeal = Color(0xFF00BFA5);
-
-    return ListView(
-      key: ValueKey<String>('timetable-inline-detail-${lesson.uid}'),
-      padding: const EdgeInsets.fromLTRB(14, 12, 16, 24),
-      physics: const AlwaysScrollableScrollPhysics(
-        parent: BouncingScrollPhysics(),
-      ),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: OledTheme.cardRadius,
-            border: Border.all(color: cardBorder, width: 1.0),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: badgeBg,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: badgeBorder, width: 1.0),
-                ),
-                child: Text(
-                  lesson.lessonNumber != null ? '${lesson.lessonNumber}.' : '•',
-                  style: TextStyle(
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w800,
-                    color: resolvedAccent,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      uwu(subjectDisplay, enabled: uwuEnabled),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      [timeSpan, if (roomClean.isNotEmpty) roomClean].join(' • '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurface.withValues(alpha: 0.68),
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (countdownLabel != null && countdownLabel!.trim().isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: badgeBg,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: badgeBorder, width: 1.0),
-                  ),
-                  child: Text(
-                    countdownLabel!,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: resolvedAccent,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: OledTheme.cardRadius,
-            border: Border.all(color: cardBorder, width: 1.0),
-          ),
-          child: Column(
-            children: [
-              for (int i = 0; i < rows.length; i++) ...[
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: 104,
-                        child: Text(
-                          uwu(rows[i].label, enabled: uwuEnabled),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurface.withValues(alpha: 0.56),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          uwu(rows[i].value, enabled: uwuEnabled),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: rows[i].valueColor ?? scheme.onSurface,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (i < rows.length - 1)
-                  Divider(
-                    height: 1,
-                    thickness: 1,
-                    indent: 16,
-                    endIndent: 16,
-                    color: dividerColor,
-                  ),
-              ],
-            ],
-          ),
-        ),
-        if (tests.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: OledTheme.cardRadius,
-              border: Border.all(color: cardBorder, width: 1.0),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  uwu('Számonkérések (${tests.length})', enabled: uwuEnabled),
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: scheme.onSurface.withValues(alpha: 0.65),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                for (int i = 0; i < tests.length; i++) ...[
-                  TactileBounce(
-                    onTap: () => showTestInspectionModal(
-                      context,
-                      tests[i],
-                      prefs: effectivePrefs,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: brightness == Brightness.dark
-                                  ? const Color(0x14FFFFFF)
-                                  : scheme.surfaceContainerHighest
-                                      .withValues(alpha: 0.65),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: brightness == Brightness.dark
-                                    ? Colors.white.withValues(alpha: 0.10)
-                                    : scheme.outlineVariant
-                                        .withValues(alpha: 0.50),
-                                width: 1.0,
-                              ),
-                            ),
-                            child: SubjectIcon.forSubject(
-                              tests[i].subject.name.isNotEmpty
-                                  ? tests[i].subject.name
-                                  : tests[i].subjectName,
-                              size: 20,
-                              color: scheme.onSurface.withValues(alpha: 0.85),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  uwu(
-                                    OledTheme.capitalizeFirst(
-                                      (tests[i].theme ?? '').trim().isNotEmpty
-                                          ? tests[i].theme!
-                                          : (tests[i]
-                                                  .method
-                                                  .description
-                                                  .isNotEmpty
-                                              ? tests[i].method.description
-                                              : 'Számonkérés'),
-                                    ),
-                                    enabled: uwuEnabled,
-                                  ),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                if (tests[i].method.description.isNotEmpty)
-                                  Text(
-                                    uwu(
-                                      OledTheme.capitalizeFirst(
-                                        tests[i].method.description,
-                                      ),
-                                      enabled: uwuEnabled,
-                                    ),
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: scheme.onSurface
-                                          .withValues(alpha: 0.60),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 18,
-                            color: scheme.onSurface.withValues(alpha: 0.45),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (i < tests.length - 1)
-                    Divider(height: 1, thickness: 1, color: dividerColor),
-                ],
-              ],
-            ),
-          ),
-        ],
-        if (hasHomeworkFlag) ...[
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: OledTheme.cardRadius,
-              border: Border.all(color: cardBorder, width: 1.0),
-            ),
-            child: InkWell(
-              borderRadius: OledTheme.cardRadius,
-              onTap: homework != null
-                  ? () => showHomeworkInspectionModal(
-                        context,
-                        homework!,
-                        prefs: effectivePrefs,
-                        isCompletedOverride: resolvedHwCompleted,
-                      )
-                  : null,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: OledTheme.tonalBadgeBackground(hwTeal, brightness),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: OledTheme.tonalBadgeBorder(hwTeal, brightness),
-                        width: 1.0,
-                      ),
-                    ),
-                    child: const Icon(
-                      Icons.menu_book_rounded,
-                      size: 20,
-                      color: hwTeal,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          uwu(
-                            resolvedHwCompleted
-                                ? 'Házi feladat • Kész'
-                                : 'Házi feladat',
-                            enabled: uwuEnabled,
-                          ),
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: hwTeal,
-                            fontWeight: FontWeight.w800,
-                            decoration: resolvedHwCompleted
-                                ? TextDecoration.lineThrough
-                                : null,
-                          ),
-                        ),
-                        if (hwDesc.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            uwu(hwDesc, enabled: uwuEnabled),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurface.withValues(alpha: 0.78),
-                              height: 1.38,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (onToggleHomework != null)
-                    IconButton(
-                      tooltip: uwu(
-                        resolvedHwCompleted ? 'Visszaállítás' : 'Készre jelölés',
-                        enabled: uwuEnabled,
-                      ),
-                      onPressed: onToggleHomework,
-                      icon: Icon(
-                        resolvedHwCompleted
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        color: hwTeal,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
 }
 
 class _LessonCornerActionBubbles extends StatelessWidget {

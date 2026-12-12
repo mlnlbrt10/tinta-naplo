@@ -1643,7 +1643,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     double? width,
     double? height,
   }) {
-    if (TintaLiquidGlassManager.isRealGlassActive(prefs)) {
+    if (!isIOSPlatform && TintaLiquidGlassManager.isRealGlassActive(prefs)) {
       final brightness = Theme.of(context).brightness;
       final shape = isCircular
           ? const lgw.LiquidOval()
@@ -1713,7 +1713,8 @@ class _TimetableScreenState extends State<TimetableScreen>
     final isDark = theme.brightness == Brightness.dark;
     final liquid = prefs.liquidGlassEnabled;
     final min = MinimalistTokens.of(prefs);
-    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(prefs);
+    final isRealGlass =
+        !isIOSPlatform && TintaLiquidGlassManager.isRealGlassActive(prefs);
     final controlSize = min.enabled ? 32.0 : (compactWidth ? 36.0 : 38.0);
     final bubbleBorder = liquid
         ? Colors.white.withValues(alpha: isDark ? 0.20 : 0.48)
@@ -1751,8 +1752,88 @@ class _TimetableScreenState extends State<TimetableScreen>
     required double height,
   }) {
     final isDark = theme.brightness == Brightness.dark;
-    final quality = RealLiquidGlassTheme.resolveQuality();
     final switcherWidth = min.enabled ? 64.0 : 68.0;
+
+    if (isIOSPlatform) {
+      return Container(
+        width: switcherWidth,
+        height: height,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color:
+                (isDark ? Colors.white : Colors.black).withValues(alpha: 0.14),
+          ),
+        ),
+        child: Stack(
+          children: [
+            IgnorePointer(
+              child: AnimatedAlign(
+                alignment: _isWeeklyMode
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: FractionallySizedBox(
+                  widthFactor: 0.5,
+                  heightFactor: 1.0,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.20),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Tooltip(
+                    message: uwu('Napi nézet'),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _setWeeklyMode(false),
+                      child: Center(
+                        child: Icon(
+                          Icons.view_day_rounded,
+                          size: 15,
+                          color: !_isWeeklyMode
+                              ? (isDark ? Colors.white : scheme.primary)
+                              : scheme.onSurface.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Tooltip(
+                    message: uwu('Heti nézet'),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _setWeeklyMode(true),
+                      child: Center(
+                        child: Icon(
+                          Icons.view_week_rounded,
+                          size: 15,
+                          color: _isWeeklyMode
+                              ? (isDark ? Colors.white : scheme.primary)
+                              : scheme.onSurface.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    final quality = RealLiquidGlassTheme.resolveQuality();
 
     return SizedBox(
       width: switcherWidth,
@@ -1873,7 +1954,8 @@ class _TimetableScreenState extends State<TimetableScreen>
   ) {
     final isDark = theme.brightness == Brightness.dark;
     final liquid = effectivePrefs.liquidGlassEnabled;
-    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
+    final isRealGlass = !isIOSPlatform &&
+        TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
     final min = MinimalistTokens.of(effectivePrefs);
     final compactWidth = MediaQuery.sizeOf(context).width < 410 && !min.enabled;
     final controlSize = min.enabled ? 32.0 : (compactWidth ? 36.0 : 38.0);
@@ -2264,7 +2346,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         ),
       ],
     );
-    if (!isRealGlass) {
+    if (isIOSPlatform || !isRealGlass) {
       return controlsRow;
     }
     return ValueListenableBuilder<int>(

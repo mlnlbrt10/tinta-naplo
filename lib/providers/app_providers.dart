@@ -14,6 +14,7 @@ import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
 import '../theme/oled_theme.dart';
 import '../utils/mommy_helper.dart';
+import '../utils/platform_support.dart';
 
 /// Reactive controller managing [UserProfilePrefs] with synchronous listener
 /// notification and immediate `SharedPreferences` + serialized secure storage
@@ -377,7 +378,8 @@ class SettingsProvider extends ChangeNotifier {
   }
 
   Future<void> setDevRealLiquidGlassEnabled(bool enabled) async {
-    final next = prefs.withDevRealLiquidGlassEnabled(enabled);
+    final effectiveEnabled = isIOSPlatform ? false : enabled;
+    final next = prefs.withDevRealLiquidGlassEnabled(effectiveEnabled);
     await updatePrefs(next);
   }
 

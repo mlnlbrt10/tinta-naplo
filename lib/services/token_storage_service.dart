@@ -901,6 +901,7 @@ class UserProfilePrefs {
     sanitizedExtras['minimalistModeEnabled'] = false;
     sanitizedExtras['customSkinEnabled'] = false;
     sanitizedExtras['fitymaModeEnabled'] = false;
+    sanitizedExtras['devRealLiquidGlassEnabled'] = false;
     final allowedIosIcon = appIconPreset == 'default' ||
         appIconPreset == 'icon_normal' ||
         isChristmasIconId(appIconPreset);

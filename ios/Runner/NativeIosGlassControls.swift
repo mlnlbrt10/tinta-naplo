@@ -91,20 +91,23 @@ private struct NativeIosGlassButtonSwiftUIView: View {
           Circle()
             .fill(Color.clear)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .glassEffect(buttonGlass, in: Circle())
+            .background(Color.clear)
+            .glassEffect(.regular.interactive(), in: .circle)
         case "roundedRect":
           RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous)
             .fill(Color.clear)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.clear)
             .glassEffect(
-              buttonGlass,
+              .regular.interactive(),
               in: RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous)
             )
         default:
           Capsule()
             .fill(Color.clear)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .glassEffect(buttonGlass, in: Capsule())
+            .background(Color.clear)
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
       }
       .allowsHitTesting(false)
@@ -115,16 +118,6 @@ private struct NativeIosGlassButtonSwiftUIView: View {
     fallbackGlassBackground
     #endif
   }
-
-  #if compiler(>=6.2)
-  @available(iOS 26.0, *)
-  private var buttonGlass: Glass {
-    if let tint = model.tintColor {
-      return .regular.tint(tint.opacity(0.24)).interactive()
-    }
-    return .regular.interactive()
-  }
-  #endif
 
   private var rawButton: some View {
     Button {

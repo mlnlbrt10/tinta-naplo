@@ -41,6 +41,10 @@ import UserNotifications
         withId: "tinta/native_ios_glass_tab_bar"
       )
       glassRegistrar.register(
+        NativeGlassTabBarFactory(messenger: messenger),
+        withId: "native_ios_glass_tab_bar"
+      )
+      glassRegistrar.register(
         NativeIosGlassSegmentedBarFactory(messenger: messenger),
         withId: "tinta/native_ios_glass_segmented_bar"
       )

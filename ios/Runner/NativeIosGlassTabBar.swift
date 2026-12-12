@@ -2,28 +2,7 @@ import Flutter
 import SwiftUI
 import UIKit
 
-/// Interactive container view that keeps its hosted SwiftUI view strictly
-/// synced to Flutter's assigned `UiKitView` bounds on every layout pass.
-private final class InteractiveTabBarContainerView: UIView {
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    backgroundColor = .clear
-    isOpaque = false
-  }
-
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    for subview in subviews {
-      subview.frame = bounds
-    }
-  }
-}
-
-private struct NativeGlassTabItem: Identifiable {
+private struct NativeGlassTabItem: Identifiable, Equatable {
   let id: Int
   let title: String
   let sfSymbol: String
@@ -44,8 +23,8 @@ private struct NativeIosGlassTabBarSwiftUIView: View {
   @ObservedObject var model: NativeIosGlassTabBarModel
   let onSelect: (Int) -> Void
 
-  @Namespace private var tabNamespace
-  @GestureState private var dragIndex: Int? = nil
+  @Namespace private var selectionNamespace
+  @State private var dragIndex: Int?
 
   private var highlightedIndex: Int {
     let count = max(1, model.tabs.count)
@@ -54,30 +33,32 @@ private struct NativeIosGlassTabBarSwiftUIView: View {
 
   var body: some View {
     GeometryReader { geo in
-      let width = max(1, geo.size.width)
-      let height = max(1, geo.size.height)
-      contentContainer(totalWidth: width, totalHeight: height)
-        .frame(width: width, height: height)
+      contentContainer(totalWidth: max(1, geo.size.width))
         .contentShape(Capsule())
         .gesture(
           DragGesture(minimumDistance: 0)
-            .updating($dragIndex) { value, state, transaction in
+            .onChanged { value in
               guard !model.tabs.isEmpty else { return }
               let count = model.tabs.count
-              let slotWidth = max(1.0, width / CGFloat(count))
+              let slotWidth = max(1.0, geo.size.width / CGFloat(count))
               let idx = min(max(0, Int(value.location.x / slotWidth)), count - 1)
-              if state != idx {
-                transaction.animation = .spring(response: 0.30, dampingFraction: 0.78)
-                state = idx
+              if dragIndex != idx {
+                withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
+                  dragIndex = idx
+                }
                 UISelectionFeedbackGenerator().selectionChanged()
               }
             }
             .onEnded { value in
-              guard !model.tabs.isEmpty else { return }
+              guard !model.tabs.isEmpty else {
+                dragIndex = nil
+                return
+              }
               let count = model.tabs.count
-              let slotWidth = max(1.0, width / CGFloat(count))
+              let slotWidth = max(1.0, geo.size.width / CGFloat(count))
               let idx = min(max(0, Int(value.location.x / slotWidth)), count - 1)
-              withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
+              withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
+                dragIndex = nil
                 if model.selectedIndex != idx {
                   model.selectedIndex = idx
                 }
@@ -92,79 +73,26 @@ private struct NativeIosGlassTabBarSwiftUIView: View {
   }
 
   @ViewBuilder
-  private func contentContainer(totalWidth: CGFloat, totalHeight: CGFloat) -> some View {
-    // Explicit 3-layer ZStack:
-    //   zIndex(0): Native Liquid Glass capsule platter (.glassEffect)
-    //   zIndex(1): Sliding active selection pill (no nested glass-on-glass)
-    //   zIndex(2): Foreground SF Symbols, badges, and text strictly ABOVE glass
-    ZStack {
-      glassTrackLayer(totalWidth: totalWidth, totalHeight: totalHeight)
-        .zIndex(0)
-
-      activeSelectionLayer(totalWidth: totalWidth, totalHeight: totalHeight)
-        .zIndex(1)
-
-      tabRow
-        .padding(4)
-        .frame(width: totalWidth, height: totalHeight)
-        .zIndex(2)
-    }
-    .frame(width: totalWidth, height: totalHeight)
-  }
-
-  @ViewBuilder
-  private func glassTrackLayer(totalWidth: CGFloat, totalHeight: CGFloat) -> some View {
+  private func contentContainer(totalWidth: CGFloat) -> some View {
     #if compiler(>=6.2)
     if #available(iOS 26.0, *) {
       GlassEffectContainer(spacing: 6) {
-        Capsule()
-          .fill(Color.clear)
-          .frame(width: totalWidth, height: totalHeight)
-          .glassEffect(.regular.interactive(), in: Capsule())
-          .glassEffectID("tabBarGlassPlatter", in: tabNamespace)
+        ZStack {
+          Capsule()
+            .fill(Color.clear)
+            .glassEffect(.regular.interactive(), in: .capsule)
+          tabRow
+            .padding(4)
+        }
+        .frame(width: totalWidth)
+        .frame(maxHeight: .infinity)
       }
-      .frame(width: totalWidth, height: totalHeight)
-      .allowsHitTesting(false)
     } else {
-      fallbackTrackBackground(totalWidth: totalWidth, totalHeight: totalHeight)
+      fallbackTabBar(totalWidth: totalWidth)
     }
     #else
-    fallbackTrackBackground(totalWidth: totalWidth, totalHeight: totalHeight)
+    fallbackTabBar(totalWidth: totalWidth)
     #endif
-  }
-
-  @ViewBuilder
-  private func activeSelectionLayer(totalWidth: CGFloat, totalHeight: CGFloat) -> some View {
-    HStack(spacing: 2) {
-      ForEach(model.tabs) { tab in
-        Group {
-          if tab.id == highlightedIndex {
-            Capsule()
-              .fill(
-                model.isDark
-                  ? Color.white.opacity(0.16)
-                  : model.accentColor.opacity(0.16)
-              )
-              .overlay(
-                Capsule()
-                  .strokeBorder(
-                    model.isDark
-                      ? Color.white.opacity(0.28)
-                      : model.accentColor.opacity(0.30),
-                    lineWidth: 0.75
-                  )
-              )
-              .matchedGeometryEffect(id: "activeTabDroplet", in: tabNamespace)
-          } else {
-            Color.clear
-          }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
-    }
-    .padding(4)
-    .frame(width: totalWidth, height: totalHeight)
-    .allowsHitTesting(false)
   }
 
   @ViewBuilder
@@ -172,58 +100,80 @@ private struct NativeIosGlassTabBarSwiftUIView: View {
     HStack(spacing: 2) {
       ForEach(model.tabs) { tab in
         let isSelected = tab.id == highlightedIndex
-        let rawSymbol = isSelected ? tab.selectedSfSymbol : tab.sfSymbol
-        let symbolName = rawSymbol.isEmpty ? (isSelected ? "circle.fill" : "circle") : rawSymbol
-        let foregroundColor: Color = isSelected
-          ? model.accentColor
-          : (model.isDark ? Color.white.opacity(0.86) : Color.primary.opacity(0.76))
-
+        let symbolName = isSelected ? tab.selectedSfSymbol : tab.sfSymbol
         VStack(spacing: model.isMinimalist ? 0 : 2) {
           ZStack(alignment: .topTrailing) {
             Image(systemName: symbolName)
-              .renderingMode(.template)
-              .symbolRenderingMode(.monochrome)
               .font(.system(size: model.isMinimalist ? 18 : 20, weight: isSelected ? .semibold : .regular))
-              .foregroundStyle(foregroundColor)
-              .opacity(1.0)
+              .symbolRenderingMode(.hierarchical)
             if tab.hasBadge {
               Circle()
                 .fill(tab.badgeColor)
                 .frame(width: 8, height: 8)
                 .overlay(
                   Circle().stroke(
-                    model.isDark ? Color.black.opacity(0.85) : Color.white.opacity(0.95),
+                    model.isDark ? Color.black.opacity(0.8) : Color.white.opacity(0.9),
                     lineWidth: 1.2
                   )
                 )
                 .offset(x: 4, y: -2)
             }
           }
-          if !model.isMinimalist && !tab.title.isEmpty {
+          if !model.isMinimalist {
             Text(tab.title)
               .font(.system(size: 10, weight: isSelected ? .bold : .medium))
               .lineLimit(1)
               .minimumScaleFactor(0.72)
-              .foregroundStyle(foregroundColor)
-              .opacity(1.0)
           }
         }
+        .foregroundStyle(
+          isSelected
+            ? model.accentColor
+            : (model.isDark ? Color.white.opacity(0.76) : Color.black.opacity(0.72))
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
+        .background {
+          if isSelected {
+            activeDropletBackground
+          }
+        }
       }
     }
   }
 
   @ViewBuilder
-  private func fallbackTrackBackground(totalWidth: CGFloat, totalHeight: CGFloat) -> some View {
-    Capsule()
-      .fill(.ultraThinMaterial)
+  private var activeDropletBackground: some View {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      Color.clear
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffectID("selected_pill", in: selectionNamespace)
+        .matchedGeometryEffect(id: "selected_pill_geo", in: selectionNamespace)
+    } else {
+      fallbackDroplet
+    }
+    #else
+    fallbackDroplet
+    #endif
+  }
+
+  @ViewBuilder
+  private func fallbackTabBar(totalWidth: CGFloat) -> some View {
+    tabRow
+      .padding(4)
+      .frame(width: totalWidth)
+      .frame(maxHeight: .infinity)
+      .background(.ultraThinMaterial, in: Capsule())
       .overlay(
         Capsule()
           .strokeBorder(Color.white.opacity(model.isDark ? 0.22 : 0.45), lineWidth: 0.75)
       )
-      .frame(width: totalWidth, height: totalHeight)
-      .allowsHitTesting(false)
+  }
+
+  private var fallbackDroplet: some View {
+    Capsule()
+      .fill(Color.white.opacity(model.isDark ? 0.14 : 0.42))
+      .matchedGeometryEffect(id: "selected_pill_geo", in: selectionNamespace)
   }
 }
 
@@ -274,7 +224,7 @@ final class NativeIosGlassTabBarPlatformView: NSObject, FlutterPlatformView {
     let model = NativeIosGlassTabBarModel()
     self.channel = channel
     self.model = model
-    self.containerView = InteractiveTabBarContainerView(frame: frame)
+    self.containerView = UIView(frame: frame)
     self.hostingController = UIHostingController(
       rootView: NativeIosGlassTabBarSwiftUIView(
         model: model,
@@ -292,15 +242,23 @@ final class NativeIosGlassTabBarPlatformView: NSObject, FlutterPlatformView {
     hostingController.view.frame = containerView.bounds
 
     containerView.addSubview(hostingController.view)
-    applyParams(args as? [String: Any])
+    applyParams(args as? [String: Any], animated: false)
 
     channel.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "update" else {
+      switch call.method {
+      case "setSelectedIndex":
+        if let idx = call.arguments as? NSNumber {
+          self?.applyParams(["selectedIndex": idx], animated: true)
+        } else if let params = call.arguments as? [String: Any] {
+          self?.applyParams(params, animated: true)
+        }
+        result(nil)
+      case "update":
+        self?.applyParams(call.arguments as? [String: Any], animated: true)
+        result(nil)
+      default:
         result(FlutterMethodNotImplemented)
-        return
       }
-      self?.applyParams(call.arguments as? [String: Any])
-      result(nil)
     }
   }
 
@@ -308,42 +266,55 @@ final class NativeIosGlassTabBarPlatformView: NSObject, FlutterPlatformView {
     return containerView
   }
 
-  private func applyParams(_ params: [String: Any]?) {
-    if let sel = params?["selectedIndex"] as? NSNumber {
-      withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
-        model.selectedIndex = max(0, sel.intValue)
+  private func applyParams(_ params: [String: Any]?, animated: Bool) {
+    let apply = { [weak self] in
+      guard let self = self else { return }
+      if let rawTabs = params?["tabs"] as? [[String: Any]] {
+        let nextTabs = rawTabs.enumerated().map { idx, dict in
+          let badgeInt = (dict["badgeColor"] as? NSNumber)?.intValue
+          return NativeGlassTabItem(
+            id: idx,
+            title: dict["title"] as? String ?? "",
+            sfSymbol: dict["sfSymbol"] as? String ?? "circle",
+            selectedSfSymbol: dict["selectedSfSymbol"] as? String
+              ?? (dict["sfSymbol"] as? String ?? "circle.fill"),
+            hasBadge: (dict["hasBadge"] as? Bool) ?? false,
+            badgeColor: badgeInt.map { Color(tintaArgb: $0) } ?? .red
+          )
+        }
+        if self.model.tabs != nextTabs {
+          self.model.tabs = nextTabs
+        }
       }
-    }
-    if let accent = params?["accentColor"] as? NSNumber {
-      model.accentColor = Color(tintaArgb: accent.intValue)
-    }
-    if let dark = params?["isDark"] as? Bool {
-      model.isDark = dark
-    }
-    if let isMin = params?["isMinimalist"] as? Bool {
-      model.isMinimalist = isMin
-    }
-    if let rawTabs = params?["tabs"] as? [Any] {
-      let tabDicts = rawTabs.compactMap { $0 as? [String: Any] }
-      model.tabs = tabDicts.enumerated().map { idx, dict in
-        let badgeInt = (dict["badgeColor"] as? NSNumber)?.intValue
-        let sym = (dict["sfSymbol"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selSym = (dict["selectedSfSymbol"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedSym = (sym?.isEmpty == false) ? sym! : "circle"
-        let resolvedSel = (selSym?.isEmpty == false) ? selSym! : resolvedSym
-        return NativeGlassTabItem(
-          id: idx,
-          title: dict["title"] as? String ?? "",
-          sfSymbol: resolvedSym,
-          selectedSfSymbol: resolvedSel,
-          hasBadge: (dict["hasBadge"] as? Bool) ?? false,
-          badgeColor: badgeInt.map { Color(tintaArgb: $0) } ?? .red
-        )
+      if let sel = params?["selectedIndex"] as? NSNumber {
+        let maxIdx = max(0, self.model.tabs.count - 1)
+        let clamped = self.model.tabs.isEmpty ? max(0, sel.intValue) : min(max(0, sel.intValue), maxIdx)
+        if self.model.selectedIndex != clamped {
+          if animated {
+            withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
+              self.model.selectedIndex = clamped
+            }
+          } else {
+            self.model.selectedIndex = clamped
+          }
+        }
       }
+      if let accent = params?["accentColor"] as? NSNumber {
+        self.model.accentColor = Color(tintaArgb: accent.intValue)
+      }
+      if let dark = params?["isDark"] as? Bool {
+        self.model.isDark = dark
+      }
+      if let isMin = params?["isMinimalist"] as? Bool {
+        self.model.isMinimalist = isMin
+      }
+      self.containerView.overrideUserInterfaceStyle = self.model.isDark ? .dark : .light
     }
-    containerView.overrideUserInterfaceStyle = model.isDark ? .dark : .light
-    containerView.setNeedsLayout()
-    hostingController.view.setNeedsLayout()
+    if Thread.isMainThread {
+      apply()
+    } else {
+      DispatchQueue.main.async(execute: apply)
+    }
   }
 
   deinit {

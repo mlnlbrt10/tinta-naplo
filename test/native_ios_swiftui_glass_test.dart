@@ -14,6 +14,7 @@ import 'package:tinta_naplo/services/kreta_client.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
 import 'package:tinta_naplo/widgets/animation_helpers.dart';
+import 'package:tinta_naplo/widgets/expandable_profile_card.dart';
 import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
 import 'package:tinta_naplo/widgets/native_ios_glass.dart';
 import 'package:tinta_naplo/widgets/tinta_liquid_glass.dart';
@@ -497,6 +498,146 @@ void main() {
           'onTabSelected',
           1,
         );
+      },
+    );
+
+    test('SwiftUI native glass files are crystal-clear (un-tinted) and use selectionNamespace + selected_pill + interactiveSpring',
+        () {
+      const glassFiles = <String>[
+        'ios/Runner/NativeLiquidGlassView.swift',
+        'ios/Runner/NativeGlassTabBar.swift',
+        'ios/Runner/NativeIosGlassTabBar.swift',
+        'ios/Runner/NativeIosGlassSegmentedBar.swift',
+        'ios/Runner/NativeIosGlassControls.swift',
+      ];
+      for (final path in glassFiles) {
+        final src = File(path).readAsStringSync();
+        expect(
+          src,
+          isNot(contains('.regular.tint(')),
+          reason: '$path must use pure un-tinted Liquid Glass',
+        );
+      }
+
+      const slidingBarFiles = <String>[
+        'ios/Runner/NativeGlassTabBar.swift',
+        'ios/Runner/NativeIosGlassTabBar.swift',
+        'ios/Runner/NativeIosGlassSegmentedBar.swift',
+      ];
+      for (final path in slidingBarFiles) {
+        final src = File(path).readAsStringSync();
+        expect(src, contains('@Namespace private var selectionNamespace'));
+        expect(
+          src,
+          contains('.glassEffectID("selected_pill", in: selectionNamespace)'),
+        );
+        expect(
+          src,
+          contains('withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78))'),
+        );
+      }
+    });
+
+    testWidgets(
+      'GradesScreen iOS FAB stays strictly 56x56 at bottom-right even with UiKitView active, Home filter bar has no icons, and Profile boomerang stays legible mid-dismiss',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 932);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        NativeIosLiquidGlassSurface.useNativeIosPlatformViewOverride = true;
+        addTearDown(() {
+          NativeIosLiquidGlassSurface.useNativeIosPlatformViewOverride = null;
+        });
+
+        final prefs = const UserProfilePrefs(
+          liquidGlassEnabled: true,
+        ).withExtra('demoModeEnabled', true);
+
+        // 1. Grades FAB strictly constrained to 56x56 at bottom-right
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: prefs,
+            child: GradesScreen(
+              allGrades: const <Grade>[],
+              prefs: prefs,
+              onPrefsChanged: (_) {},
+              onRefresh: () async {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+
+        final fabFinder =
+            find.byKey(const ValueKey<String>('native-ios-grades-calc-btn'));
+        expect(fabFinder, findsOneWidget);
+        final fabRect = tester.getRect(fabFinder);
+        expect(fabRect.width, closeTo(56.0, 0.5));
+        expect(fabRect.height, closeTo(56.0, 0.5));
+        expect(fabRect.right, closeTo(430.0 - 16.0, 2.0));
+        expect(fabRect.bottom, closeTo(932.0 - 92.0, 2.0));
+
+        // 2. Home top filter bar sends text labels ONLY (no leading icons)
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: prefs,
+            child: HomeScreen(
+              initialSession: _iosDemoSession(),
+              kretaClient: KretaClient(),
+              prefs: prefs,
+              onPrefsChanged: (_) {},
+              onLogout: () async {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+
+        final segBars = tester
+            .widgetList<NativeIosGlassSegmentedBar>(
+              find.byType(NativeIosGlassSegmentedBar),
+            )
+            .where((bar) => bar.items.any((i) => i.label == 'Számonkérések'))
+            .toList();
+        expect(segBars, isNotEmpty);
+        for (final item in segBars.first.items) {
+          expect(item.sfSymbol, isNull);
+          expect(item.fallbackIcon, isNull);
+        }
+
+        // 3. Profile sheet opens and closes via unified boomerang without premature fade-out
+        await tester.tap(find.byType(ProfileTopBarAvatar));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          find.byKey(const ValueKey<String>('profile-floating-sheet-surface')),
+          findsOneWidget,
+        );
+        await tester.pumpAndSettle();
+
+        // Dismiss via top-left scrim tap and verify content stays visible mid-dismiss
+        await tester.tapAt(const Offset(24, 48));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+        final surfaceFinder =
+            find.byKey(const ValueKey<String>('profile-floating-sheet-surface'));
+        expect(surfaceFinder, findsOneWidget);
+        final opacityWidgets = tester.widgetList<Opacity>(
+          find.ancestor(of: surfaceFinder, matching: find.byType(Opacity)),
+        );
+        expect(opacityWidgets, isNotEmpty);
+        expect(opacityWidgets.first.opacity, greaterThan(0.9));
+
+        await tester.pumpAndSettle();
+        expect(surfaceFinder, findsNothing);
+
+        await tester.pump(const Duration(seconds: 20));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 20));
+        expect(tester.takeException(), isNull);
       },
     );
   });

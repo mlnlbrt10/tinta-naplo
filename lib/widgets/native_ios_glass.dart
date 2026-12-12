@@ -103,16 +103,27 @@ class NativeIosGlassTabBar extends StatefulWidget {
 Widget _boundedUiKitView({
   required double defaultWidth,
   required double defaultHeight,
+  double? fixedWidth,
+  double? fixedHeight,
   required Widget child,
 }) {
+  if (fixedWidth != null && fixedHeight != null) {
+    return SizedBox(
+      width: fixedWidth,
+      height: fixedHeight,
+      child: child,
+    );
+  }
   return LayoutBuilder(
     builder: (context, constraints) {
-      final w = constraints.hasBoundedWidth && constraints.maxWidth.isFinite
-          ? constraints.maxWidth
-          : defaultWidth;
-      final h = constraints.hasBoundedHeight && constraints.maxHeight.isFinite
-          ? constraints.maxHeight
-          : defaultHeight;
+      final w = fixedWidth ??
+          (constraints.hasBoundedWidth && constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : defaultWidth);
+      final h = fixedHeight ??
+          (constraints.hasBoundedHeight && constraints.maxHeight.isFinite
+              ? constraints.maxHeight
+              : defaultHeight);
       return SizedBox(width: w, height: h, child: child);
     },
   );
@@ -228,6 +239,7 @@ class _NativeIosGlassTabBarState extends State<NativeIosGlassTabBar> {
     return _boundedUiKitView(
       defaultWidth: 320,
       defaultHeight: widget.height,
+      fixedHeight: widget.height,
       child: UiKitView(
         viewType: 'tinta/native_ios_glass_tab_bar',
         creationParams: _buildParams(),
@@ -453,6 +465,7 @@ class _NativeIosGlassSegmentedBarState
     return _boundedUiKitView(
       defaultWidth: 320,
       defaultHeight: widget.height,
+      fixedHeight: widget.height,
       child: UiKitView(
         viewType: 'tinta/native_ios_glass_segmented_bar',
         creationParams: _buildParams(),
@@ -624,6 +637,8 @@ class _NativeIosGlassButtonState extends State<NativeIosGlassButton> {
     return _boundedUiKitView(
       defaultWidth: resolvedDefaultWidth,
       defaultHeight: resolvedHeight,
+      fixedWidth: widget.width,
+      fixedHeight: widget.height,
       child: UiKitView(
         viewType: 'tinta/native_ios_glass_button',
         creationParams: _buildParams(),
@@ -796,6 +811,7 @@ class _NativeIosGlassSliderState extends State<NativeIosGlassSlider> {
     return _boundedUiKitView(
       defaultWidth: 240,
       defaultHeight: 38,
+      fixedHeight: 38,
       child: UiKitView(
         key: widget.sliderKey,
         viewType: 'tinta/native_ios_glass_slider',
@@ -809,6 +825,210 @@ class _NativeIosGlassSliderState extends State<NativeIosGlassSlider> {
               widget.onChanged?.call((call.arguments as num).toDouble());
             } else if (call.method == 'onChangeEnd' && call.arguments is num) {
               widget.onChangeEnd?.call((call.arguments as num).toDouble());
+            }
+          });
+        },
+      ),
+    );
+  }
+}
+
+/// Genuine native iOS SwiftUI Liquid Glass floating bottom tab bar backed by
+/// `ios/Runner/NativeGlassTabBar.swift` (`"native_ios_glass_tab_bar"`), strictly
+/// height-constrained inside `SizedBox(height: 68)` so it never stretches
+/// vertically and syncs `selectedIndex` bidirectionally via `MethodChannel`.
+class NativeGlassTabBar extends StatefulWidget {
+  final int selectedIndex;
+  final ValueChanged<int> onTabSelected;
+  final List<String> titles;
+  final bool hasAbsencesBadge;
+  final Color? absencesBadgeColor;
+
+  const NativeGlassTabBar({
+    super.key,
+    required this.selectedIndex,
+    required this.onTabSelected,
+    this.titles = const <String>[
+      'Főoldal',
+      'Jegyek',
+      'Órarend',
+      'Hiányzások',
+    ],
+    this.hasAbsencesBadge = false,
+    this.absencesBadgeColor,
+  });
+
+  @override
+  State<NativeGlassTabBar> createState() => _NativeGlassTabBarState();
+}
+
+class _NativeGlassTabBarState extends State<NativeGlassTabBar> {
+  MethodChannel? _channel;
+  ThemeData? _theme;
+  int? _lastSyncedAccentArgb;
+  bool? _lastSyncedIsDark;
+
+  Map<String, dynamic> _buildParams(ThemeData theme) => <String, dynamic>{
+        'selectedIndex': widget.selectedIndex,
+        'accentColor': theme.colorScheme.primary.toARGB32(),
+        'isDark': theme.brightness == Brightness.dark,
+        'hasAbsencesBadge': widget.hasAbsencesBadge,
+        'absencesBadgeColor':
+            (widget.absencesBadgeColor ?? Colors.red).toARGB32(),
+        'titles': widget.titles,
+      };
+
+  void _syncToNative(ThemeData theme) {
+    _lastSyncedAccentArgb = theme.colorScheme.primary.toARGB32();
+    _lastSyncedIsDark = theme.brightness == Brightness.dark;
+    _channel
+        ?.invokeMethod<void>('update', _buildParams(theme))
+        .catchError((_) {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final theme = Theme.of(context);
+    _theme = theme;
+    final accentArgb = theme.colorScheme.primary.toARGB32();
+    final isDark = theme.brightness == Brightness.dark;
+    if (_channel != null &&
+        (_lastSyncedAccentArgb != accentArgb || _lastSyncedIsDark != isDark)) {
+      _syncToNative(theme);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant NativeGlassTabBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final theme = _theme;
+    if (theme != null && _channel != null) {
+      _syncToNative(theme);
+    }
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  IconData _fallbackIconFor(int index) {
+    switch (index) {
+      case 0:
+        return Icons.home_rounded;
+      case 1:
+        return Icons.star_rounded;
+      case 2:
+        return Icons.calendar_month_rounded;
+      default:
+        return Icons.schedule_rounded;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    _theme = theme;
+    final isDark = theme.brightness == Brightness.dark;
+    final scheme = theme.colorScheme;
+
+    if (!NativeIosLiquidGlassSurface.shouldUseNativeView) {
+      return SizedBox(
+        height: 68,
+        child: Container(
+          height: 64,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          decoration: BoxDecoration(
+            color:
+                (isDark ? Colors.white : Colors.black).withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: (isDark ? Colors.white : Colors.black)
+                  .withValues(alpha: 0.16),
+            ),
+          ),
+          child: Row(
+            children: [
+              for (int i = 0; i < widget.titles.length; i++)
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => widget.onTabSelected(i),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(
+                                _fallbackIconFor(i),
+                                size: 22,
+                                color: i == widget.selectedIndex
+                                    ? scheme.primary
+                                    : scheme.onSurface.withValues(alpha: 0.72),
+                              ),
+                              if (i == 3 && widget.hasAbsencesBadge)
+                                Positioned(
+                                  top: -2,
+                                  right: -4,
+                                  child: Container(
+                                    key: const ValueKey<String>(
+                                      'bottom-nav-absences-dot',
+                                    ),
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: widget.absencesBadgeColor ??
+                                          Colors.red,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          Text(
+                            widget.titles[i],
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: i == widget.selectedIndex
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: i == widget.selectedIndex
+                                  ? scheme.primary
+                                  : scheme.onSurface.withValues(alpha: 0.72),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    _lastSyncedAccentArgb = scheme.primary.toARGB32();
+    _lastSyncedIsDark = isDark;
+
+    return SizedBox(
+      height: 68,
+      child: UiKitView(
+        viewType: 'native_ios_glass_tab_bar',
+        creationParams: _buildParams(theme),
+        creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: (int id) {
+          final ch = MethodChannel('native_ios_glass_tab_bar_$id');
+          _channel = ch;
+          ch.setMethodCallHandler((call) async {
+            if (call.method == 'onTabSelected' && call.arguments is int) {
+              widget.onTabSelected(call.arguments as int);
             }
           });
         },

@@ -378,7 +378,8 @@ class LiquidGlassPillSurface extends StatelessWidget {
     }
 
     final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
-    if (!solidBase &&
+    if (!isIOSPlatform &&
+        !solidBase &&
         TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       final activeT = math.max(t, motionScope?.motionFactor ?? 0.0).clamp(0.0, 1.0);
       final dropletTint = isDark
@@ -1889,7 +1890,8 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
               builder: (context, _) {
                 final effectivePrefs =
                     AppProvidersScope.maybeOf(context)?.settings.prefs;
-                final isRealGlass = resolvedLiquidGlassEnabled &&
+                final isRealGlass = !isIOSPlatform &&
+                    resolvedLiquidGlassEnabled &&
                     TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
                 final pos = _physics.pillAnim.value;
                 final offsetY =
@@ -2237,7 +2239,9 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                 key: item.key,
                 label: item.label,
                 subLabel: item.subLabel,
-                sfSymbol: sfSymbolForMaterialIcon(item.icon),
+                sfSymbol: item.icon == null
+                    ? null
+                    : sfSymbolForMaterialIcon(item.icon),
                 fallbackIcon: item.icon,
                 isHighlighted: item.isHighlighted,
               ),
@@ -2245,7 +2249,8 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
         ),
       );
     }
-    final useRealShaderTrack = liquidGlass &&
+    final useRealShaderTrack = !isIOSPlatform &&
+        liquidGlass &&
         TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
 
     if (useRealShaderTrack && widget.items.length >= 2) {

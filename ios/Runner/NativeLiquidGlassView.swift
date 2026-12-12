@@ -103,25 +103,11 @@ private struct NativeGlassSurfaceSwiftUIView: View {
   @ViewBuilder
   private var capsuleGlassView: some View {
     if model.isInteractive {
-      if let tint = model.tintColor {
-        Color.clear
-          .glassEffect(
-            .regular.tint(tint.opacity(model.tintOpacity)).interactive(),
-            in: Capsule()
-          )
-      } else {
-        Color.clear
-          .glassEffect(.regular.interactive(), in: Capsule())
-      }
-    } else if let tint = model.tintColor {
       Color.clear
-        .glassEffect(
-          .regular.tint(tint.opacity(model.tintOpacity)),
-          in: Capsule()
-        )
+        .glassEffect(.regular.interactive(), in: .capsule)
     } else {
       Color.clear
-        .glassEffect(.regular, in: Capsule())
+        .glassEffect(.regular, in: .capsule)
     }
   }
 
@@ -130,22 +116,8 @@ private struct NativeGlassSurfaceSwiftUIView: View {
   private var roundedRectGlassView: some View {
     let shape = RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous)
     if model.isInteractive {
-      if let tint = model.tintColor {
-        Color.clear
-          .glassEffect(
-            .regular.tint(tint.opacity(model.tintOpacity)).interactive(),
-            in: shape
-          )
-      } else {
-        Color.clear
-          .glassEffect(.regular.interactive(), in: shape)
-      }
-    } else if let tint = model.tintColor {
       Color.clear
-        .glassEffect(
-          .regular.tint(tint.opacity(model.tintOpacity)),
-          in: shape
-        )
+        .glassEffect(.regular.interactive(), in: shape)
     } else {
       Color.clear
         .glassEffect(.regular, in: shape)
@@ -160,10 +132,6 @@ private struct NativeGlassSurfaceSwiftUIView: View {
         .fill(.ultraThinMaterial)
         .overlay(
           Capsule()
-            .fill(fallbackTintOverlay)
-        )
-        .overlay(
-          Capsule()
             .strokeBorder(
               Color.white.opacity(model.isDark ? 0.22 : 0.50),
               lineWidth: 0.75
@@ -175,24 +143,12 @@ private struct NativeGlassSurfaceSwiftUIView: View {
         .fill(.ultraThinMaterial)
         .overlay(
           shape
-            .fill(fallbackTintOverlay)
-        )
-        .overlay(
-          shape
             .strokeBorder(
               Color.white.opacity(model.isDark ? 0.22 : 0.50),
               lineWidth: 0.75
             )
         )
     }
-  }
-
-  private var fallbackTintOverlay: Color {
-    if let tint = model.tintColor {
-      return tint.opacity(model.tintOpacity * 0.45)
-    }
-    return (model.isDark ? Color.black : Color.white)
-      .opacity(model.isDark ? 0.08 : 0.14)
   }
 }
 
