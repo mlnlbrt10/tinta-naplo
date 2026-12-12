@@ -61,7 +61,7 @@ class DeveloperIconBubble extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: accentColor.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(13),
+        shape: BoxShape.circle,
         border: Border.all(
           color: isDark
               ? Colors.white.withValues(alpha: 0.08)
@@ -284,7 +284,6 @@ class DeveloperOptionsMenuList extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 10),
             _DeveloperCategoryCard(
               key: const ValueKey<String>('dev-hub-tile-system'),
               prefs: prefs,
@@ -318,7 +317,7 @@ class DeveloperOptionsMenuList extends StatelessWidget {
           subtitle: uwu('Óraszám cache, Wear OS, MenetrendGO és külső eszközök'),
           initiallyExpanded: true,
           children: [
-            if (isAndroidPlatform) ...[
+            if (isAndroidPlatform)
               _DeveloperCategoryCard(
                 key: const ValueKey<String>('dev-hub-tile-integrations'),
                 prefs: prefs,
@@ -336,44 +335,47 @@ class DeveloperOptionsMenuList extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 10),
-            ],
-            RealGlassActionButton(
-              buttonKey:
-                  const ValueKey<String>('dev-clear-held-lessons-cache-btn'),
-              prefs: prefs,
-              borderRadius: 16,
+            Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              onTap: () => _clearHeldLessonsCache(context),
-              fallback: OutlinedButton.icon(
-                key: const ValueKey<String>('dev-clear-held-lessons-cache-btn'),
-                onPressed: () => _clearHeldLessonsCache(context),
-                icon: const Icon(Icons.event_repeat_rounded, size: 17),
-                label: Text(
-                  uwu('Megtartott órák (Hiányzások) cache törlése'),
-                  style: const TextStyle(fontSize: 12.5),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.event_repeat_rounded,
-                    size: 17,
-                    color: Theme.of(context).colorScheme.primary,
+              child: RealGlassActionButton(
+                buttonKey:
+                    const ValueKey<String>('dev-clear-held-lessons-cache-btn'),
+                prefs: prefs,
+                expandWidth: true,
+                borderRadius: 14,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                onTap: () => _clearHeldLessonsCache(context),
+                fallback: OutlinedButton.icon(
+                  key: const ValueKey<String>('dev-clear-held-lessons-cache-btn'),
+                  onPressed: () => _clearHeldLessonsCache(context),
+                  icon: const Icon(Icons.event_repeat_rounded, size: 17),
+                  label: Text(
+                    uwu('Megtartott órák (Hiányzások) cache törlése'),
+                    style: const TextStyle(fontSize: 12.5),
                   ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      uwu('Megtartott órák (Hiányzások) cache törlése'),
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.onSurface,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.event_repeat_rounded,
+                      size: 17,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        uwu('Megtartott órák (Hiányzások) cache törlése'),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -394,52 +396,41 @@ class DeveloperOptionsMenuList extends StatelessWidget {
               prefs: prefs,
               onPrefsChanged: onPrefsChanged,
             ),
-            const SizedBox(height: 10),
-            Material(
-              color: scheme.primary.withValues(alpha: 0.10),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: BorderSide(
-                  color: scheme.primary.withValues(alpha: 0.32),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                child: TintaSwitchListTile(
-                  key: const ValueKey<String>('dev-stacked-home-tiles-switch'),
-                  contentPadding: EdgeInsets.zero,
-                  activeThumbColor: scheme.primary,
-                  title: Text(
-                    uwu('Kártyapakli a Főoldalon'),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14.5,
-                    ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              child: TintaSwitchListTile(
+                key: const ValueKey<String>('dev-stacked-home-tiles-switch'),
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: scheme.primary,
+                title: Text(
+                  uwu('Kártyapakli a Főoldalon'),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
                   ),
-                  subtitle: Text(
-                    uwu(
-                      'A Főoldal felső összefoglaló kártyáit kompakt, lapozható kártyapakliba rendezi',
-                    ),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: scheme.onSurface.withValues(alpha: 0.72),
-                    ),
-                  ),
-                  value: prefs.devStackedHomeTilesEnabled,
-                  onChanged: (val) {
-                    HapticFeedback.mediumImpact();
-                    _applyDevPrefs(
-                      context,
-                      nextPrefs: prefs.withDevStackedHomeTilesEnabled(val),
-                      onPrefsChanged: onPrefsChanged,
-                    );
-                  },
                 ),
+                subtitle: Text(
+                  uwu(
+                    'Kompakt, lapozható felső összefoglaló kártyák a Főoldalon',
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurface.withValues(alpha: 0.68),
+                  ),
+                ),
+                value: prefs.devStackedHomeTilesEnabled,
+                onChanged: (val) {
+                  HapticFeedback.mediumImpact();
+                  _applyDevPrefs(
+                    context,
+                    nextPrefs: prefs.withDevStackedHomeTilesEnabled(val),
+                    onPrefsChanged: onPrefsChanged,
+                  );
+                },
               ),
             ),
-            const SizedBox(height: 10),
             _DeveloperCategoryCard(
               key: const ValueKey<String>('dev-hub-tile-appearance'),
               prefs: prefs,
@@ -462,7 +453,6 @@ class DeveloperOptionsMenuList extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 10),
             _DeveloperCategoryCard(
               key: const ValueKey<String>('dev-hub-tile-demo'),
               prefs: prefs,
@@ -984,87 +974,111 @@ class _DevCollapsibleSectionState extends State<_DevCollapsibleSection> {
       theme.brightness,
     );
 
-    return SoftGlassCard(
-      prefs: widget.prefs,
-      padding: EdgeInsets.zero,
-      borderRadius: OledTheme.largeRadius,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            borderRadius: OledTheme.largeRadius,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              setState(() => _expanded = !_expanded);
-            },
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-              child: Row(
-                children: [
-                  DeveloperIconBubble(
-                    icon: widget.icon,
-                    accentColor: fgAccent,
-                    size: 38,
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(widget.prefs);
+    final groupBg = OledTheme.groupedSurface(
+      scheme,
+      theme.brightness,
+      isRealGlass: isRealGlass,
+    );
+    final groupBorder = OledTheme.groupedBorder(
+      theme.brightness,
+      isRealGlass: isRealGlass,
+    );
+    final insetDividerColor = OledTheme.groupedDivider(theme.brightness);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: groupBg,
+        borderRadius: OledTheme.cardRadius,
+        border: Border.all(color: groupBorder, width: 1.0),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(19),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _expanded = !_expanded);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+                  child: Row(
+                    children: [
+                      DeveloperIconBubble(
+                        icon: widget.icon,
+                        accentColor: fgAccent,
+                        size: 38,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.title,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14.5,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              widget.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurface.withValues(alpha: 0.65),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      AnimatedRotation(
+                        turns: _expanded ? 0.5 : 0.0,
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        child: Icon(
+                          Icons.expand_more_rounded,
+                          color: scheme.onSurface.withValues(alpha: 0.65),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.title,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 14.5,
+                ),
+              ),
+              AnimatedCrossFade(
+                firstChild: const SizedBox.shrink(),
+                secondChild: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Divider(height: 1, color: insetDividerColor),
+                    for (int i = 0; i < widget.children.length; i++) ...[
+                      if (i > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 58, right: 14),
+                          child: Container(
+                            height: 1,
+                            color: insetDividerColor,
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          widget.subtitle,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurface.withValues(alpha: 0.68),
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  AnimatedRotation(
-                    turns: _expanded ? 0.5 : 0.0,
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    child: Icon(
-                      Icons.expand_more_rounded,
-                      color: scheme.onSurface.withValues(alpha: 0.65),
-                    ),
-                  ),
-                ],
+                      widget.children[i],
+                    ],
+                  ],
+                ),
+                crossFadeState: _expanded
+                    ? CrossFadeState.showSecond
+                    : CrossFadeState.showFirst,
+                duration: const Duration(milliseconds: 200),
+                sizeCurve: Curves.easeOutCubic,
               ),
-            ),
+            ],
           ),
-          AnimatedCrossFade(
-            firstChild: const SizedBox.shrink(),
-            secondChild: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Divider(
-                    height: 1,
-                    color: theme.dividerColor.withValues(alpha: 0.40),
-                  ),
-                  const SizedBox(height: 12),
-                  ...widget.children,
-                ],
-              ),
-            ),
-            crossFadeState: _expanded
-                ? CrossFadeState.showSecond
-                : CrossFadeState.showFirst,
-            duration: const Duration(milliseconds: 200),
-            sizeCurve: Curves.easeOutCubic,
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1156,11 +1170,9 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
     final fgAccent = OledTheme.semanticForeground(accent, theme.brightness);
     final tuning = LiquidGlassTuning.fromJson(prefs.devLiquidGlassTuningMap);
 
-    return SoftGlassCard(
+    return Padding(
       key: const ValueKey<String>('dev-real-liquid-glass-card'),
-      prefs: prefs,
-      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-      borderRadius: OledTheme.largeRadius,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1453,76 +1465,67 @@ class _DeveloperCategoryCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
-    return ChristmasSnowCap(
-      enabled: prefs.christmasModeEnabled,
-      child: SoftGlassCard(
-        prefs: prefs,
-        padding: EdgeInsets.zero,
-        borderRadius: OledTheme.largeRadius,
-        child: TactileBounce(
-          pressedScale: 0.98,
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              children: [
-                DeveloperIconBubble(icon: icon, accentColor: accent),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        uwu(title),
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        uwu(subtitle),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurface.withValues(alpha: 0.65),
-                        ),
-                      ),
-                    ],
+    return InkWell(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            DeveloperIconBubble(icon: icon, accentColor: accent),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    uwu(title),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurface,
+                    ),
                   ),
-                ),
-                if (statusBadge != null) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 3.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: accent.withValues(alpha: 0.42),
-                      ),
-                    ),
-                    child: Text(
-                      uwuLabel(statusBadge!),
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: accent,
-                      ),
+                  const SizedBox(height: 2),
+                  Text(
+                    uwu(subtitle),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurface.withValues(alpha: 0.65),
                     ),
                   ),
                 ],
-                const SizedBox(width: 6),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: scheme.onSurface.withValues(alpha: 0.68),
-                ),
-              ],
+              ),
             ),
-          ),
+            if (statusBadge != null) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 3.5,
+                ),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  uwuLabel(statusBadge!),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: accent,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(width: 6),
+            Icon(
+              Icons.chevron_right_rounded,
+              color: scheme.onSurface.withValues(alpha: 0.54),
+            ),
+          ],
         ),
       ),
     );
@@ -4092,6 +4095,74 @@ class _DeveloperAuthNetworkSubPageState
                     ],
                   ),
                 ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const _DevSectionHeader(
+            'KRÉTA Üzenetek Diagnosztika',
+            icon: Icons.mail_outline_rounded,
+          ),
+          SoftGlassCard(
+            key: const ValueKey<String>('dev-messages-diagnostics-card'),
+            prefs: activePrefs,
+            padding: const EdgeInsets.all(18),
+            borderRadius: OledTheme.largeRadius,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        uwu('Postaláda végpont napló (utolsó 30)'),
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: uwuLabel(
+                        'Üzenetek próba lekérése',
+                        enabled: activePrefs.uwuModeEnabled,
+                      ),
+                      onPressed: () async {
+                        final sess = _storedSession ?? await _storage.loadSession();
+                        if (sess == null) return;
+                        KretaClient? temp;
+                        try {
+                          final client = widget.kretaClient ??
+                              (temp = KretaClient(storage: _storage));
+                          await client.fetchMessages(sess);
+                        } finally {
+                          temp?.close();
+                        }
+                        if (mounted) setState(() {});
+                      },
+                      icon: const Icon(Icons.sync_rounded, size: 18),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  constraints: const BoxConstraints(maxHeight: 200),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHigh.withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      KretaClient.formatMessageDiagnostics(),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontFamily: 'monospace',
+                        height: 1.4,
+                        color: scheme.onSurface.withValues(alpha: 0.9),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),

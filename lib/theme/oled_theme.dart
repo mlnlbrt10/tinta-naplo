@@ -251,6 +251,9 @@ class OledTheme {
   static const Color surfaceDark = Color(0xFF111413);
   static const Color surfaceElevated = Color(0xFF161A19);
   static const Color borderSubtle = Color(0xFF1E2321);
+  static const Color m3CardSurfaceDark = Color(0xFF141816);
+  static const Color m3CardBorderDark = Color(0xFF222825);
+  static const Color m3InsetDividerDark = Color(0xFF1F2522);
   static const Color navSurfaceDark = Color(0xFF121514);
   static const Color navBorderDark = Color(0xFF242927);
   static const Color christmasFrostHairlineDark = Color(0xFF25322D);
@@ -335,6 +338,49 @@ class OledTheme {
       brightness == Brightness.dark
           ? neutralBadgeGlyphDark
           : scheme.onSurface.withValues(alpha: 0.86);
+
+  /// Returns `true` when the viewport should render the wide/landscape
+  /// two-pane interface (`Orientation.landscape` or logical width >= 640dp).
+  static bool isLandscapeLayout(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return media.orientation == Orientation.landscape ||
+        media.size.width >= 640.0;
+  }
+
+  /// Unified M3 grouped container fill (`#141816` on dark, `#F4F6F8` on light).
+  static Color groupedSurface(
+    ColorScheme scheme,
+    Brightness brightness, {
+    bool isRealGlass = false,
+  }) {
+    if (brightness == Brightness.dark) {
+      return isRealGlass
+          ? Colors.white.withValues(alpha: 0.06)
+          : m3CardSurfaceDark;
+    }
+    return isRealGlass
+        ? Colors.white.withValues(alpha: 0.72)
+        : const Color(0xFFF4F6F8);
+  }
+
+  /// Unified M3 grouped container 1px border (`#222825` on dark).
+  static Color groupedBorder(
+    Brightness brightness, {
+    bool isRealGlass = false,
+  }) {
+    if (brightness == Brightness.dark) {
+      return isRealGlass
+          ? Colors.white.withValues(alpha: 0.12)
+          : m3CardBorderDark;
+    }
+    return Colors.black.withValues(alpha: isRealGlass ? 0.08 : 0.06);
+  }
+
+  /// Unified M3 1px inset divider (`#1F2522` on dark).
+  static Color groupedDivider(Brightness brightness) =>
+      brightness == Brightness.dark
+          ? m3InsetDividerDark
+          : Colors.black.withValues(alpha: 0.06);
 
   /// Selectable 2D Material vector icons for the student profile avatar.
   static const List<IconData> avatarIcons = [

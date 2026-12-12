@@ -470,11 +470,13 @@ void main() {
         expect(find.text('Házik'), findsOneWidget);
         expect(find.text('Számonkérések'), findsOneWidget);
         expect(find.text('Lightweight Card'), findsOneWidget);
-        // Scrolling cards use LiquidStretch WITHOUT per-card BackdropFilter!
+        // Scrolling cards use lightweight translucent frosted surface WITHOUT LiquidStretch or BackdropFilter!
         expect(
           find.descendant(
             of: find.byKey(const ValueKey<String>('lightweight-scroll-card')),
-            matching: find.byType(LiquidStretch),
+            matching: find.byKey(
+              const ValueKey<String>('real-glass-translucent-card'),
+            ),
           ),
           findsOneWidget,
         );

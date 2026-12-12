@@ -534,30 +534,33 @@ class _GradeStreakBreakdownSheet extends StatelessWidget {
         );
         final recent = snap.timeline.reversed.take(8).toList(growable: false);
 
-        final translucentFill = scheme.onSurface.withValues(
-          alpha: isDark ? 0.045 : 0.03,
+        final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(prefs);
+        final cardSurface = OledTheme.groupedSurface(
+          scheme,
+          theme.brightness,
+          isRealGlass: isRealGlass,
         );
-        final translucentBorderColor = scheme.onSurface.withValues(
-          alpha: isDark ? 0.09 : 0.08,
+        final cardBorder = OledTheme.groupedBorder(
+          theme.brightness,
+          isRealGlass: isRealGlass,
         );
-        final sectionDividerColor = scheme.onSurface.withValues(
-          alpha: isDark ? 0.08 : 0.07,
-        );
+        final insetDividerColor = OledTheme.groupedDivider(theme.brightness);
+        final sectionDividerColor = insetDividerColor;
 
         final lazyItems = <WidgetBuilder>[
           (ctx) => Row(
                 children: [
                   Container(
-                    width: 46,
-                    height: 46,
+                    width: 40,
+                    height: 40,
                     decoration: BoxDecoration(
                       color: flameColor.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(14),
+                      shape: BoxShape.circle,
                     ),
                     child: const Icon(
                       Icons.local_fire_department_rounded,
                       color: flameColor,
-                      size: 26,
+                      size: 20,
                     ),
                   ),
                   const SizedBox(width: 14),
@@ -595,51 +598,59 @@ class _GradeStreakBreakdownSheet extends StatelessWidget {
               ),
           (_) => Padding(
                 padding: const EdgeInsets.only(top: 18),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _StreakStatTile(
-                        icon: Icons.local_fire_department_rounded,
-                        color: flameColor,
-                        value: '${snap.currentStreak}',
-                        label: uwuLabel('Aktuális', enabled: uwuOn),
-                        isDark: isDark,
-                      ),
+                child: Container(
+                  key: const ValueKey<String>('streak-stats-unified-group'),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  decoration: BoxDecoration(
+                    color: cardSurface,
+                    borderRadius: OledTheme.cardRadius,
+                    border: Border.all(color: cardBorder, width: 1.0),
+                  ),
+                  child: IntrinsicHeight(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _StreakStatColumn(
+                            icon: Icons.local_fire_department_rounded,
+                            color: flameColor,
+                            value: '${snap.currentStreak}',
+                            label: uwuLabel('Aktuális', enabled: uwuOn),
+                          ),
+                        ),
+                        Container(width: 1, color: insetDividerColor),
+                        Expanded(
+                          child: _StreakStatColumn(
+                            icon: Icons.emoji_events_rounded,
+                            color: const Color(0xFFF59E0B),
+                            value: '${snap.bestStreak}',
+                            label: uwuLabel('Rekord', enabled: uwuOn),
+                          ),
+                        ),
+                        Container(width: 1, color: insetDividerColor),
+                        Expanded(
+                          child: _StreakStatColumn(
+                            icon: Icons.ac_unit_rounded,
+                            color: freezeColor,
+                            value: '${snap.availableFreezes}',
+                            label: uwuLabel('Szériamentő', enabled: uwuOn),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _StreakStatTile(
-                        icon: Icons.emoji_events_rounded,
-                        color: const Color(0xFFF59E0B),
-                        value: '${snap.bestStreak}',
-                        label: uwuLabel('Rekord', enabled: uwuOn),
-                        isDark: isDark,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _StreakStatTile(
-                        icon: Icons.ac_unit_rounded,
-                        color: freezeColor,
-                        value: '${snap.availableFreezes}',
-                        label: uwuLabel('Szériamentő', enabled: uwuOn),
-                        isDark: isDark,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
           (_) => Padding(
-                padding: const EdgeInsets.only(top: 14),
+                padding: const EdgeInsets.only(top: 12),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 14,
                   ),
                   decoration: BoxDecoration(
-                    color: translucentFill,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: translucentBorderColor),
+                    color: cardSurface,
+                    borderRadius: OledTheme.cardRadius,
+                    border: Border.all(color: cardBorder, width: 1.0),
                   ),
                   child: Row(
                     children: [
@@ -668,15 +679,15 @@ class _GradeStreakBreakdownSheet extends StatelessWidget {
               ),
           if (snap.canOfferFreezeRestore)
             (ctx) => Padding(
-                  padding: const EdgeInsets.only(top: 14),
+                  padding: const EdgeInsets.only(top: 12),
                   child: Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
                       color: freezeColor.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(18),
+                      borderRadius: OledTheme.cardRadius,
                       border: Border.all(
                         color: freezeColor.withValues(alpha: 0.65),
-                        width: 1.35,
+                        width: 1.0,
                       ),
                     ),
                     child: Column(
@@ -793,119 +804,147 @@ class _GradeStreakBreakdownSheet extends StatelessWidget {
                     ],
                   ),
                 ),
-            for (final entry in subjectEntries)
-              (ctx) {
-                final override = cfg.subjectRules[entry.key];
-                final isOverridden = override != null;
-                final pillText = isOverridden
-                    ? override.shortLabel
-                    : 'Globális (${cfg.globalRule.shortLabel})';
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: TactileBounce(
-                    key: ValueKey<String>(
-                      'streak-subject-rule-row-${entry.key}',
-                    ),
-                    pressedScale: 0.985,
-                    onTap: () async {
-                      HapticFeedback.selectionClick();
-                      final picked = await _showSubjectStreakRulePickerSheet(
-                        ctx,
-                        subjectName: entry.value,
-                        currentOverride: override,
-                        globalRule: cfg.globalRule,
-                        prefs: prefs,
-                      );
-                      if (picked != null) {
-                        await GradeStreakService.instance.setSubjectRule(
-                          accountKey,
-                          entry.key,
-                          picked.mode,
-                        );
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      decoration: BoxDecoration(
-                        color: translucentFill,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: isOverridden
-                              ? scheme.primary.withValues(alpha: 0.42)
-                              : translucentBorderColor,
-                        ),
-                      ),
-                      child: Row(
+            (ctx) => Container(
+                  key: const ValueKey<String>('streak-subject-rules-group'),
+                  decoration: BoxDecoration(
+                    color: cardSurface,
+                    borderRadius: OledTheme.cardRadius,
+                    border: Border.all(color: cardBorder, width: 1.0),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(19),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Expanded(
-                            child: Text(
-                              entry.value,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
+                          for (int i = 0; i < subjectEntries.length; i++) ...[
+                            if (i > 0)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                ),
+                                child: Container(
+                                  height: 1,
+                                  color: insetDividerColor,
+                                ),
                               ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isOverridden
-                                  ? scheme.primary.withValues(
-                                      alpha: isDark ? 0.18 : 0.12,
-                                    )
-                                  : scheme.onSurface.withValues(
-                                      alpha: isDark ? 0.08 : 0.055,
+                            () {
+                              final entry = subjectEntries[i];
+                              final override = cfg.subjectRules[entry.key];
+                              final isOverridden = override != null;
+                              final pillText = isOverridden
+                                  ? override.shortLabel
+                                  : 'Globális (${cfg.globalRule.shortLabel})';
+                              return InkWell(
+                                key: ValueKey<String>(
+                                  'streak-subject-rule-row-${entry.key}',
+                                ),
+                                onTap: () async {
+                                  HapticFeedback.selectionClick();
+                                  final picked =
+                                      await _showSubjectStreakRulePickerSheet(
+                                    ctx,
+                                    subjectName: entry.value,
+                                    currentOverride: override,
+                                    globalRule: cfg.globalRule,
+                                    prefs: prefs,
+                                  );
+                                  if (picked != null) {
+                                    await GradeStreakService.instance
+                                        .setSubjectRule(
+                                      accountKey,
+                                      entry.key,
+                                      picked.mode,
+                                    );
+                                  }
+                                },
+                                child: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(minHeight: 54),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
                                     ),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: isOverridden
-                                    ? scheme.primary.withValues(alpha: 0.45)
-                                    : scheme.onSurface.withValues(
-                                        alpha: isDark ? 0.12 : 0.09,
-                                      ),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  uwuLabel(pillText, enabled: uwuOn),
-                                  softWrap: false,
-                                  style: theme.textTheme.labelMedium?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                    color: isOverridden
-                                        ? scheme.primary
-                                        : scheme.onSurface
-                                            .withValues(alpha: 0.85),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            entry.value,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: isOverridden
+                                                ? scheme.primary
+                                                    .withValues(alpha: 0.14)
+                                                : scheme.onSurface.withValues(
+                                                    alpha:
+                                                        isDark ? 0.07 : 0.05,
+                                                  ),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                uwuLabel(
+                                                  pillText,
+                                                  enabled: uwuOn,
+                                                ),
+                                                softWrap: false,
+                                                style: theme
+                                                    .textTheme.labelMedium
+                                                    ?.copyWith(
+                                                  fontWeight: FontWeight.w700,
+                                                  color: isOverridden
+                                                      ? scheme.primary
+                                                      : scheme.onSurface
+                                                          .withValues(
+                                                          alpha: 0.85,
+                                                        ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Icon(
+                                                Icons.unfold_more_rounded,
+                                                size: 16,
+                                                color: isOverridden
+                                                    ? scheme.primary
+                                                    : scheme.onSurface
+                                                        .withValues(
+                                                        alpha: 0.65,
+                                                      ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 6),
-                                Icon(
-                                  Icons.unfold_more_rounded,
-                                  size: 16,
-                                  color: isOverridden
-                                      ? scheme.primary
-                                      : scheme.onSurface
-                                          .withValues(alpha: 0.65),
-                                ),
-                              ],
-                            ),
-                          ),
+                              );
+                            }(),
+                          ],
                         ],
                       ),
                     ),
                   ),
-                );
-              },
+                ),
           ],
           if (recent.isNotEmpty) ...[
             (_) => Padding(
@@ -924,82 +963,99 @@ class _GradeStreakBreakdownSheet extends StatelessWidget {
                     ],
                   ),
                 ),
-            for (final item in recent)
-              (_) {
-                final subj = prefs.resolveSubjectName(
-                  item.grade.subject.name,
-                  item.grade.subject.uid,
-                );
-                final (icon, color, badge) = switch (item.outcome) {
-                  StreakStepOutcome.incremented => (
-                      Icons.local_fire_department_rounded,
-                      flameColor,
-                      '+1 (${item.streakAfter})',
-                    ),
-                  StreakStepOutcome.frozen => (
-                      Icons.ac_unit_rounded,
-                      freezeColor,
-                      'Mentve (${item.streakAfter})',
-                    ),
-                  StreakStepOutcome.broken => (
-                      Icons.heart_broken_rounded,
-                      const Color(0xFFEF4444),
-                      'Megszakadt',
-                    ),
-                };
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
+            (_) => Container(
+                  key: const ValueKey<String>('streak-recent-history-group'),
                   decoration: BoxDecoration(
-                    color: scheme.onSurface.withValues(
-                      alpha: isDark ? 0.04 : 0.025,
-                    ),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: scheme.onSurface.withValues(
-                        alpha: isDark ? 0.07 : 0.06,
-                      ),
+                    color: cardSurface,
+                    borderRadius: OledTheme.cardRadius,
+                    border: Border.all(color: cardBorder, width: 1.0),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(19),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (int i = 0; i < recent.length; i++) ...[
+                          if (i > 0)
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 14),
+                              child: Container(
+                                height: 1,
+                                color: insetDividerColor,
+                              ),
+                            ),
+                          () {
+                            final item = recent[i];
+                            final subj = prefs.resolveSubjectName(
+                              item.grade.subject.name,
+                              item.grade.subject.uid,
+                            );
+                            final (icon, color, badge) = switch (item.outcome) {
+                              StreakStepOutcome.incremented => (
+                                  Icons.local_fire_department_rounded,
+                                  flameColor,
+                                  '+1 (${item.streakAfter})',
+                                ),
+                              StreakStepOutcome.frozen => (
+                                  Icons.ac_unit_rounded,
+                                  freezeColor,
+                                  'Mentve (${item.streakAfter})',
+                                ),
+                              StreakStepOutcome.broken => (
+                                  Icons.heart_broken_rounded,
+                                  const Color(0xFFEF4444),
+                                  'Megszakadt',
+                                ),
+                            };
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 11,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(icon, color: color, size: 19),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      '$subj • ${item.grade.numericValue ?? item.grade.strValue} (${dateFmt.format(item.grade.recordedAt)})',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: color.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      badge,
+                                      style:
+                                          theme.textTheme.labelSmall?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                        color: color,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }(),
+                        ],
+                      ],
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Icon(icon, color: color, size: 19),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '$subj • ${item.grade.numericValue ?? item.grade.strValue} (${dateFmt.format(item.grade.recordedAt)})',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          badge,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: color,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
+                ),
           ],
           if (prefs.modalCloseMode.showBottomButton)
             (ctx) => Padding(
@@ -1196,107 +1252,138 @@ Future<_StreakRuleChoice?> _showSubjectStreakRulePickerSheet(
                 Divider(height: 1, thickness: 1, color: hairline),
                 const SizedBox(height: 10),
                 Flexible(
-                  child: ListView.builder(
-                    shrinkWrap: true,
+                  child: SingleChildScrollView(
                     physics: const FloatingSheetScrollPhysics(
                       parent: AlwaysScrollableScrollPhysics(),
                     ),
-                    itemCount: options.length,
-                    itemBuilder: (_, index) {
-                      final opt = options[index];
-                      final selected = opt.selected;
-                      return RepaintBoundary(
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: TactileBounce(
-                            pressedScale: 0.985,
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              Navigator.of(sheetCtx)
-                                  .pop(_StreakRuleChoice(opt.mode));
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                              decoration: BoxDecoration(
-                                color: selected
-                                    ? sheetScheme.primary
-                                        .withValues(alpha: 0.14)
-                                    : sheetScheme.onSurface.withValues(
-                                        alpha: isDark ? 0.045 : 0.03,
+                    child: Container(
+                      key: const ValueKey<String>(
+                        'streak-subject-rule-options-group',
+                      ),
+                      decoration: BoxDecoration(
+                        color: OledTheme.groupedSurface(
+                          sheetScheme,
+                          sheetTheme.brightness,
+                        ),
+                        borderRadius: OledTheme.cardRadius,
+                        border: Border.all(
+                          color: OledTheme.groupedBorder(sheetTheme.brightness),
+                          width: 1.0,
+                        ),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(19),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (int index = 0;
+                                  index < options.length;
+                                  index++) ...[
+                                if (index > 0)
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                      left: 62,
+                                      right: 14,
+                                    ),
+                                    child: Container(
+                                      height: 1,
+                                      color: OledTheme.groupedDivider(
+                                        sheetTheme.brightness,
                                       ),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: selected
-                                      ? sheetScheme.primary
-                                          .withValues(alpha: 0.62)
-                                      : hairline,
-                                  width: selected ? 1.4 : 1.0,
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 36,
-                                    height: 36,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: sheetScheme.primary
-                                          .withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(11),
-                                    ),
-                                    child: Icon(
-                                      opt.icon,
-                                      size: 18,
-                                      color: sheetScheme.primary,
                                     ),
                                   ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          uwuLabel(opt.label, enabled: uwuOn),
-                                          style: sheetTheme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                            fontWeight: FontWeight.w800,
+                                () {
+                                  final opt = options[index];
+                                  final selected = opt.selected;
+                                  return InkWell(
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      Navigator.of(sheetCtx)
+                                          .pop(_StreakRuleChoice(opt.mode));
+                                    },
+                                    child: Container(
+                                      color: selected
+                                          ? sheetScheme.primary
+                                              .withValues(alpha: 0.08)
+                                          : Colors.transparent,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 12,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            width: 36,
+                                            height: 36,
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: sheetScheme.primary
+                                                  .withValues(alpha: 0.14),
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(
+                                              opt.icon,
+                                              size: 18,
+                                              color: sheetScheme.primary,
+                                            ),
                                           ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          uwuLabel(
-                                            opt.description,
-                                            enabled: uwuOn,
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  uwuLabel(
+                                                    opt.label,
+                                                    enabled: uwuOn,
+                                                  ),
+                                                  style: sheetTheme
+                                                      .textTheme.bodyMedium
+                                                      ?.copyWith(
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  uwuLabel(
+                                                    opt.description,
+                                                    enabled: uwuOn,
+                                                  ),
+                                                  style: sheetTheme
+                                                      .textTheme.labelSmall
+                                                      ?.copyWith(
+                                                    height: 1.3,
+                                                    color: sheetScheme.onSurface
+                                                        .withValues(
+                                                      alpha: 0.68,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
-                                          style: sheetTheme.textTheme.labelSmall
-                                              ?.copyWith(
-                                            height: 1.3,
-                                            color: sheetScheme.onSurface
-                                                .withValues(alpha: 0.68),
-                                          ),
-                                        ),
-                                      ],
+                                          if (selected) ...[
+                                            const SizedBox(width: 8),
+                                            Icon(
+                                              Icons.check_circle_rounded,
+                                              size: 20,
+                                              color: sheetScheme.primary,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                  if (selected) ...[
-                                    const SizedBox(width: 8),
-                                    Icon(
-                                      Icons.check_circle_rounded,
-                                      size: 20,
-                                      color: sheetScheme.primary,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
+                                  );
+                                }(),
+                              ],
+                            ],
                           ),
                         ),
-                      );
-                    },
+                      ),
+                    ),
                   ),
                 ),
                 if (closeMode.showBottomButton) ...[
@@ -1315,36 +1402,26 @@ Future<_StreakRuleChoice?> _showSubjectStreakRulePickerSheet(
   );
 }
 
-class _StreakStatTile extends StatelessWidget {
+class _StreakStatColumn extends StatelessWidget {
   final IconData icon;
   final Color color;
   final String value;
   final String label;
-  final bool isDark;
 
-  const _StreakStatTile({
+  const _StreakStatColumn({
     required this.icon,
     required this.color,
     required this.value,
     required this.label,
-    required this.isDark,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.05)
-            : Colors.black.withValues(alpha: 0.04),
-        border: Border.all(
-          color: color.withValues(alpha: 0.30),
-        ),
-      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, color: color, size: 22),
           const SizedBox(height: 4),

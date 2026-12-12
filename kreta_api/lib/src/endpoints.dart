@@ -70,6 +70,18 @@ class KretaEndpoints {
   static String getEugyintezesSajatMessages() =>
       "$eugyintezesBase/integration-kretamobile-api/v1/kommunikacio/postaladaelemek/sajat";
 
+  static String getEugyintezesApiSajatMessages() =>
+      "$eugyintezesBase/api/v1/kommunikacio/postaladaelemek/sajat";
+
+  static String getSystemMessages(String iss) =>
+      "${kreta(iss)}/ellenorzo/v3/sajat/Rendszeruzenetek";
+
+  static String getEugyintezesMobileInboxMessages() =>
+      "$eugyintezesBase/integration-kretamobile-api/v1/kommunikacio/postaladaelemek/beerkezett";
+
+  static String getEugyintezesMobileSentMessages() =>
+      "$eugyintezesBase/integration-kretamobile-api/v1/kommunikacio/postaladaelemek/elkuldott";
+
   static String getEugyintezesInboxMessages() =>
       "$eugyintezesBase/api/v1/kommunikacio/postaladaelemek/beerkezett";
 

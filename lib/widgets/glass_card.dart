@@ -4,6 +4,7 @@ import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
+import 'christmas_snow_overlay.dart' show SnowAccumulatingCard;
 import 'tinta_liquid_glass.dart';
 
 /// Backwards-compatible alias for [SoftGlassCard].
@@ -576,6 +577,11 @@ class SoftGlassCard extends StatelessWidget {
   final bool isExpanded;
   final bool enableSnowCap;
 
+  /// When `true` (Home day cards), snow gradually accumulates along the top edge
+  /// and can be brushed off with a horizontal drag — but only while Christmas
+  /// mode AND the "Reaktív hóesés a kártyákon" setting are both enabled.
+  final bool reactiveSnow;
+
   const SoftGlassCard({
     super.key,
     required this.prefs,
@@ -587,10 +593,27 @@ class SoftGlassCard extends StatelessWidget {
     this.borderColor,
     this.isExpanded = false,
     this.enableSnowCap = true,
+    this.reactiveSnow = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final card = _buildCard(context);
+    if (!reactiveSnow) return card;
+    final activePrefs =
+        AppProvidersScope.maybeOf(context)?.settings.prefs ?? prefs;
+    if (!activePrefs.christmasModeEnabled ||
+        !activePrefs.christmasReactiveCardSnowEnabled) {
+      return card;
+    }
+    return SnowAccumulatingCard(
+      enabled: true,
+      borderRadius: borderRadius,
+      child: card,
+    );
+  }
+
+  Widget _buildCard(BuildContext context) {
     final activePrefs =
         AppProvidersScope.maybeOf(context)?.settings.prefs ?? prefs;
     final skin = activePrefs.customSkinConfig;

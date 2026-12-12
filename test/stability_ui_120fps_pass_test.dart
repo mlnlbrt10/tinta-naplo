@@ -14,7 +14,9 @@ import 'package:tinta_naplo/services/grade_streak_service.dart';
 import 'package:tinta_naplo/services/kreta_client.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
+import 'package:tinta_naplo/widgets/animation_helpers.dart';
 import 'package:tinta_naplo/widgets/christmas_snowfall_overlay.dart';
+import 'package:tinta_naplo/widgets/expandable_profile_card.dart';
 import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
 import 'package:tinta_naplo/widgets/glass_card.dart';
 import 'package:tinta_naplo/widgets/grade_streak_widgets.dart';
@@ -313,6 +315,12 @@ void main() {
     testWidgets(
       'Bottom nav tap switches destination cleanly with NeverScrollableScrollPhysics on root PageView',
       (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
         final session = _testSession();
         final data = DashboardData(
           student: null,
@@ -659,6 +667,12 @@ void main() {
     testWidgets(
       'Home feed groups day entries without hiding distinct exams/homeworks and keeps compact M3 nav bar',
       (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
         final session = _testSession();
         final today = DateTime.now();
         final tomorrow = today.add(const Duration(days: 1));
@@ -755,6 +769,12 @@ void main() {
           themeStyle: AppThemeStyle.oledPureBlack,
           liquidGlassEnabled: false,
         );
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
 
         await tester.pumpWidget(
           _wrapWithProviders(
@@ -797,6 +817,372 @@ void main() {
         expect(find.textContaining('Optika dolgozat'), findsOneWidget);
         expect(find.textContaining('Első feladat'), findsOneWidget);
         expect(find.textContaining('Második feladat'), findsOneWidget);
+
+        // Zero-gap concentric 4px nav pill padding & matching slot pill geometry
+        final navGlass = tester.widget<LiquidGlassSurface>(
+          find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
+        );
+        expect(navGlass.padding, equals(const EdgeInsets.all(4.0)));
+        final pillTrack = tester.widget<LiquidSpringPillTrack>(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
+            matching: find.byType(LiquidSpringPillTrack),
+          ),
+        );
+        expect(pillTrack.height, closeTo(42.0, 0.01));
+        expect(pillTrack.pillWidth, closeTo(64.0, 0.01));
+        expect(pillTrack.pillHeight, closeTo(42.0, 0.01));
+        final navSize = tester.getSize(
+          find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
+        );
+        expect(navSize.height, closeTo(50.0, 0.01));
+        // With fewer than 5 items, nav bar scales dynamically instead of stretching full width
+        expect(navSize.width, lessThan(tester.view.physicalSize.width));
+
+        // Upcoming exams section header uses clean typography (no orange icon)
+        expect(find.text('Közelgő számonkérések'), findsOneWidget);
+        expect(find.byIcon(Icons.event_note_rounded), findsNothing);
+
+        // Exam rows use exact 40dp monochrome circular badges matching grade size parity
+        final examBadgeFinder = find.byKey(
+          const ValueKey<String>('exam-card-subject-badge-t-2'),
+        );
+        expect(examBadgeFinder, findsOneWidget);
+        final examBadgeSize = tester.getSize(examBadgeFinder);
+        expect(examBadgeSize.width, closeTo(40.0, 0.01));
+        expect(examBadgeSize.height, closeTo(40.0, 0.01));
+        final examBadgeBox = tester.widget<Container>(
+          find.descendant(
+            of: examBadgeFinder,
+            matching: find.byType(Container),
+          ),
+        );
+        final examBadgeDeco = examBadgeBox.decoration! as BoxDecoration;
+        expect(examBadgeDeco.shape, BoxShape.circle);
+        expect(examBadgeDeco.border, isNotNull);
+
+        // Smooth sub-tab filtering without heavy PageView
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('home-subtab-swipe')),
+            matching: find.byType(PageView),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('home-feed-filtered-list')),
+          findsOneWidget,
+        );
+
+        // Reactive card snow is OFF by default even when Christmas mode is toggled on
+        expect(m3Prefs.christmasReactiveCardSnowEnabled, isFalse);
+
+        await tester.pump(const Duration(seconds: 20));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 20));
+      },
+    );
+
+    testWidgets(
+      'Vertical scroll injects damped gust physics into snowfall and reactive card snow toggle wraps day cards cleanly',
+      (tester) async {
+        final ctrl = SnowAccumulationController(particleCount: 24, seed: 5);
+        addTearDown(ctrl.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ChristmasSnowOverlay(
+                enabled: true,
+                controller: ctrl,
+                child: ListView.builder(
+                  itemCount: 30,
+                  itemBuilder: (_, i) => ListTile(title: Text('Row $i')),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 32));
+
+        final sampleFlake = ctrl.particles.firstWhere((p) => !p.isBackground);
+        final baseY = sampleFlake.y = 0.50;
+
+        // Upward drag (scroll down) gusts/lifts snowflakes upward relative to calm fall
+        await tester.drag(find.byType(ListView), const Offset(0, -180));
+        await tester.pump(const Duration(milliseconds: 16));
+        final afterScrollY = sampleFlake.y;
+        expect(afterScrollY, lessThan(baseY));
+
+        // Reactive card snow setting: disabled -> no SnowAccumulatingCard; enabled -> mounted on SoftGlassCard(reactiveSnow: true)
+        const offPrefs = UserProfilePrefs(
+          christmasModeEnabled: true,
+          christmasReactiveCardSnowEnabled: false,
+        );
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: ChristmasSnowOverlay(
+                enabled: true,
+                child: SoftGlassCard(
+                  prefs: offPrefs,
+                  reactiveSnow: true,
+                  child: SizedBox(height: 60, child: Text('SnowOff')),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(find.byType(SnowAccumulatingCard), findsNothing);
+
+        const onPrefs = UserProfilePrefs(
+          christmasModeEnabled: true,
+          christmasReactiveCardSnowEnabled: true,
+        );
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: ChristmasSnowOverlay(
+                enabled: true,
+                child: SoftGlassCard(
+                  prefs: onPrefs,
+                  reactiveSnow: true,
+                  child: SizedBox(height: 60, child: Text('SnowOn')),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(find.byType(SnowAccumulatingCard), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Decluttered profile bottom sheet removes Streak pill & Wear banner while keeping tight menu tiles',
+      (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        final session = _testSession();
+        const prefs = UserProfilePrefs();
+        await tester.pumpWidget(
+          _wrapWithProviders(
+            prefs: prefs,
+            child: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => showStreamlinedProfileSheet(
+                    context: context,
+                    student: null,
+                    session: session,
+                    prefs: prefs,
+                    onPrefsChanged: (_) {},
+                    onOpenMessages: () {},
+                    onOpenFullSettings: () {},
+                  ),
+                  child: const Text('OpenProfile'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('OpenProfile'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey<String>('grade-streak-header-pill')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('profile-wear-sync-card')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('profile-messages-tile')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('profile-school-year-tile')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('profile-settings-tile')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Landscape mode renders 56dp left nav rail, two-pane Home, master-detail split screens, and 560dp constrained modals',
+      (tester) async {
+        tester.view.physicalSize = const Size(920, 440);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final now = DateTime.now();
+        final session = _testSession();
+        final subject = Subject(
+          uid: 'sub-math',
+          name: 'Matematika',
+          category: NameUidDesc(uid: 'm', name: 'Matematika', description: 'Matematika'),
+          sortIndex: 0,
+        );
+        final data = DashboardData(
+          student: null,
+          todaysLessons: <Lesson>[
+            Lesson(
+              uid: 'l-1',
+              date: now.toIso8601String(),
+              start: now.add(const Duration(hours: 1)),
+              end: now.add(const Duration(hours: 1, minutes: 45)),
+              name: 'Matematika',
+              subject: subject,
+              teacher: 'Teszt Tanár',
+              roomName: '101',
+              lessonNumber: 1,
+              type: NameUidDesc(uid: 'tp', name: 'Tanóra', description: 'Tanóra'),
+              state: NameUidDesc(uid: 'st', name: 'Megtartott', description: 'Megtartott'),
+              canStudentEditHomework: false,
+              isHomeworkComplete: false,
+              attachments: const <NameUid>[],
+              isDigitalLesson: false,
+              digitalSupportDeviceTypeList: const <String>[],
+              createdAt: now,
+              lastModifiedAt: now,
+            ),
+          ],
+          allGrades: <Grade>[
+            _makeGrade(uid: 'g-1', subjectName: 'Matematika', value: 5),
+          ],
+          latestGrades: <Grade>[
+            _makeGrade(uid: 'g-1', subjectName: 'Matematika', value: 5),
+          ],
+          homeworks: const <Homework>[],
+          tests: const <Test>[],
+          omissions: const <Omission>[],
+          messages: <KretaMessage>[
+            KretaMessage(
+              uid: 'msg-1',
+              subject: 'Üdvözlet',
+              body: 'Üdvözlünk fekvő módban!',
+              sender: 'Igazgató',
+              sentAt: now,
+              isRead: true,
+              detailsLoaded: true,
+            ),
+          ],
+          activeSession: session,
+        );
+        const prefs = UserProfilePrefs(
+          themeStyle: AppThemeStyle.oledPureBlack,
+          liquidGlassEnabled: false,
+        );
+
+        int lastTab = 0;
+        await tester.pumpWidget(
+          _wrapWithProviders(
+            prefs: prefs,
+            navigatorObservers: <NavigatorObserver>[appRouteObserver],
+            child: HomeScreen(
+              initialSession: session,
+              initialCachedData: data,
+              kretaClient: _StaticKretaClient(data),
+              prefs: prefs,
+              onPrefsChanged: (_) {},
+              onLogout: () async {},
+              onTabChanged: (idx) => lastTab = idx,
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+
+        // Left floating rail (56dp wide) replaces bottom bar, plus Home 2-pane split
+        expect(
+          find.byKey(const ValueKey<String>('floating-bottom-nav-blur-shell')),
+          findsNothing,
+        );
+        final railFinder = find.byKey(
+          const ValueKey<String>('landscape-floating-nav-rail'),
+        );
+        expect(railFinder, findsOneWidget);
+        expect(tester.getSize(railFinder).width, closeTo(56.0, 0.01));
+        final railPillFinder = find.descendant(
+          of: railFinder,
+          matching: find.byType(Material3TonalPillSurface),
+        );
+        expect(tester.getSize(railPillFinder).width, closeTo(48.0, 0.01));
+        expect(tester.getSize(railPillFinder).height, closeTo(48.0, 0.01));
+        expect(
+          find.byKey(const ValueKey<String>('home-landscape-two-pane')),
+          findsOneWidget,
+        );
+
+        Future<void> tapRailDestination(BottomNavDestination dest) async {
+          await tester.tap(
+            find.descendant(
+              of: railFinder,
+              matching: find.byIcon(dest.icon),
+            ),
+          );
+          for (int i = 0; i < 6; i++) {
+            await tester.pump(const Duration(milliseconds: 80));
+          }
+        }
+
+        // Switch to Grades tab -> master-detail split rendered
+        await tapRailDestination(BottomNavDestination.grades);
+        expect(lastTab, equals(1));
+        final pv = tester.widget<PageView>(
+          find.byKey(const ValueKey<String>('main-tabs-pageview')),
+        );
+        expect(pv.controller?.page, closeTo(1.0, 0.1));
+        expect(find.byType(GradesScreen), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('grades-landscape-split')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('grades-landscape-right-pane')),
+          findsOneWidget,
+        );
+
+        // Switch to Timetable tab -> master-detail split rendered
+        await tapRailDestination(BottomNavDestination.timetable);
+        expect(
+          find.byKey(const ValueKey<String>('timetable-landscape-split')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('timetable-landscape-right-pane')),
+          findsOneWidget,
+        );
+
+        // Switch to Absences/More tab -> master-detail split rendered
+        await tapRailDestination(BottomNavDestination.absences);
+        expect(
+          find.byKey(const ValueKey<String>('attendance-landscape-split')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('attendance-landscape-right-pane')),
+          findsOneWidget,
+        );
+
+        // Open Streak modal in landscape -> centered and constrained <= 560dp
+        await tapRailDestination(BottomNavDestination.home);
+        await tester.tap(
+          find.byKey(const ValueKey<String>('grade-streak-header-pill')),
+        );
+        await tester.pumpAndSettle();
+        final sheetSize = tester.getSize(find.byType(FrostedBottomSheetSurface));
+        expect(sheetSize.width, lessThanOrEqualTo(560.0));
 
         await tester.pump(const Duration(seconds: 20));
         await tester.pumpWidget(const SizedBox.shrink());

@@ -804,7 +804,14 @@ Future<T?> showFloatingGlassSheet<T>({
 }) {
   return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
     FloatingGlassSheetRoute<T>(
-      builder: builder,
+      builder: (sheetCtx) => Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1.0,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560.0),
+          child: builder(sheetCtx),
+        ),
+      ),
       barrierDismissible: barrierDismissible,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
       barrierColor: barrierColor ?? Colors.black54,
@@ -2170,6 +2177,492 @@ Future<void> showLessonInspectionModal(
           ],
     extraBottomSection: isMinimalist ? null : homeworkSection,
   );
+}
+
+/// Inline landscape master-detail lesson inspection pane reusing the same
+/// lesson detail resolution as [showLessonInspectionModal] inside unified M3
+/// OLED containers (`#141816`, 20dp radius, 1px hairline dividers).
+class LessonInspectionInlinePanel extends StatelessWidget {
+  final Lesson lesson;
+  final UserProfilePrefs? prefs;
+  final Homework? homework;
+  final bool? isHomeworkCompleted;
+  final VoidCallback? onToggleHomework;
+  final List<Test> tests;
+  final Omission? omission;
+  final String? countdownLabel;
+
+  const LessonInspectionInlinePanel({
+    super.key,
+    required this.lesson,
+    this.prefs,
+    this.homework,
+    this.isHomeworkCompleted,
+    this.onToggleHomework,
+    this.tests = const <Test>[],
+    this.omission,
+    this.countdownLabel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scopeSettings =
+        context.getInheritedWidgetOfExactType<AppProvidersScope>()?.settings;
+    final effectivePrefs = prefs ?? scopeSettings?.prefs;
+    final uwuEnabled = effectivePrefs?.uwuModeEnabled;
+    final dayFormat = DateFormat('yyyy. MM. dd.');
+    final timeFormat = DateFormat('HH:mm');
+    final startLocal = lesson.start.toLocal();
+    final endLocal = lesson.end.toLocal();
+    final timeSpan =
+        '${timeFormat.format(startLocal)} - ${timeFormat.format(endLocal)}';
+
+    final isCancelled = isLessonCancelled(lesson);
+    final validSubRaw = validSubstituteTeacherForLesson(lesson);
+    final hasSub = isLessonSubstituted(lesson);
+
+    final theme = Theme.of(context);
+    final brightness = theme.brightness;
+    final scheme = theme.colorScheme;
+    final accent = isCancelled
+        ? const Color(0xFFEF5350)
+        : hasSub
+            ? const Color(0xFFF59E0B)
+            : scheme.primary;
+
+    final rawSubject = sanitizeKretaString(lesson.subject?.name ?? lesson.name);
+    final subjectDisplay = effectivePrefs != null
+        ? effectivePrefs.resolveSubjectName(rawSubject, lesson.subject?.uid)
+        : rawSubject;
+    final teacherClean = (effectivePrefs != null && lesson.teacher != null
+            ? effectivePrefs.resolveTeacherName(lesson.teacher)
+            : sanitizeKretaString(lesson.teacher))
+        .trim();
+    final subTeacherClean = validSubRaw == null
+        ? ''
+        : (effectivePrefs != null
+                ? effectivePrefs.resolveTeacherName(validSubRaw)
+                : validSubRaw)
+            .trim();
+    final roomClean = sanitizeKretaString(lesson.roomName);
+    final themeClean =
+        OledTheme.capitalizeFirst(sanitizeKretaString(lesson.theme));
+
+    final omissionIsLate =
+        omission != null && OmissionsSummary.isTardiness(omission!);
+    final omissionStatusLabel = omission == null
+        ? ''
+        : switch (omission!.state) {
+            OmissionState.excused => 'Igazolt',
+            OmissionState.unexcused => 'Igazolatlan',
+            OmissionState.pending || OmissionState.unknown => 'Igazolandó',
+          };
+    final omissionStatusColor = omission == null
+        ? scheme.primary
+        : switch (omission!.state) {
+            OmissionState.excused => OledTheme.omissionExcusedColor(brightness),
+            OmissionState.unexcused =>
+              OledTheme.omissionUnexcusedRedColor(brightness),
+            OmissionState.pending ||
+            OmissionState.unknown =>
+              OledTheme.omissionPendingOrangeColor(brightness),
+          };
+    final omissionRowValue = omission == null
+        ? ''
+        : (omissionIsLate
+            ? '${omission!.lateForMin ?? 0} perc • $omissionStatusLabel'
+            : omissionStatusLabel);
+
+    final hwKey = homework != null
+        ? SettingsProvider.homeworkCompletionKey(homework!)
+        : (lesson.homeworkUid?.trim() ?? '');
+    final resolvedHwCompleted = isHomeworkCompleted ??
+        (hwKey.isNotEmpty &&
+            (scopeSettings?.isHomeworkKeyCompleted(hwKey) ?? false));
+    final hasHomeworkFlag = homework != null ||
+        (lesson.homeworkUid != null && lesson.homeworkUid!.trim().isNotEmpty);
+    final hwDesc =
+        homework != null ? Homework.stripHtmlTags(homework!.description).trim() : '';
+
+    final rows = <FrostedDetailRow>[
+      if (themeClean.isNotEmpty)
+        FrostedDetailRow(label: 'Téma', value: themeClean),
+      FrostedDetailRow(
+        label: 'Időpont',
+        value: '${dayFormat.format(startLocal)} • $timeSpan',
+      ),
+      if (roomClean.isNotEmpty) FrostedDetailRow(label: 'Terem', value: roomClean),
+      if (teacherClean.isNotEmpty)
+        FrostedDetailRow(label: 'Tanár', value: teacherClean),
+      if (hasSub && subTeacherClean.isNotEmpty)
+        FrostedDetailRow(label: 'Helyettesítő', value: subTeacherClean),
+      if (isCancelled || hasSub)
+        FrostedDetailRow(
+          label: 'Státusz',
+          value: isCancelled ? 'Elmaradt óra' : 'Helyettesítés',
+          valueColor:
+              isCancelled ? const Color(0xFFEF5350) : const Color(0xFFF59E0B),
+        ),
+      if (omission != null)
+        FrostedDetailRow(
+          label: omissionIsLate ? 'Késés' : 'Hiányzás',
+          value: omissionRowValue,
+          valueColor: omissionStatusColor,
+        ),
+    ];
+
+    final cardBg = OledTheme.groupedSurface(scheme, brightness);
+    final cardBorder = OledTheme.groupedBorder(brightness);
+    final dividerColor = OledTheme.groupedDivider(brightness);
+    final resolvedAccent = OledTheme.semanticForeground(accent, brightness);
+    final badgeBg = OledTheme.semanticBadgeBg(accent, brightness);
+    final badgeBorder = OledTheme.semanticBadgeBorder(resolvedAccent, brightness);
+    const hwTeal = Color(0xFF00BFA5);
+
+    return ListView(
+      key: ValueKey<String>('timetable-inline-detail-${lesson.uid}'),
+      padding: const EdgeInsets.fromLTRB(14, 12, 16, 24),
+      physics: const AlwaysScrollableScrollPhysics(
+        parent: BouncingScrollPhysics(),
+      ),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: OledTheme.cardRadius,
+            border: Border.all(color: cardBorder, width: 1.0),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: badgeBorder, width: 1.0),
+                ),
+                child: Text(
+                  lesson.lessonNumber != null ? '${lesson.lessonNumber}.' : '•',
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: resolvedAccent,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      uwu(subjectDisplay, enabled: uwuEnabled),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      [timeSpan, if (roomClean.isNotEmpty) roomClean].join(' • '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurface.withValues(alpha: 0.68),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (countdownLabel != null && countdownLabel!.trim().isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: badgeBorder, width: 1.0),
+                  ),
+                  child: Text(
+                    countdownLabel!,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: resolvedAccent,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: OledTheme.cardRadius,
+            border: Border.all(color: cardBorder, width: 1.0),
+          ),
+          child: Column(
+            children: [
+              for (int i = 0; i < rows.length; i++) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 104,
+                        child: Text(
+                          uwu(rows[i].label, enabled: uwuEnabled),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurface.withValues(alpha: 0.56),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          uwu(rows[i].value, enabled: uwuEnabled),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: rows[i].valueColor ?? scheme.onSurface,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (i < rows.length - 1)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 16,
+                    endIndent: 16,
+                    color: dividerColor,
+                  ),
+              ],
+            ],
+          ),
+        ),
+        if (tests.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: OledTheme.cardRadius,
+              border: Border.all(color: cardBorder, width: 1.0),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  uwu('Számonkérések (${tests.length})', enabled: uwuEnabled),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurface.withValues(alpha: 0.65),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (int i = 0; i < tests.length; i++) ...[
+                  TactileBounce(
+                    onTap: () => showTestInspectionModal(
+                      context,
+                      tests[i],
+                      prefs: effectivePrefs,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: brightness == Brightness.dark
+                                  ? const Color(0x14FFFFFF)
+                                  : scheme.surfaceContainerHighest
+                                      .withValues(alpha: 0.65),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: brightness == Brightness.dark
+                                    ? Colors.white.withValues(alpha: 0.10)
+                                    : scheme.outlineVariant
+                                        .withValues(alpha: 0.50),
+                                width: 1.0,
+                              ),
+                            ),
+                            child: SubjectIcon.forSubject(
+                              tests[i].subject.name.isNotEmpty
+                                  ? tests[i].subject.name
+                                  : tests[i].subjectName,
+                              size: 20,
+                              color: scheme.onSurface.withValues(alpha: 0.85),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  uwu(
+                                    OledTheme.capitalizeFirst(
+                                      (tests[i].theme ?? '').trim().isNotEmpty
+                                          ? tests[i].theme!
+                                          : (tests[i]
+                                                  .method
+                                                  .description
+                                                  .isNotEmpty
+                                              ? tests[i].method.description
+                                              : 'Számonkérés'),
+                                    ),
+                                    enabled: uwuEnabled,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                if (tests[i].method.description.isNotEmpty)
+                                  Text(
+                                    uwu(
+                                      OledTheme.capitalizeFirst(
+                                        tests[i].method.description,
+                                      ),
+                                      enabled: uwuEnabled,
+                                    ),
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.onSurface
+                                          .withValues(alpha: 0.60),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: scheme.onSurface.withValues(alpha: 0.45),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (i < tests.length - 1)
+                    Divider(height: 1, thickness: 1, color: dividerColor),
+                ],
+              ],
+            ),
+          ),
+        ],
+        if (hasHomeworkFlag) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: OledTheme.cardRadius,
+              border: Border.all(color: cardBorder, width: 1.0),
+            ),
+            child: InkWell(
+              borderRadius: OledTheme.cardRadius,
+              onTap: homework != null
+                  ? () => showHomeworkInspectionModal(
+                        context,
+                        homework!,
+                        prefs: effectivePrefs,
+                        isCompletedOverride: resolvedHwCompleted,
+                      )
+                  : null,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: OledTheme.tonalBadgeBackground(hwTeal, brightness),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: OledTheme.tonalBadgeBorder(hwTeal, brightness),
+                        width: 1.0,
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.menu_book_rounded,
+                      size: 20,
+                      color: hwTeal,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          uwu(
+                            resolvedHwCompleted
+                                ? 'Házi feladat • Kész'
+                                : 'Házi feladat',
+                            enabled: uwuEnabled,
+                          ),
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: hwTeal,
+                            fontWeight: FontWeight.w800,
+                            decoration: resolvedHwCompleted
+                                ? TextDecoration.lineThrough
+                                : null,
+                          ),
+                        ),
+                        if (hwDesc.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            uwu(hwDesc, enabled: uwuEnabled),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurface.withValues(alpha: 0.78),
+                              height: 1.38,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (onToggleHomework != null)
+                    IconButton(
+                      tooltip: uwu(
+                        resolvedHwCompleted ? 'Visszaállítás' : 'Készre jelölés',
+                        enabled: uwuEnabled,
+                      ),
+                      onPressed: onToggleHomework,
+                      icon: Icon(
+                        resolvedHwCompleted
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        color: hwTeal,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 class _LessonCornerActionBubbles extends StatelessWidget {

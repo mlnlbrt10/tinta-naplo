@@ -675,7 +675,7 @@ END:VCALENDAR
         expect(detailSheet, findsOneWidget);
         expect(
           find.descendant(of: detailSheet, matching: find.byType(BackdropFilter)),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.descendant(
@@ -799,9 +799,17 @@ END:VCALENDAR
         await tester.pumpAndSettle();
 
         final swipeArea = find.byKey(const ValueKey<String>('home-subtab-swipe'));
-        final pageViewFinder = find.descendant(
-          of: swipeArea,
-          matching: find.byType(PageView),
+        // Sub-tab filtering no longer mounts a heavy PageView inside Főoldal.
+        expect(
+          find.descendant(
+            of: swipeArea,
+            matching: find.byType(PageView),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('home-feed-filtered-list')),
+          findsOneWidget,
         );
         final tabBarFinder = find.byType(LiquidBubbleTabBar);
         final pillFinder = find.descendant(
@@ -813,31 +821,10 @@ END:VCALENDAR
 
         final initialPillLeft = tester.widget<Positioned>(pillFinder).left!;
 
-        // 1. Short ~120px (< 50% of 420px) horizontal drag left, release slowly:
-        // PageView & top pill must progress monotonically forward to page 1 (never bounce back to 0 first!)
+        // 1. Short horizontal swipe left on Főoldal switches directly to filter index 1
+        // and slides the top pill smoothly without fighting a PageView.
         final start = tester.getCenter(swipeArea);
-        final drag = await tester.startGesture(start);
-        for (int i = 1; i <= 6; i++) {
-          await drag.moveBy(const Offset(-20, 0));
-          await tester.pump(const Duration(milliseconds: 16));
-        }
-        final controller = tester.widget<PageView>(pageViewFinder).controller!;
-        final pageAtRelease = controller.page!;
-        expect(pageAtRelease, greaterThan(0.12));
-        expect(pageAtRelease, lessThan(0.50));
-        await drag.up();
-
-        double prevPage = pageAtRelease;
-        for (int i = 0; i < 6; i++) {
-          await tester.pump(const Duration(milliseconds: 24));
-          final cur = controller.page!;
-          expect(
-            cur,
-            greaterThanOrEqualTo(prevPage - 0.01),
-            reason: 'PageView snapped back toward 0 after short swipe release ($cur < $prevPage)',
-          );
-          prevPage = cur;
-        }
+        await tester.dragFrom(start, const Offset(-120, 0));
         await tester.pumpAndSettle();
         expect(
           tester.widget<HorizontalSubTabSwipeDetector>(swipeArea).currentIndex,
@@ -846,8 +833,7 @@ END:VCALENDAR
         expect(tester.widget<LiquidBubbleTabBar>(tabBarFinder).selectedIndex, 1);
 
         // 2. Rapidly tap Számonkérések (3), then 40ms later tap Házik (2):
-        // The earlier cancelled animateToPage must NOT clear ignorePageController early
-        // or snap the pill backward.
+        // top pill stays ahead of index 0 and settles smoothly on index 2.
         await tester.tap(find.text('Számonkérések'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 40));
@@ -870,16 +856,11 @@ END:VCALENDAR
         );
         expect(tester.widget<LiquidBubbleTabBar>(tabBarFinder).selectedIndex, 2);
 
-        // 3. Interrupt a programmatic tap (2 -> 0) mid-flight with a manual drag:
+        // 3. Tap back to Összes (0) then swipe forward cleanly:
         await tester.tap(find.text('Összes'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 60));
-        final interruptDrag = await tester.startGesture(start);
-        for (int i = 0; i < 6; i++) {
-          await interruptDrag.moveBy(const Offset(-28, 0));
-          await tester.pump(const Duration(milliseconds: 16));
-        }
-        await interruptDrag.up();
+        await tester.dragFrom(start, const Offset(-140, 0));
         await tester.pumpAndSettle();
         expect(
           tester.widget<LiquidBubbleTabBar>(tabBarFinder).selectedIndex,

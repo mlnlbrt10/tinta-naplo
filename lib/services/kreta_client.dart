@@ -132,60 +132,89 @@ class KretaMessage {
     bool isSystemMessage = false,
     bool? detailsLoaded,
   }) {
-    final nestedMsg = json['uzenet'] is Map<String, dynamic>
-        ? json['uzenet'] as Map<String, dynamic>
-        : (json['Uzenet'] is Map<String, dynamic>
-            ? json['Uzenet'] as Map<String, dynamic>
+    String? firstNonEmpty(Iterable<dynamic> candidates) {
+      for (final c in candidates) {
+        if (c == null) continue;
+        final s = c.toString().trim();
+        if (s.isNotEmpty && s != 'null') return s;
+      }
+      return null;
+    }
+
+    final nestedMsg = json['uzenet'] is Map
+        ? Map<String, dynamic>.from(json['uzenet'] as Map)
+        : (json['Uzenet'] is Map
+            ? Map<String, dynamic>.from(json['Uzenet'] as Map)
             : json);
 
-    final uid = (json['Uid'] ??
-            json['azonosito'] ??
-            json['Azonosito'] ??
-            nestedMsg['azonosito'] ??
-            json['id'] ??
-            DateTime.now().microsecondsSinceEpoch)
-        .toString()
-        .trim();
+    final uid = firstNonEmpty([
+          json['Uid'],
+          json['azonosito'],
+          json['Azonosito'],
+          nestedMsg['azonosito'],
+          nestedMsg['Azonosito'],
+          json['uzenetAzonosito'],
+          json['UzenetAzonosito'],
+          json['id'],
+          json['Id'],
+        ]) ??
+        DateTime.now().microsecondsSinceEpoch.toString();
 
-    final rawMsgId = json['uzenetAzonosito'] ??
-        json['UzenetAzonosito'] ??
-        (json.containsKey('uzenet') || json.containsKey('Uzenet')
-            ? (nestedMsg['azonosito'] ?? nestedMsg['Azonosito'])
-            : null);
-    final parsedMsgId = rawMsgId?.toString().trim();
-    final messageId =
-        (parsedMsgId == null || parsedMsgId.isEmpty) ? null : parsedMsgId;
+    final messageId = firstNonEmpty([
+      json['uzenetAzonosito'],
+      json['UzenetAzonosito'],
+      if (json.containsKey('uzenet') || json.containsKey('Uzenet')) ...[
+        nestedMsg['azonosito'],
+        nestedMsg['Azonosito'],
+      ],
+    ]);
 
-    final sender = (json['FeladoNev'] ??
-            json['uzenetFeladoNev'] ??
-            nestedMsg['feladoNev'] ??
-            json['feladoNev'] ??
-            json['RogzitoNeve'] ??
-            json['KeszitoTanarNeve'] ??
-            'Iskolai értesítés')
-        .toString()
-        .trim();
+    final senderMap = json['felado'] is Map
+        ? json['felado'] as Map
+        : (nestedMsg['felado'] is Map
+            ? nestedMsg['felado'] as Map
+            : (json['Felado'] is Map ? json['Felado'] as Map : null));
+    final sender = firstNonEmpty([
+          json['FeladoNev'],
+          json['uzenetFeladoNev'],
+          json['UzenetFeladoNev'],
+          nestedMsg['feladoNev'],
+          nestedMsg['FeladoNev'],
+          senderMap?['nev'],
+          senderMap?['Nev'],
+          json['feladoNev'],
+          json['RogzitoNeve'],
+          json['KeszitoTanarNeve'],
+        ]) ??
+        'Iskolai értesítés';
 
-    final rawTitle = (json['uzenetFeladoTitulus'] ??
-            nestedMsg['feladoTitulus'] ??
-            json['feladoTitulus'] ??
-            json['FeladoTitulus'] ??
-            '')
-        .toString()
-        .trim();
-    final senderTitle = rawTitle.isEmpty ? null : rawTitle;
+    final senderTitle = firstNonEmpty([
+      json['uzenetFeladoTitulus'],
+      json['UzenetFeladoTitulus'],
+      nestedMsg['feladoTitulus'],
+      nestedMsg['FeladoTitulus'],
+      senderMap?['titulus'],
+      senderMap?['Titulus'],
+      json['feladoTitulus'],
+      json['FeladoTitulus'],
+    ]);
 
     final recipients = <String>[];
     final rawRecips = json['CimzettLista'] ??
         nestedMsg['cimzettLista'] ??
+        nestedMsg['CimzettLista'] ??
         json['cimzettLista'] ??
         json['Cimzettek'];
     if (rawRecips is List) {
       for (final r in rawRecips) {
         if (r is Map) {
-          final name =
-              (r['Nev'] ?? r['nev'] ?? r['CimzettNev'] ?? '').toString().trim();
-          if (name.isNotEmpty) recipients.add(name);
+          final name = firstNonEmpty([
+            r['Nev'],
+            r['nev'],
+            r['CimzettNev'],
+            r['cimzettNev'],
+          ]);
+          if (name != null) recipients.add(name);
         } else if (r != null) {
           final name = r.toString().trim();
           if (name.isNotEmpty) recipients.add(name);
@@ -193,39 +222,57 @@ class KretaMessage {
       }
     }
 
-    final subject = (json['Targy'] ??
-            json['uzenetTargy'] ??
-            nestedMsg['targy'] ??
-            json['targy'] ??
-            json['Cim'] ??
-            'Üzenet')
-        .toString()
-        .trim();
+    final subject = firstNonEmpty([
+          json['Targy'],
+          json['uzenetTargy'],
+          json['UzenetTargy'],
+          nestedMsg['targy'],
+          nestedMsg['Targy'],
+          json['targy'],
+          json['Cim'],
+        ]) ??
+        'Üzenet';
 
-    final body = (json['Szoveg'] ??
-            nestedMsg['szoveg'] ??
-            json['uzenetSzoveg'] ??
-            json['TartalomFormazott'] ??
-            json['TartalomText'] ??
-            json['Tartalom'] ??
-            '')
-        .toString();
+    final body = firstNonEmpty([
+          json['Szoveg'],
+          nestedMsg['szoveg'],
+          nestedMsg['Szoveg'],
+          json['uzenetSzoveg'],
+          json['UzenetSzoveg'],
+          json['szoveg'],
+          json['szovegFormazott'],
+          json['SzovegFormazott'],
+          json['TartalomFormazott'],
+          json['TartalomText'],
+          json['Tartalom'],
+        ]) ??
+        '';
 
-    final rawDate = (json['KuldesDatuma'] ??
-            json['uzenetKuldesDatum'] ??
-            nestedMsg['kuldesDatum'] ??
-            json['kuldesDatum'] ??
-            json['KeszitesDatuma'] ??
-            json['Datum'] ??
-            json['ErvenyessegKezdete'] ??
-            '')
-        .toString();
+    final rawDate = firstNonEmpty([
+          json['KuldesDatuma'],
+          json['KuldesDatum'],
+          json['uzenetKuldesDatum'],
+          json['UzenetKuldesDatum'],
+          nestedMsg['kuldesDatum'],
+          nestedMsg['kuldesDatuma'],
+          nestedMsg['KuldesDatum'],
+          nestedMsg['KuldesDatuma'],
+          json['kuldesDatum'],
+          json['KeszitesDatuma'],
+          json['Datum'],
+          json['ErvenyessegKezdete'],
+        ]) ??
+        '';
     final sentAt = DateTime.tryParse(rawDate)?.toLocal() ?? DateTime.now();
 
     final isRead = json['IsElolvasva'] == true ||
         json['isElolvasva'] == true ||
+        nestedMsg['isElolvasva'] == true ||
+        nestedMsg['IsElolvasva'] == true ||
         json['elolvasva'] == true ||
+        nestedMsg['elolvasva'] == true ||
         json['isOlvasott'] == true ||
+        json['IsOlvasott'] == true ||
         json['isRead'] == true;
 
     final tipusObj = json['tipus'] is Map
@@ -246,9 +293,15 @@ class KretaMessage {
         .join(' ');
     final isSent = forceSent ??
         (json['isSent'] == true ||
+            json['isKimenet'] == true ||
+            json['IsKimenet'] == true ||
+            json['isKimeno'] == true ||
             rawType.contains('elkuldott') ||
             rawType.contains('kuldott') ||
             rawType.contains('küldött') ||
+            rawType.contains('kimeno') ||
+            rawType.contains('kimenő') ||
+            rawType.contains('outgoing') ||
             rawType.contains('sent'));
 
     final attachments = <KretaMessageAttachment>[];
@@ -867,7 +920,28 @@ class KretaClient {
         'Accept': 'application/json, text/plain, */*',
         'User-Agent': KretaAuthConfig.userAgent,
         'Authorization': 'Bearer $accessToken',
+        'apiKey': KretaAuthConfig.apiKey,
       };
+
+  Map<String, String> _eugyintezesWebHeaders(String accessToken) => {
+        'Accept': 'application/json, text/plain, */*',
+        'User-Agent': KretaAuthConfig.userAgent,
+        'Authorization': 'Bearer $accessToken',
+      };
+
+  static final List<String> recentMessageDiagnostics = <String>[];
+
+  static void _recordMessageDiagnostic(String entry) {
+    final ts = DateTime.now().toIso8601String().substring(11, 19);
+    recentMessageDiagnostics.insert(0, '[$ts] $entry');
+    if (recentMessageDiagnostics.length > 30) {
+      recentMessageDiagnostics.removeRange(30, recentMessageDiagnostics.length);
+    }
+  }
+
+  static String formatMessageDiagnostics() => recentMessageDiagnostics.isEmpty
+      ? 'Még nincs rögzített üzenet-szinkron esemény.'
+      : recentMessageDiagnostics.join('\n');
 
   static const Duration defaultRequestTimeout = Duration(seconds: 12);
 
@@ -1119,7 +1193,7 @@ class KretaClient {
     StoredSession session,
     String url,
   ) async {
-    final response = await _sendWithRetryInterceptor(
+    var response = await _sendWithRetryInterceptor(
       session,
       (accessToken) => _http.get(
         Uri.parse(url),
@@ -1127,15 +1201,46 @@ class KretaClient {
       ),
     );
 
+    // Some e-Ügyintézés /api/v1/ endpoints reject mobile-only apiKey headers.
+    if (response.statusCode == 400 ||
+        response.statusCode == 401 ||
+        response.statusCode == 403) {
+      final fallbackResponse = await _sendWithRetryInterceptor(
+        session,
+        (accessToken) => _http.get(
+          Uri.parse(url),
+          headers: _eugyintezesWebHeaders(accessToken),
+        ),
+      );
+      if (fallbackResponse.statusCode == 200) {
+        response = fallbackResponse;
+      }
+    }
+
     if (response.statusCode != 200) {
+      final snippet = utf8
+          .decode(response.bodyBytes, allowMalformed: true)
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final shortSnippet =
+          snippet.length > 120 ? '${snippet.substring(0, 120)}...' : snippet;
+      _recordMessageDiagnostic(
+        'HTTP ${response.statusCode} • $url${shortSnippet.isNotEmpty ? ' • $shortSnippet' : ''}',
+      );
       return null;
     }
 
     final text = utf8.decode(response.bodyBytes).trim();
     if (text.isEmpty) {
+      _recordMessageDiagnostic('HTTP 200 (üres) • $url');
       return const [];
     }
-    return jsonDecode(text);
+    try {
+      return jsonDecode(text);
+    } catch (e) {
+      _recordMessageDiagnostic('JSON hiba ($e) • $url');
+      rethrow;
+    }
   }
 
   Future<bool> _postOrPutEugyintezes(
@@ -1781,11 +1886,21 @@ class KretaClient {
       items = raw;
     } else if (raw is Map) {
       final list = raw['lista'] ??
+          raw['Lista'] ??
           raw['uzenetek'] ??
+          raw['Uzenetek'] ??
           raw['postaladaElemek'] ??
+          raw['PostaladaElemek'] ??
+          raw['elemek'] ??
+          raw['Elemek'] ??
           raw['items'] ??
+          raw['Items'] ??
           raw['data'] ??
-          raw['result'];
+          raw['Data'] ??
+          raw['result'] ??
+          raw['Result'] ??
+          raw['value'] ??
+          raw['Value'];
       items = list is List ? list : const [];
     } else {
       items = const [];
@@ -1793,7 +1908,9 @@ class KretaClient {
     return items
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
-        .where((e) => e['isToroltElem'] != true)
+        .where(
+          (e) => e['isToroltElem'] != true && e['IsToroltElem'] != true,
+        )
         .toList();
   }
 
@@ -1839,22 +1956,33 @@ class KretaClient {
     try {
       final raw = await _getEugyintezesJson(session, url);
       if (raw == null) return const [];
-      return _extractMessageMaps(raw)
-          .map(
-            (m) => KretaMessage.fromJson(
+      final maps = _extractMessageMaps(raw);
+      final parsed = <KretaMessage>[];
+      for (final m in maps) {
+        try {
+          parsed.add(
+            KretaMessage.fromJson(
               m,
               forceSent: forceSent,
               detailsLoaded: false,
             ),
-          )
-          .toList();
+          );
+        } catch (e) {
+          _recordMessageDiagnostic('Elem parse hiba ($e) • $url');
+        }
+      }
+      _recordMessageDiagnostic('OK (${parsed.length} elem) • $url');
+      return parsed;
     } on TokenExpiredException {
+      _recordMessageDiagnostic('TokenExpired • $url');
       if (rethrowAuthErrors) rethrow;
       return const [];
     } on InvalidGrantException {
+      _recordMessageDiagnostic('InvalidGrant • $url');
       if (rethrowAuthErrors) rethrow;
       return const [];
-    } catch (_) {
+    } catch (e) {
+      _recordMessageDiagnostic('Hiba ($e) • $url');
       return const [];
     }
   }
@@ -1865,26 +1993,33 @@ class KretaClient {
   ) async {
     try {
       final raw = await _getAuthenticatedJson(session, url);
-      return _extractMessageMaps(raw)
-          .map(
-            (m) => KretaMessage.fromJson(
+      final parsed = <KretaMessage>[];
+      for (final m in _extractMessageMaps(raw)) {
+        try {
+          parsed.add(
+            KretaMessage.fromJson(
               m,
               forceSent: false,
               isSystemMessage: true,
               detailsLoaded: true,
             ),
-          )
-          .toList();
-    } catch (_) {
+          );
+        } catch (e) {
+          _recordMessageDiagnostic('Rendszer elem parse hiba ($e) • $url');
+        }
+      }
+      return parsed;
+    } catch (e) {
+      _recordMessageDiagnostic('Rendszer hiba ($e) • $url');
       return const [];
     }
   }
 
   /// Fetches ALL student messages by combining Kréta e-Ügyintézés mailbox
   /// endpoints (`/postaladaelemek/sajat`, `/beerkezett`, `/elkuldott`) with
-  /// school noticeboard and infoboard system messages (`FaliujsagElemek` and
-  /// `Feljegyzesek`), deduplicating, applying local read persistence, and
-  /// sorting newest-first chronologically.
+  /// school noticeboard and system message endpoints (`FaliujsagElemek`,
+  /// `Feljegyzesek`, and `Rendszeruzenetek`), deduplicating, applying local
+  /// read persistence, and sorting newest-first chronologically.
   Future<List<KretaMessage>> fetchMessages(StoredSession session) async {
     if (_isDemoActive(session)) {
       return DemoDataService.instance.buildDemoMessages();
@@ -1897,12 +2032,27 @@ class KretaClient {
       ),
       _safeFetchEugyintezesFolder(
         session,
+        KretaEndpoints.getEugyintezesApiSajatMessages(),
+        rethrowAuthErrors: false,
+      ),
+      _safeFetchEugyintezesFolder(
+        session,
         KretaEndpoints.getEugyintezesInboxMessages(),
         forceSent: false,
       ),
       _safeFetchEugyintezesFolder(
         session,
+        KretaEndpoints.getEugyintezesMobileInboxMessages(),
+        forceSent: false,
+      ),
+      _safeFetchEugyintezesFolder(
+        session,
         KretaEndpoints.getEugyintezesSentMessages(),
+        forceSent: true,
+      ),
+      _safeFetchEugyintezesFolder(
+        session,
+        KretaEndpoints.getEugyintezesMobileSentMessages(),
         forceSent: true,
       ),
       _safeFetchSystemBoard(
@@ -1913,6 +2063,10 @@ class KretaClient {
         session,
         KretaEndpoints.getInfoBoard(session.instituteCode),
       ),
+      _safeFetchSystemBoard(
+        session,
+        KretaEndpoints.getSystemMessages(session.instituteCode),
+      ),
     ]);
 
     final byKey = <String, KretaMessage>{};
@@ -1921,10 +2075,17 @@ class KretaClient {
       byKey[key] = existing == null ? msg : _mergeMessages(existing, msg);
     }
 
-    for (final msg in [...sources[0], ...sources[1], ...sources[2]]) {
+    for (final msg in [
+      ...sources[0],
+      ...sources[1],
+      ...sources[2],
+      ...sources[3],
+      ...sources[4],
+      ...sources[5],
+    ]) {
       putMessage('msg:${msg.uid}', msg);
     }
-    for (final sysMsg in [...sources[3], ...sources[4]]) {
+    for (final sysMsg in [...sources[6], ...sources[7], ...sources[8]]) {
       putMessage('sys:${sysMsg.uid}', sysMsg);
     }
 

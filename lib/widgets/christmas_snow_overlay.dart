@@ -358,6 +358,13 @@ class SnowAccumulationController {
     final touchActive =
         touchPos != null && _touchActivity > 0.02 && width > 0 && height > 0;
 
+    // Scroll gust: velocity (px/s, damped back to 0 by the exponential decay
+    // above) lifts / accelerates flakes along the scroll direction. Pure math on
+    // the shared tick — no extra layers. Foreground (near) flakes react more
+    // strongly than distant background flakes for natural depth.
+    final scrollLiftNorm = (_scrollVelocityY / 720.0) * 0.30 * clampedDt;
+    final scrollGustSwirl = (_scrollVelocityY.abs() / 720.0) * 0.05;
+
     for (final p in particles) {
       final prevYpx = p.y * height;
       final parallaxFactor = p.isBackground ? 0.14 : 0.36;
@@ -391,8 +398,10 @@ class SnowAccumulationController {
       p.step(
         effectiveDt,
         globalWindX: globalWindX +
-            (p.isBackground ? -scrollSwirlX * 0.4 : scrollSwirlX * sin(p.phase)),
-        parallaxDeltaY: -parallaxNormY * parallaxFactor,
+            (p.isBackground ? -scrollSwirlX * 0.4 : scrollSwirlX * sin(p.phase)) +
+            scrollGustSwirl * sin(p.phase * 1.7) * (p.isBackground ? 0.4 : 1.0),
+        parallaxDeltaY: -parallaxNormY * parallaxFactor -
+            scrollLiftNorm * (p.isBackground ? 0.45 : 1.0) * p.depth,
       );
       final curXpx = p.x * width;
       final curYpx = p.y * height;
@@ -863,7 +872,8 @@ class ChristmasSnowOverlay extends StatefulWidget {
   State<ChristmasSnowOverlay> createState() => _ChristmasSnowOverlayState();
 }
 
-class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay> {
+class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
+    with WidgetsBindingObserver {
   final GlobalKey _overlayKey = GlobalKey();
   late SnowAccumulationController _controller;
   late bool _ownsController;
@@ -873,10 +883,18 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? SnowAccumulationController();
     _ticker = Ticker(_onTick, debugLabel: 'ChristmasSnowOverlay');
     _syncTicker();
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (!mounted || !widget.enabled) return;
+    _controller.frameNotifier.value++;
   }
 
   void _onTick(Duration elapsed) {
@@ -899,6 +917,28 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay> {
       viewportSize: size,
       overlayBox: box,
     );
+  }
+
+  /// Feeds vertical scroll deltas (`ScrollUpdateNotification.scrollDelta`) into
+  /// the snow simulation so scrolling gusts / lifts nearby flakes; the impulse
+  /// is damped back to the normal fall speed inside `stepFrame`. Never consumes
+  /// the notification and allocates nothing per event.
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (!widget.enabled) return false;
+    if (notification is ScrollUpdateNotification) {
+      final isHorizontal = notification.metrics.axis == Axis.horizontal;
+      _controller.notifyScrollActivity(
+        isHorizontal: isHorizontal,
+        deltaPixels: isHorizontal ? 0.0 : (notification.scrollDelta ?? 0.0),
+      );
+    } else if (notification is OverscrollNotification &&
+        notification.metrics.axis == Axis.vertical) {
+      _controller.notifyScrollActivity(
+        isHorizontal: false,
+        deltaPixels: notification.overscroll,
+      );
+    }
+    return false;
   }
 
   void _syncTicker() {
@@ -943,6 +983,7 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.dispose();
     if (_ownsController) {
       _controller.dispose();
@@ -1011,7 +1052,11 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay> {
                 ),
               ),
             ),
-            widget.child,
+            NotificationListener<ScrollNotification>(
+              key: const ValueKey<String>('christmas-snow-scroll-listener'),
+              onNotification: _handleScrollNotification,
+              child: widget.child,
+            ),
             Positioned.fill(
               child: IgnorePointer(
                 child: RepaintBoundary(
@@ -1139,8 +1184,9 @@ class _SnowAccumulatingCardState extends State<SnowAccumulatingCard> {
       return;
     }
     final local = event.localPosition;
-    // Top edge brush zone: `top -12px` to `top + 22px`.
-    if (local.dy < -12.0 || local.dy > 22.0) return;
+    // Top edge brush zone: `top -12px` to `top + 36px` so finger wipes near
+    // the card header/top cap feel forgiving while vertical scroll stays free.
+    if (local.dy < -12.0 || local.dy > 36.0) return;
     // Only brush on predominantly horizontal motion so vertical scroll is untouched.
     if (event.delta.dx.abs() < 0.8 ||
         event.delta.dx.abs() < event.delta.dy.abs() * 0.70) {

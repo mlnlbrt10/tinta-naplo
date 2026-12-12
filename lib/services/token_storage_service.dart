@@ -547,6 +547,11 @@ class UserProfilePrefs {
   final bool developerModeUnlocked;
   final bool uwuModeEnabled;
   final bool christmasModeEnabled;
+
+  /// Reactive card snow ("Reaktív hóesés a kártyákon"): snow accumulates along
+  /// the top edge of Home day cards and can be brushed off with a horizontal
+  /// swipe. Only applies while [christmasModeEnabled]; default `false`.
+  final bool christmasReactiveCardSnowEnabled;
   final String appIconPreset;
   final String backgroundPreset;
   final ModalCloseButtonMode modalCloseMode;
@@ -614,6 +619,7 @@ class UserProfilePrefs {
     this.developerModeUnlocked = false,
     this.uwuModeEnabled = false,
     this.christmasModeEnabled = false,
+    this.christmasReactiveCardSnowEnabled = false,
     this.appIconPreset = 'default',
     this.backgroundPreset = 'pure_oled',
     this.modalCloseMode = ModalCloseButtonMode.onlyX,
@@ -1535,6 +1541,7 @@ class UserProfilePrefs {
     bool? developerModeUnlocked,
     bool? uwuModeEnabled,
     bool? christmasModeEnabled,
+    bool? christmasReactiveCardSnowEnabled,
     String? appIconPreset,
     String? backgroundPreset,
     ModalCloseButtonMode? modalCloseMode,
@@ -1612,6 +1619,8 @@ class UserProfilePrefs {
           developerModeUnlocked ?? this.developerModeUnlocked,
       uwuModeEnabled: nextUwu,
       christmasModeEnabled: christmasModeEnabled ?? this.christmasModeEnabled,
+      christmasReactiveCardSnowEnabled: christmasReactiveCardSnowEnabled ??
+          this.christmasReactiveCardSnowEnabled,
       appIconPreset: appIconPreset ?? this.appIconPreset,
       backgroundPreset: backgroundPreset ?? this.backgroundPreset,
       modalCloseMode: modalCloseMode ?? this.modalCloseMode,
@@ -1678,6 +1687,7 @@ class UserProfilePrefs {
       'developerModeUnlocked': developerModeUnlocked,
       'uwuModeEnabled': uwuModeEnabled,
       'christmasModeEnabled': christmasModeEnabled,
+      'christmasReactiveCardSnowEnabled': christmasReactiveCardSnowEnabled,
       'appIconPreset': appIconPreset,
       'backgroundPreset': backgroundPreset,
       'modalCloseMode': modalCloseMode.name,
@@ -1820,6 +1830,8 @@ class UserProfilePrefs {
       developerModeUnlocked: json['developerModeUnlocked'] == true,
       uwuModeEnabled: json['uwuModeEnabled'] == true,
       christmasModeEnabled: json['christmasModeEnabled'] == true,
+      christmasReactiveCardSnowEnabled:
+          json['christmasReactiveCardSnowEnabled'] == true,
       appIconPreset: (json['appIconPreset'] as String?) ?? 'default',
       backgroundPreset: (json['backgroundPreset'] as String?) ?? 'pure_oled',
       modalCloseMode: modalCloseMode,
@@ -2128,6 +2140,8 @@ class TokenStorageService {
   static const _keyDeveloperModeUnlocked = 'kreta_dev_mode_unlocked';
   static const _keyUwuModeEnabled = 'kreta_uwu_mode_enabled';
   static const _keyChristmasModeEnabled = 'kreta_christmas_mode_enabled';
+  static const _keyChristmasReactiveCardSnow =
+      'kreta_christmas_reactive_card_snow';
   static const _keyAppIconPreset = 'kreta_app_icon_preset';
   static const _keyBackgroundPreset = 'kreta_background_preset';
   static const _keyModalCloseMode = 'kreta_modal_close_mode';
@@ -3333,6 +3347,8 @@ class TokenStorageService {
     final devUnlocked = values[_keyDeveloperModeUnlocked] == 'true';
     final uwuEnabled = values[_keyUwuModeEnabled] == 'true';
     final christmasEnabled = values[_keyChristmasModeEnabled] == 'true';
+    final christmasReactiveCardSnow =
+        values[_keyChristmasReactiveCardSnow] == 'true';
     final appIconPreset = values[_keyAppIconPreset] ?? 'default';
     final backgroundPreset = values[_keyBackgroundPreset] ?? 'pure_oled';
     final modalCloseName = values[_keyModalCloseMode];
@@ -3477,6 +3493,7 @@ class TokenStorageService {
       developerModeUnlocked: devUnlocked,
       uwuModeEnabled: uwuEnabled,
       christmasModeEnabled: christmasEnabled,
+      christmasReactiveCardSnowEnabled: christmasReactiveCardSnow,
       appIconPreset: appIconPreset,
       backgroundPreset: backgroundPreset,
       modalCloseMode: modalCloseMode,
@@ -3582,6 +3599,10 @@ class TokenStorageService {
         ),
         MapEntry(_keyUwuModeEnabled, prefs.uwuModeEnabled.toString()),
         MapEntry(_keyChristmasModeEnabled, prefs.christmasModeEnabled.toString()),
+        MapEntry(
+          _keyChristmasReactiveCardSnow,
+          prefs.christmasReactiveCardSnowEnabled.toString(),
+        ),
         MapEntry(_keyAppIconPreset, prefs.appIconPreset),
         MapEntry(_keyBackgroundPreset, prefs.backgroundPreset),
         MapEntry(_keyModalCloseMode, prefs.modalCloseMode.name),

@@ -153,23 +153,21 @@ void main() {
     expect(authRequested, isTrue);
   });
 
-  testWidgets('Profile sheet shows connected Wear watch without Szinkronizálás órával button',
+  testWidgets('Profile sheet omits oversized Wear watch card while Settings keeps Wear OS info',
       (tester) async {
     const channel = MethodChannel('test.profile.wear');
     final service = WearSyncService(channel: channel);
-    var connected = false;
+    const connected = true;
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'getWearConnectionStatus') {
-        return {
+        return const {
           'isConnected': connected,
-          'primaryNodeName': connected ? 'Galaxy Watch6' : null,
-          'nodes': connected
-              ? [
-                  {'id': 'n1', 'displayName': 'Galaxy Watch6', 'isNearby': true},
-                ]
-              : <Map<String, Object?>>[],
+          'primaryNodeName': 'Galaxy Watch6',
+          'nodes': [
+            {'id': 'n1', 'displayName': 'Galaxy Watch6', 'isNearby': true},
+          ],
         };
       }
       return true;
@@ -180,48 +178,35 @@ void main() {
           .setMockMethodCallHandler(channel, null);
     });
 
-    Future<void> pumpHost(WidgetTester t) async {
-      await t.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (ctx) => ElevatedButton(
-                onPressed: () {
-                  showStreamlinedProfileSheet(
-                    context: ctx,
-                    student: _sampleStudent(),
-                    session: _sampleSession(),
-                    wearSyncService: service,
-                    prefs: const UserProfilePrefs(),
-                    onPrefsChanged: (_) {},
-                    onOpenFullSettings: () {},
-                  );
-                },
-                child: const Text('OpenProfile'),
-              ),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () {
+                showStreamlinedProfileSheet(
+                  context: ctx,
+                  student: _sampleStudent(),
+                  session: _sampleSession(),
+                  wearSyncService: service,
+                  prefs: const UserProfilePrefs(),
+                  onPrefsChanged: (_) {},
+                  onOpenFullSettings: () {},
+                );
+              },
+              child: const Text('OpenProfile'),
             ),
           ),
         ),
-      );
-    }
+      ),
+    );
 
-    // 1. Disconnected -> hidden
-    connected = false;
-    await pumpHost(tester);
     await tester.tap(find.text('OpenProfile'));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('profile-wear-sync-card')), findsNothing);
+    expect(find.text('Galaxy Watch6'), findsNothing);
     expect(find.text('Szinkronizálás órával'), findsNothing);
-
-    await tester.tapAt(const Offset(10, 10));
-    await tester.pumpAndSettle();
-
-    // 2. Connected -> shows watch name without redundant manual sync button
-    connected = true;
-    await tester.tap(find.text('OpenProfile'));
-    await tester.pumpAndSettle();
-    expect(find.text('Galaxy Watch6'), findsOneWidget);
-    expect(find.text('Szinkronizálás órával'), findsNothing);
-    expect(find.byKey(const ValueKey<String>('profile-wear-sync-button')), findsNothing);
+    expect(find.byKey(const ValueKey<String>('profile-settings-tile')), findsOneWidget);
   });
 
   testWidgets('AppSettingsScreen shows Wear OS indicator inside Fiók és munkamenet without Szinkronizálás órával button',

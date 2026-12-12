@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent, ScrollDirection;
@@ -241,6 +242,7 @@ class _TimetableScreenState extends State<TimetableScreen>
   bool _isWeeklyMode = false;
   bool _showFilterPanel = false;
   bool _horizontalSwipeActive = false;
+  String? _selectedLessonUid;
   AppLifecycleState? _lifecycleState;
 
   void _setHorizontalSwipeActive(bool active) {
@@ -1260,8 +1262,9 @@ class _TimetableScreenState extends State<TimetableScreen>
     }
 
     final min = MinimalistTokens.of(effectivePrefs);
+    final isLandscape = OledTheme.isLandscapeLayout(context);
 
-    return Column(
+    final dailyListPane = Column(
       children: [
         // Keep the top date selector and weekday bar's glass layers strictly
         // outside the swiping day-content PageView rebuild scope with stable
@@ -1443,7 +1446,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                                             min.horizontalPagePadding,
                                             16,
                                             min.horizontalPagePadding,
-                                            116,
+                                            isLandscape ? 24 : 116,
                                           ),
                                           children: [
                                             _buildErrorCard(
@@ -1476,7 +1479,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                                                 min.horizontalPagePadding,
                                                 0,
                                                 min.horizontalPagePadding,
-                                                116 +
+                                                (isLandscape ? 24 : 116) +
                                                     MediaQuery.paddingOf(
                                                       context,
                                                     ).bottom,
@@ -1506,6 +1509,109 @@ class _TimetableScreenState extends State<TimetableScreen>
                         ),
                       ),
             ),
+          ),
+        ),
+      ],
+    );
+
+    if (!isLandscape) {
+      return dailyListPane;
+    }
+
+    final monday = _mondayOfWeekOffset(pos.weekOffset);
+    final activeDay =
+        DateTime(monday.year, monday.month, monday.day + pos.dayIndex);
+    final rawDayLessons = _lessonsForWeekOffset(pos.weekOffset)
+        .where((l) => _isSameDay(l.start.toLocal(), activeDay))
+        .toList();
+    final activeDayLessons = filterLessonsForDisplay(
+      rawDayLessons,
+      hideCancelled: effectivePrefs.hideCancelledLessons,
+      hideFree: effectivePrefs.hideFreeLessons,
+    );
+    Lesson? selectedLesson;
+    if (activeDayLessons.isNotEmpty) {
+      selectedLesson = activeDayLessons.firstWhere(
+        (l) => l.uid == _selectedLessonUid,
+        orElse: () => activeDayLessons.firstWhere(
+          (l) => !isInactivePlaceholderLesson(l),
+          orElse: () => activeDayLessons.first,
+        ),
+      );
+    }
+
+    return Row(
+      key: const ValueKey<String>('timetable-landscape-split'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(flex: 5, child: dailyListPane),
+        Container(
+          width: 1.0,
+          color: OledTheme.groupedDivider(theme.brightness),
+        ),
+        Expanded(
+          flex: 5,
+          child: RepaintBoundary(
+            key: const ValueKey<String>('timetable-landscape-right-pane'),
+            child: selectedLesson == null
+                ? Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Center(
+                      child: _buildEmptyLessonsCard(theme, scheme),
+                    ),
+                  )
+                : ValueListenableBuilder<DateTime>(
+                    valueListenable: _clockNotifier,
+                    builder: (context, sampledNow, _) {
+                      final active = selectedLesson!;
+                      final now = widget.clock?.call() ?? sampledNow;
+                      final countdownInfo = _isSameDay(activeDay, now)
+                          ? PeriodCountdownInfo.evaluate(
+                              rawDayLessons,
+                              now,
+                              onlyOnDate: activeDay,
+                            )
+                          : null;
+                      String? countdownLabel;
+                      if (countdownInfo != null &&
+                          countdownInfo.phase == PeriodCountdownPhase.ongoing &&
+                          countdownInfo.targetLesson.uid == active.uid) {
+                        final mins = math.max(
+                          1,
+                          active.end.toLocal().difference(now).inMinutes + 1,
+                        );
+                        countdownLabel = 'Még $mins perc';
+                      }
+                      final hw = effectivePrefs.showTimetableHomework
+                          ? _resolveHomeworkForLesson(active)
+                          : null;
+                      final hwKey =
+                          hw != null ? _resolveHomeworkKey(active, hw) : '';
+                      final dayTests = effectivePrefs.showTimetableExams
+                          ? KretaClient.findTestsForDay(activeDay, _allTests)
+                          : const <Test>[];
+                      final lessonTests = effectivePrefs.showTimetableExams
+                          ? KretaClient.findTestsForLesson(active, dayTests)
+                          : const <Test>[];
+                      final lessonOmission = KretaClient.findOmissionForLesson(
+                        active,
+                        widget.omissions,
+                      );
+                      return LessonInspectionInlinePanel(
+                        lesson: active,
+                        prefs: effectivePrefs,
+                        homework: hw,
+                        isHomeworkCompleted:
+                            hw != null && _isHomeworkCompleted(active, hw),
+                        onToggleHomework: hwKey.isNotEmpty
+                            ? () => _toggleLessonHomework(active, hw)
+                            : null,
+                        tests: lessonTests,
+                        omission: lessonOmission,
+                        countdownLabel: countdownLabel,
+                      );
+                    },
+                  ),
           ),
         ),
       ],
@@ -2508,6 +2614,14 @@ class _TimetableScreenState extends State<TimetableScreen>
               : const <Test>[];
           final lessonOmission =
               KretaClient.findOmissionForLesson(lesson, widget.omissions);
+          final isLandscape = OledTheme.isLandscapeLayout(context);
+          final resolvedSelectedUid = _selectedLessonUid ??
+              dayLessons
+                  .firstWhere(
+                    (l) => !isInactivePlaceholderLesson(l),
+                    orElse: () => dayLessons.first,
+                  )
+                  .uid;
           return buildOledLessonCard(
             context,
             theme,
@@ -2521,6 +2635,10 @@ class _TimetableScreenState extends State<TimetableScreen>
                 : null,
             tests: lessonTests,
             omission: lessonOmission,
+            isSelected: isLandscape && resolvedSelectedUid == lesson.uid,
+            onTapOverride: isLandscape
+                ? () => setState(() => _selectedLessonUid = lesson.uid)
+                : null,
           );
         }),
     ];
@@ -2590,6 +2708,14 @@ class _TimetableScreenState extends State<TimetableScreen>
                     lesson,
                     widget.omissions,
                   );
+                  final isLandscape = OledTheme.isLandscapeLayout(context);
+                  final resolvedSelectedUid = _selectedLessonUid ??
+                      dayLessons
+                          .firstWhere(
+                            (l) => !isInactivePlaceholderLesson(l),
+                            orElse: () => dayLessons.first,
+                          )
+                          .uid;
                   return buildOledLessonCard(
                     context,
                     theme,
@@ -2607,6 +2733,11 @@ class _TimetableScreenState extends State<TimetableScreen>
                     countdownInfo: countdownInfo,
                     nowOverride: now,
                     clock: widget.clock,
+                    isSelected:
+                        isLandscape && resolvedSelectedUid == lesson.uid,
+                    onTapOverride: isLandscape
+                        ? () => setState(() => _selectedLessonUid = lesson.uid)
+                        : null,
                   );
                 },
               ),
@@ -3139,6 +3270,8 @@ Widget buildOledLessonCard(
   PeriodCountdownInfo? countdownInfo,
   DateTime? nowOverride,
   DateTime Function()? clock,
+  bool isSelected = false,
+  VoidCallback? onTapOverride,
 }) {
   final min = MinimalistTokens.of(prefs);
   final scheme = theme.colorScheme;
@@ -3197,11 +3330,6 @@ Widget buildOledLessonCard(
       : (isLightMode
           ? OledTheme.semanticBadgeBg(badgeAccent, theme.brightness)
           : badgeAccent.withValues(alpha: 0.14));
-  final badgeBorderColor = isPlaceholder
-      ? theme.dividerColor.withValues(alpha: 0.5)
-      : (isLightMode
-          ? OledTheme.semanticBadgeBorder(badgeAccent, theme.brightness)
-          : badgeAccent.withValues(alpha: 0.24));
   final badgeTextColor = isPlaceholder
       ? scheme.onSurface.withValues(alpha: 0.42)
       : badgeAccent;
@@ -3257,16 +3385,17 @@ Widget buildOledLessonCard(
 
   final Widget card = TactileBounce(
     pressedScale: 0.97,
-    onTap: () => showLessonInspectionModal(
-      context,
-      lesson,
-      heroTag: heroTag,
-      prefs: prefs,
-      homework: showHomework ? homework : null,
-      isHomeworkCompleted: showHomework && isHomeworkCompleted,
-      tests: showExams ? tests : const <Test>[],
-      omission: effectiveOmission,
-    ),
+    onTap: onTapOverride ??
+        () => showLessonInspectionModal(
+              context,
+              lesson,
+              heroTag: heroTag,
+              prefs: prefs,
+              homework: showHomework ? homework : null,
+              isHomeworkCompleted: showHomework && isHomeworkCompleted,
+              tests: showExams ? tests : const <Test>[],
+              omission: effectiveOmission,
+            ),
     child: SoftGlassCard(
       prefs: resolvedCardPrefs,
       padding: min.enabled
@@ -3276,16 +3405,21 @@ Widget buildOledLessonCard(
           ? theme.cardTheme.color?.withValues(alpha: 0.45)
           : null,
       borderRadius: min.enabled ? min.cardRadius : BorderRadius.circular(18),
-      border: hasSemanticBorder
+      border: isSelected
           ? Border.all(
-              color: isCancelled
-                  ? cancelledRed.withValues(alpha: 0.36)
-                  : omissionColor != null
-                      ? omissionColor.withValues(alpha: 0.42)
-                      : substituteAmber.withValues(alpha: 0.36),
-              width: min.borderWidth,
+              color: scheme.primary.withValues(alpha: 0.72),
+              width: 1.5,
             )
-          : null,
+          : (hasSemanticBorder
+              ? Border.all(
+                  color: isCancelled
+                      ? cancelledRed.withValues(alpha: 0.36)
+                      : omissionColor != null
+                          ? omissionColor.withValues(alpha: 0.42)
+                          : substituteAmber.withValues(alpha: 0.36),
+                  width: min.borderWidth,
+                )
+              : null),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -3313,10 +3447,9 @@ Widget buildOledLessonCard(
                   now: showsCountdownRing ? nowLocal : null,
                   clock: showsCountdownRing ? clock : null,
                   idleShape: BoxShape.circle,
-                  idleSize: min.enabled ? 28 : 38,
-                  outerSize: min.enabled ? 32 : 44,
-                  innerSize: min.enabled ? 24 : 34,
-                  border: Border.all(color: badgeBorderColor, width: 1.0),
+                  idleSize: min.enabled ? 28 : 34,
+                  outerSize: min.enabled ? 32 : 40,
+                  innerSize: min.enabled ? 24 : 30,
                 ),
               ),
             ),
@@ -3365,11 +3498,6 @@ Widget buildOledLessonCard(
                             borderRadius: BorderRadius.circular(
                               min.enabled ? 5 : 7,
                             ),
-                            border: Border.all(
-                              color: isPlaceholder
-                                  ? theme.dividerColor
-                                  : cancelledRed.withValues(alpha: 0.28),
-                            ),
                           ),
                           child: Text(
                             uwuLabel(
@@ -3402,12 +3530,9 @@ Widget buildOledLessonCard(
                                 vertical: min.enabled ? 1.5 : 2.5,
                               ),
                               decoration: BoxDecoration(
-                                color: substituteAmber.withValues(alpha: 0.15),
+                                color: substituteAmber.withValues(alpha: 0.14),
                                 borderRadius: BorderRadius.circular(
                                   min.enabled ? 5 : 7,
-                                ),
-                                border: Border.all(
-                                  color: substituteAmber.withValues(alpha: 0.45),
                                 ),
                               ),
                               child: Row(
@@ -3458,11 +3583,6 @@ Widget buildOledLessonCard(
                                   ),
                                   borderRadius: BorderRadius.circular(
                                     min.enabled ? 5 : 7,
-                                  ),
-                                  border: Border.all(
-                                    color: const Color(0xFF00BFA5).withValues(
-                                      alpha: 0.42 * hwOpacityScale,
-                                    ),
                                   ),
                                 ),
                                 child: Row(
@@ -3547,12 +3667,9 @@ Widget buildOledLessonCard(
                           vertical: min.enabled ? 1.5 : 2.5,
                         ),
                         decoration: BoxDecoration(
-                          color: omissionColor.withValues(alpha: 0.15),
+                          color: omissionColor.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(
                             min.enabled ? 5 : 7,
-                          ),
-                          border: Border.all(
-                            color: omissionColor.withValues(alpha: 0.42),
                           ),
                         ),
                         child: Row(

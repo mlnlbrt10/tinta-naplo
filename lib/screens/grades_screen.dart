@@ -1177,6 +1177,7 @@ class _GradesScreenState extends State<GradesScreen>
   bool _initialEntrancePlayed = false;
   bool _entranceActive = false;
   bool _isRefreshing = false;
+  String? _selectedSubjectHeroId;
 
   @override
   void initState() {
@@ -1459,6 +1460,14 @@ class _GradesScreenState extends State<GradesScreen>
               widget.prefs.calcAllow200Weight,
             ));
     final min = MinimalistTokens.of(widget.prefs);
+    final isLandscape = OledTheme.isLandscapeLayout(context);
+    SubjectGradeSummary? selectedSubject;
+    if (subjects.isNotEmpty) {
+      selectedSubject = subjects.firstWhere(
+        (s) => s.heroId == _selectedSubjectHeroId,
+        orElse: () => subjects.first,
+      );
+    }
 
     final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(widget.prefs);
     final fabSize = min.enabled ? 40.0 : 56.0;
@@ -1473,12 +1482,267 @@ class _GradesScreenState extends State<GradesScreen>
           : scheme.onPrimary,
     );
 
+    final leftRefreshPane = TintaPullToRefresh(
+      displacement: 64.0,
+      edgeOffset: 8.0,
+      notificationPredicate: nestedScrollRefreshNotificationPredicate,
+      onRefresh: () async {
+        if (_isRefreshing) return;
+        if (mounted) {
+          setState(() => _isRefreshing = true);
+        }
+        try {
+          AppProvidersScope.maybeOf(context)?.settings.clearAllGradeGlows();
+          await widget.onRefresh().timeout(const Duration(seconds: 15));
+        } catch (_) {
+          // Keep existing grades visible if refresh fails or times out.
+        } finally {
+          if (mounted) {
+            setState(() => _isRefreshing = false);
+          }
+        }
+      },
+      child: ElasticOverscrollStretchWrapper(
+        child: HorizontalSubTabSwipeDetector(
+          key: const ValueKey<String>('grades-subtab-swipe'),
+          enabled: (AppProvidersScope.maybeOf(context)?.settings.prefs ??
+                  widget.prefs)
+              .horizontalSwipeTarget ==
+              HorizontalSwipeTarget.subTabs,
+          currentIndex: SubjectSortMode.values.indexOf(_sortMode).clamp(
+            0,
+            SubjectSortMode.values.length - 1,
+          ),
+          itemCount: SubjectSortMode.values.length,
+          onIndexChanged: (idx) => _selectSortMode(SubjectSortMode.values[idx]),
+          child: CustomScrollView(
+            scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.only(top: min.enabled ? 6 : 12),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    key: _sortListHeaderKey,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _enter(
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: min.horizontalPagePadding,
+                          ),
+                          child: RepaintBoundary(
+                            child: TactileBounce(
+                              pressedScale: 0.98,
+                              onTap: () => _openScholarshipAndBreakdownModal(
+                                subjects,
+                                _overallGhostGrades.isNotEmpty
+                                    ? simulatedOverallAvg
+                                    : baseOverallAvg,
+                              ),
+                              child: _buildCumulativeAverageCard(
+                                theme,
+                                scheme,
+                                baseAverage: baseOverallAvg,
+                                simulatedAverage: simulatedOverallAvg,
+                                subjectCount: subjects.length,
+                                gradeCount: numericGradeCount,
+                              ),
+                            ),
+                          ),
+                        ),
+                        0,
+                        const ValueKey('grades-top'),
+                      ),
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: min.horizontalPagePadding,
+                        ),
+                        child: AnimatedSize(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.topCenter,
+                          child: (_showSimulatorPanel ||
+                                  _overallGhostGrades.isNotEmpty)
+                              ? Padding(
+                                  padding: EdgeInsets.only(
+                                    top: min.enabled ? 8 : 14,
+                                  ),
+                                  child: _buildOverallGhostSimulatorCard(
+                                    theme,
+                                    scheme,
+                                    baseAverage: baseOverallAvg,
+                                    simulatedAverage: simulatedOverallAvg,
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      ),
+                      SizedBox(height: min.enabled ? 10 : 22),
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: min.horizontalPagePadding,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.star_rounded,
+                              size: min.enabled ? 15 : 20,
+                              color: scheme.primary,
+                            ),
+                            SizedBox(width: min.enabled ? 6 : 8),
+                            Expanded(
+                              child: Text(
+                                uwuLabel(
+                                  'Tantárgyak és kerekített átlagok',
+                                  enabled: widget.prefs.uwuModeEnabled,
+                                ),
+                                style: (min.enabled
+                                        ? theme.textTheme.labelLarge
+                                        : theme.textTheme.titleMedium)
+                                    ?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: min.enabled ? 8 : 12,
+                                vertical: min.enabled ? 2 : 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.surfaceContainerHigh,
+                                borderRadius: BorderRadius.circular(
+                                  min.enabled ? 8 : 22,
+                                ),
+                              ),
+                              child: Text(
+                                uwuLabel(
+                                  '${subjects.length} tantárgy',
+                                  enabled: widget.prefs.uwuModeEnabled,
+                                ),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontSize: min.enabled ? 10.5 : null,
+                                  color: scheme.onSurface.withValues(alpha: 0.72),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(height: min.enabled ? 6 : 10),
+                      _buildSortBar(theme, scheme),
+                      SizedBox(height: min.enabled ? 6 : 12),
+                    ],
+                  ),
+                ),
+              ),
+              if (subjects.isEmpty)
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    min.horizontalPagePadding,
+                    0,
+                    min.horizontalPagePadding,
+                    isLandscape ? 24 : 160,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: _buildEmptyCard(theme, scheme),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    min.horizontalPagePadding,
+                    0,
+                    min.horizontalPagePadding,
+                    isLandscape ? 24 : 160,
+                  ),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, idx) {
+                        final subj = subjects[idx];
+                        final tileKey = _subjectTileKeys.putIfAbsent(
+                          subj.heroId,
+                          () => GlobalKey(),
+                        );
+                        final startDeltaY = _sortDeltaYs[subj.heroId] ?? 0.0;
+                        final isSelected = isLandscape &&
+                            selectedSubject?.heroId == subj.heroId;
+                        final tileWidget = _enter(
+                          _buildSubjectTile(
+                            context,
+                            theme,
+                            scheme,
+                            subj,
+                            subjects,
+                            isSelected: isSelected,
+                            enableHero: !isLandscape,
+                            onSelect: isLandscape
+                                ? () => setState(
+                                      () =>
+                                          _selectedSubjectHeroId = subj.heroId,
+                                    )
+                                : null,
+                          ),
+                          idx < 7 ? idx + 1 : 7,
+                          ValueKey('subj-enter-${subj.heroId}'),
+                        );
+
+                        return RepaintBoundary(
+                          key: ValueKey<String>('subj-${subj.heroId}'),
+                          child: AnimatedBuilder(
+                            animation: _sortReflowCurve,
+                            child: KeyedSubtree(
+                              key: tileKey,
+                              child: tileWidget,
+                            ),
+                            builder: (context, child) {
+                              final t = _sortReflowCurve.value.clamp(0.0, 1.0);
+                              final dy = startDeltaY * (1.0 - t);
+                              final moving = startDeltaY.abs() > 1.0 && t < 1.0;
+                              final opacity = moving ? (0.85 + (0.15 * t)) : 1.0;
+                              final shifted = dy.abs() > 0.01
+                                  ? Transform.translate(
+                                      offset: Offset(0.0, dy),
+                                      child: child,
+                                    )
+                                  : child!;
+                              return opacity < 0.999
+                                  ? Opacity(opacity: opacity, child: shifted)
+                                  : shifted;
+                            },
+                          ),
+                        );
+                      },
+                      childCount: subjects.length,
+                      findChildIndexCallback: (Key key) {
+                        if (key is ValueKey<String>) {
+                          const prefix = 'subj-';
+                          if (key.value.startsWith(prefix)) {
+                            return indexByHeroId[
+                                key.value.substring(prefix.length)];
+                          }
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: RepaintBoundary(
         child: Padding(
           padding: EdgeInsets.only(
-            bottom: min.enabled ? 68 : (isIOSPlatform ? 78 : 84),
+            bottom:
+                isLandscape ? 14 : (min.enabled ? 68 : (isIOSPlatform ? 78 : 84)),
           ),
         child: isIOSPlatform
             ? Tooltip(
@@ -1551,249 +1815,42 @@ class _GradesScreenState extends State<GradesScreen>
         ),
       ),
       body: ClipRect(
-        child: TintaPullToRefresh(
-        displacement: 64.0,
-        edgeOffset: 8.0,
-        notificationPredicate: nestedScrollRefreshNotificationPredicate,
-        onRefresh: () async {
-          if (_isRefreshing) return;
-          if (mounted) {
-            setState(() => _isRefreshing = true);
-          }
-          try {
-            AppProvidersScope.maybeOf(context)?.settings.clearAllGradeGlows();
-            await widget.onRefresh().timeout(const Duration(seconds: 15));
-          } catch (_) {
-            // Keep existing grades visible if refresh fails or times out.
-          } finally {
-            if (mounted) {
-              setState(() => _isRefreshing = false);
-            }
-          }
-        },
-        child: ElasticOverscrollStretchWrapper(
-          child: HorizontalSubTabSwipeDetector(
-            key: const ValueKey<String>('grades-subtab-swipe'),
-            enabled: (AppProvidersScope.maybeOf(context)?.settings.prefs ??
-                    widget.prefs)
-                .horizontalSwipeTarget ==
-                HorizontalSwipeTarget.subTabs,
-            currentIndex: SubjectSortMode.values.indexOf(_sortMode).clamp(
-              0,
-              SubjectSortMode.values.length - 1,
-            ),
-            itemCount: SubjectSortMode.values.length,
-            onIndexChanged: (idx) => _selectSortMode(SubjectSortMode.values[idx]),
-          child: CustomScrollView(
-            scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-          slivers: [
-            SliverPadding(
-              padding: EdgeInsets.only(top: min.enabled ? 6 : 12),
-              sliver: SliverToBoxAdapter(
-                child: Column(
-                  key: _sortListHeaderKey,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _enter(
-                      Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: min.horizontalPagePadding,
-                        ),
-                        child: RepaintBoundary(
-                          child: TactileBounce(
-                            pressedScale: 0.98,
-                            onTap: () => _openScholarshipAndBreakdownModal(
-                              subjects,
-                              _overallGhostGrades.isNotEmpty
-                                  ? simulatedOverallAvg
-                                  : baseOverallAvg,
-                            ),
-                            child: _buildCumulativeAverageCard(
-                              theme,
-                              scheme,
-                              baseAverage: baseOverallAvg,
-                              simulatedAverage: simulatedOverallAvg,
-                              subjectCount: subjects.length,
-                              gradeCount: numericGradeCount,
-                            ),
-                          ),
-                        ),
-                      ),
-                      0,
-                      const ValueKey('grades-top'),
-                    ),
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: min.horizontalPagePadding,
-                      ),
-                      child: AnimatedSize(
-                        duration: const Duration(milliseconds: 240),
-                        curve: Curves.easeOutCubic,
-                        alignment: Alignment.topCenter,
-                        child: (_showSimulatorPanel ||
-                                _overallGhostGrades.isNotEmpty)
-                            ? Padding(
-                                padding: EdgeInsets.only(
-                                  top: min.enabled ? 8 : 14,
-                                ),
-                                child: _buildOverallGhostSimulatorCard(
-                                  theme,
-                                  scheme,
-                                  baseAverage: baseOverallAvg,
-                                  simulatedAverage: simulatedOverallAvg,
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                    ),
-                    SizedBox(height: min.enabled ? 10 : 22),
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: min.horizontalPagePadding,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.star_rounded,
-                            size: min.enabled ? 15 : 20,
-                            color: scheme.primary,
-                          ),
-                          SizedBox(width: min.enabled ? 6 : 8),
-                          Expanded(
-                            child: Text(
-                              uwuLabel(
-                                'Tantárgyak és kerekített átlagok',
-                                enabled: widget.prefs.uwuModeEnabled,
-                              ),
-                              style: (min.enabled
-                                      ? theme.textTheme.labelLarge
-                                      : theme.textTheme.titleMedium)
-                                  ?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                          Container(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: min.enabled ? 8 : 12,
-                              vertical: min.enabled ? 2 : 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(
-                                min.enabled ? 8 : 22,
-                              ),
-                            ),
-                            child: Text(
-                              uwuLabel(
-                                '${subjects.length} tantárgy',
-                                enabled: widget.prefs.uwuModeEnabled,
-                              ),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: min.enabled ? 10.5 : null,
-                                color: scheme.onSurface.withValues(alpha: 0.72),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(height: min.enabled ? 6 : 10),
-                    _buildSortBar(theme, scheme),
-                    SizedBox(height: min.enabled ? 6 : 12),
-                  ],
-                ),
-              ),
-            ),
-            if (subjects.isEmpty)
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  min.horizontalPagePadding,
-                  0,
-                  min.horizontalPagePadding,
-                  160,
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: _buildEmptyCard(theme, scheme),
-                ),
-              )
-            else
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  min.horizontalPagePadding,
-                  0,
-                  min.horizontalPagePadding,
-                  160,
-                ),
-                sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, idx) {
-                      final subj = subjects[idx];
-                      final tileKey = _subjectTileKeys.putIfAbsent(
-                        subj.heroId,
-                        () => GlobalKey(),
-                      );
-                      final startDeltaY = _sortDeltaYs[subj.heroId] ?? 0.0;
-                      final tileWidget = _enter(
-                        _buildSubjectTile(
-                          context,
-                          theme,
-                          scheme,
-                          subj,
-                          subjects,
-                        ),
-                        idx < 7 ? idx + 1 : 7,
-                        ValueKey('subj-enter-${subj.heroId}'),
-                      );
-
-                      return RepaintBoundary(
-                        key: ValueKey<String>('subj-${subj.heroId}'),
-                        child: AnimatedBuilder(
-                          animation: _sortReflowCurve,
-                          child: KeyedSubtree(
-                            key: tileKey,
-                            child: tileWidget,
-                          ),
-                          builder: (context, child) {
-                            final t = _sortReflowCurve.value.clamp(0.0, 1.0);
-                            final dy = startDeltaY * (1.0 - t);
-                            final moving = startDeltaY.abs() > 1.0 && t < 1.0;
-                            final opacity = moving ? (0.85 + (0.15 * t)) : 1.0;
-                            final shifted = dy.abs() > 0.01
-                                ? Transform.translate(
-                                    offset: Offset(0.0, dy),
-                                    child: child,
-                                  )
-                                : child!;
-                            return opacity < 0.999
-                                ? Opacity(opacity: opacity, child: shifted)
-                                : shifted;
-                          },
-                        ),
-                      );
-                    },
-                    childCount: subjects.length,
-                    findChildIndexCallback: (Key key) {
-                      if (key is ValueKey<String>) {
-                        const prefix = 'subj-';
-                        if (key.value.startsWith(prefix)) {
-                          return indexByHeroId[
-                              key.value.substring(prefix.length)];
-                        }
-                      }
-                      return null;
-                    },
+        child: isLandscape
+            ? Row(
+                key: const ValueKey<String>('grades-landscape-split'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 4, child: leftRefreshPane),
+                  Container(
+                    width: 1.0,
+                    color: OledTheme.groupedDivider(theme.brightness),
                   ),
-                ),
-              ),
-          ],
-        ),
-        ),
-        ),
-      ),
+                  Expanded(
+                    flex: 6,
+                    child: RepaintBoundary(
+                      key: const ValueKey<String>('grades-landscape-right-pane'),
+                      child: selectedSubject == null
+                          ? Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Center(
+                                child: _buildEmptyCard(theme, scheme),
+                              ),
+                            )
+                          : SubjectGradesDetailScreen(
+                              key: ValueKey<String>(
+                                'embedded-subject-${selectedSubject.heroId}',
+                              ),
+                              summary: selectedSubject,
+                              allSubjects: subjects,
+                              prefs: widget.prefs,
+                              onPrefsChanged: widget.onPrefsChanged,
+                              embeddedInLandscape: true,
+                            ),
+                    ),
+                  ),
+                ],
+              )
+            : leftRefreshPane,
       ),
     );
   }
@@ -2312,8 +2369,11 @@ class _GradesScreenState extends State<GradesScreen>
     ThemeData theme,
     ColorScheme scheme,
     SubjectGradeSummary summary,
-    List<SubjectGradeSummary> allSubjects,
-  ) {
+    List<SubjectGradeSummary> allSubjects, {
+    bool isSelected = false,
+    bool enableHero = true,
+    VoidCallback? onSelect,
+  }) {
     final avg = summary.weightedAverage;
     final avgText = avg != null ? avg.toStringAsFixed(2) : '-';
     final customColor = widget.prefs.customColorForSubject(
@@ -2348,53 +2408,38 @@ class _GradesScreenState extends State<GradesScreen>
             : scheme.primary);
 
     Widget buildTile(bool isGlowing) {
-      return Padding(
-        padding: EdgeInsets.only(bottom: min.cardGap),
-        child: TactileBounce(
-          pressedScale: 0.97,
-          onTap: () {
-            Navigator.of(context).push(
-              SmoothSharedAxisRoute(
-                page: SubjectGradesDetailScreen(
-                  summary: summary,
-                  allSubjects: allSubjects,
-                  prefs: widget.prefs,
-                  onPrefsChanged: widget.onPrefsChanged,
-                ),
-              ),
-            );
-          },
-          child: Hero(
-            tag: subjectHeroTag,
-            child: Material(
-              type: MaterialType.transparency,
-              child: ChristmasSnowCap(
-                enabled: widget.prefs.christmasModeEnabled,
-                child: GradeFirstSeenGlow(
-                  isGlowing: isGlowing,
-                  accentColor: glowAccent,
-                  borderRadius: min.enabled ? min.cardRadius : OledTheme.cardRadius,
-                  child: SoftGlassCard(
-                    prefs: widget.prefs,
-                    padding: min.enabled
-                        ? const EdgeInsets.symmetric(horizontal: 10, vertical: 7)
-                        : const EdgeInsets.all(16),
-                    borderRadius: min.enabled ? min.cardRadius : OledTheme.cardRadius,
-                    border: customColor != null
-                        ? Border.all(
-                            color: customColor.withValues(alpha: 0.65),
+      final tileCard = ChristmasSnowCap(
+        enabled: widget.prefs.christmasModeEnabled,
+        child: GradeFirstSeenGlow(
+          isGlowing: isGlowing,
+          accentColor: glowAccent,
+          borderRadius: min.enabled ? min.cardRadius : OledTheme.cardRadius,
+          child: SoftGlassCard(
+            prefs: widget.prefs,
+            padding: min.enabled
+                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 7)
+                : const EdgeInsets.all(16),
+            borderRadius: min.enabled ? min.cardRadius : OledTheme.cardRadius,
+            border: isSelected
+                ? Border.all(
+                    color: glowAccent.withValues(alpha: 0.72),
+                    width: 1.5,
+                  )
+                : (customColor != null
+                    ? Border.all(
+                        color: customColor.withValues(alpha: 0.65),
+                        width: min.borderWidth,
+                      )
+                    : (OledTheme.isOledBorderlessCardMode(
+                          settings?.prefs ?? widget.prefs,
+                          theme.brightness,
+                        )
+                        ? null
+                        : Border.all(
+                            color: theme.dividerColor,
                             width: min.borderWidth,
-                          )
-                        : (OledTheme.isOledBorderlessCardMode(
-                              settings?.prefs ?? widget.prefs,
-                              theme.brightness,
-                            )
-                            ? null
-                            : Border.all(
-                                color: theme.dividerColor,
-                                width: min.borderWidth,
-                              )),
-                    child: SingleChildScrollView(
+                          ))),
+            child: SingleChildScrollView(
                       physics: const NeverScrollableScrollPhysics(),
                       child: Row(
                         children: [
@@ -2473,33 +2518,11 @@ class _GradesScreenState extends State<GradesScreen>
                                           ),
                                         ],
                                       ),
-                                      const SizedBox(height: 6),
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 4,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
+                                      const SizedBox(height: 3),
+                                      Row(
                                         children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                              vertical: 4,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: OledTheme.tonalBadgeBackground(
-                                                standingColor,
-                                                theme.brightness,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(22),
-                                              border: Border.all(
-                                                color: OledTheme.tonalBadgeBorder(
-                                                  standingColor,
-                                                  theme.brightness,
-                                                ),
-                                                width: 0.8,
-                                              ),
-                                            ),
+                                          Flexible(
+                                            flex: 0,
                                             child: avg != null
                                                 ? AnimatedNumberText(
                                                     value: avg,
@@ -2512,7 +2535,11 @@ class _GradesScreenState extends State<GradesScreen>
                                                     style: theme
                                                         .textTheme.labelSmall
                                                         ?.copyWith(
-                                                      color: scheme.onSurface,
+                                                      color: OledTheme
+                                                          .semanticForeground(
+                                                        standingColor,
+                                                        theme.brightness,
+                                                      ),
                                                       fontWeight:
                                                           FontWeight.w700,
                                                       fontFeatures: const [
@@ -2527,10 +2554,15 @@ class _GradesScreenState extends State<GradesScreen>
                                                       enabled: widget
                                                           .prefs.uwuModeEnabled,
                                                     ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
                                                     style: theme
                                                         .textTheme.labelSmall
                                                         ?.copyWith(
-                                                      color: scheme.onSurface,
+                                                      color: scheme.onSurface
+                                                          .withValues(
+                                                              alpha: 0.65),
                                                       fontWeight:
                                                           FontWeight.w700,
                                                       fontFeatures: const [
@@ -2540,19 +2572,23 @@ class _GradesScreenState extends State<GradesScreen>
                                                     ),
                                                   ),
                                           ),
-                                          Text(
-                                            uwuLabel(
-                                              '${summary.grades.length} db jegy',
-                                              enabled:
-                                                  widget.prefs.uwuModeEnabled,
-                                            ),
-                                            style: theme.textTheme.labelSmall
-                                                ?.copyWith(
-                                              color: scheme.onSurface
-                                                  .withValues(alpha: 0.6),
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
+                                          Expanded(
+                                            child: Text(
+                                              uwuLabel(
+                                                ' • ${summary.grades.length} db jegy',
+                                                enabled:
+                                                    widget.prefs.uwuModeEnabled,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                color: scheme.onSurface
+                                                    .withValues(alpha: 0.6),
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -2562,8 +2598,8 @@ class _GradesScreenState extends State<GradesScreen>
                           ),
                           SizedBox(width: min.enabled ? 8 : 12),
                           Container(
-                            width: min.enabled ? 28 : 42,
-                            height: min.enabled ? 28 : 42,
+                            width: min.enabled ? 28 : 40,
+                            height: min.enabled ? 28 : 40,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
                               color: OledTheme.tonalBadgeBackground(
@@ -2573,13 +2609,6 @@ class _GradesScreenState extends State<GradesScreen>
                               borderRadius: min.enabled
                                   ? min.badgeRadius
                                   : OledTheme.badgeRadius,
-                              border: Border.all(
-                                color: OledTheme.tonalBadgeBorder(
-                                  standingColor,
-                                  theme.brightness,
-                                ),
-                                width: 1.0,
-                              ),
                             ),
                             child: Text(
                               standingText,
@@ -2609,9 +2638,34 @@ class _GradesScreenState extends State<GradesScreen>
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
+              );
+
+      return Padding(
+        padding: EdgeInsets.only(bottom: min.cardGap),
+        child: TactileBounce(
+          pressedScale: 0.97,
+          onTap: onSelect ??
+              () {
+                Navigator.of(context).push(
+                  SmoothSharedAxisRoute(
+                    page: SubjectGradesDetailScreen(
+                      summary: summary,
+                      allSubjects: allSubjects,
+                      prefs: widget.prefs,
+                      onPrefsChanged: widget.onPrefsChanged,
+                    ),
+                  ),
+                );
+              },
+          child: enableHero
+              ? Hero(
+                  tag: subjectHeroTag,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: tileCard,
+                  ),
+                )
+              : tileCard,
         ),
       );
     }
@@ -2843,7 +2897,6 @@ class _ScholarshipAndBreakdownDialogState
   }
 
   Widget _buildBasicEducationCard(ThemeData theme, ColorScheme scheme) {
-    final isDark = theme.brightness == Brightness.dark;
     final amount =
         ScholarshipTier.basicEducationMonthlyForint(_prefs.scholarshipSchoolType);
     final typeLabel =
@@ -2851,10 +2904,11 @@ class _ScholarshipAndBreakdownDialogState
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: scheme.onSurface.withValues(alpha: isDark ? 0.05 : 0.035),
-        borderRadius: BorderRadius.circular(18),
+        color: OledTheme.groupedSurface(scheme, theme.brightness),
+        borderRadius: OledTheme.cardRadius,
         border: Border.all(
-          color: scheme.onSurface.withValues(alpha: isDark ? 0.10 : 0.08),
+          color: OledTheme.groupedBorder(theme.brightness),
+          width: 1.0,
         ),
       ),
       child: Column(
@@ -3041,14 +3095,16 @@ class _ScholarshipAndBreakdownDialogState
                             key: const ValueKey<String>('hero-vocational'),
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
-                              color: scheme.onSurface.withValues(
-                                alpha: isDark ? 0.05 : 0.035,
+                              color: OledTheme.groupedSurface(
+                                scheme,
+                                theme.brightness,
                               ),
-                              borderRadius: BorderRadius.circular(18),
+                              borderRadius: OledTheme.cardRadius,
                               border: Border.all(
-                                color: scheme.onSurface.withValues(
-                                  alpha: isDark ? 0.10 : 0.08,
+                                color: OledTheme.groupedBorder(
+                                  theme.brightness,
                                 ),
+                                width: 1.0,
                               ),
                             ),
                             child: Column(
@@ -4025,6 +4081,7 @@ class SubjectGradesDetailScreen extends StatefulWidget {
   final List<SubjectGradeSummary> allSubjects;
   final UserProfilePrefs prefs;
   final ValueChanged<UserProfilePrefs>? onPrefsChanged;
+  final bool embeddedInLandscape;
 
   const SubjectGradesDetailScreen({
     super.key,
@@ -4032,6 +4089,7 @@ class SubjectGradesDetailScreen extends StatefulWidget {
     this.allSubjects = const [],
     required this.prefs,
     this.onPrefsChanged,
+    this.embeddedInLandscape = false,
   });
 
   @override
@@ -4064,6 +4122,16 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
   void didUpdateWidget(covariant SubjectGradesDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     _prefs = widget.prefs;
+    if (oldWidget.summary.heroId != widget.summary.heroId) {
+      _ghostGrades.clear();
+      final avg = widget.summary.weightedAverage ?? 3.0;
+      final currentRounded = _prefs.evaluateSubjectRoundedGrade(
+        avg,
+        widget.summary.heroId,
+        widget.summary.subjectName,
+      );
+      _targetGrade = (currentRounded < 5) ? (currentRounded + 1) : 5;
+    }
   }
 
   void _updatePrefs(UserProfilePrefs next) {
@@ -4740,7 +4808,8 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final bottomSafePadding = MediaQuery.of(context).padding.bottom + 48;
+    final bottomSafePadding = MediaQuery.of(context).padding.bottom +
+        (widget.embeddedInLandscape ? 18 : 48);
 
     final subjectKey = widget.summary.heroId;
     final subjectRounding = _prefs.roundingForSubject(
@@ -4820,30 +4889,16 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
       widget.summary.grades,
     );
 
-    return Scaffold(
-      appBar: AppBar(
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        title: Text(uwuLabel(displaySubjectName, enabled: _prefs.uwuModeEnabled)),
-        actions: [
-          IconButton(
-            tooltip: uwuLabel(
-              'Tantárgy testreszabása',
-              enabled: _prefs.uwuModeEnabled,
-            ),
-            onPressed: _openSubjectCustomizationModal,
-            icon: const Icon(Icons.tune_rounded),
-          ),
-        ],
-      ),
-      body: VerticalScrollEdgeFades(
-        prefs: _prefs,
-        topHeaderHeight: 0.0,
-        topFeatherHeight: 26.0,
-        bottomFadeHeight:
-            TintaLiquidGlassManager.isRealGlassActive(_prefs) ? 0.0 : 36.0,
-        scrollDrivenTopFeather: true,
-        child: CustomScrollView(
+    final detailBody = VerticalScrollEdgeFades(
+      prefs: _prefs,
+      topHeaderHeight: 0.0,
+      topFeatherHeight: widget.embeddedInLandscape ? 0.0 : 26.0,
+      bottomFadeHeight: (widget.embeddedInLandscape ||
+              TintaLiquidGlassManager.isRealGlassActive(_prefs))
+          ? 0.0
+          : 36.0,
+      scrollDrivenTopFeather: !widget.embeddedInLandscape,
+      child: CustomScrollView(
         scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
@@ -4855,16 +4910,47 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (widget.embeddedInLandscape)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        MinimalistTokens.of(_prefs).horizontalPagePadding,
+                        0,
+                        MinimalistTokens.of(_prefs).horizontalPagePadding - 6,
+                        8,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              uwuLabel(
+                                displaySubjectName,
+                                enabled: _prefs.uwuModeEnabled,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: uwuLabel(
+                              'Tantárgy testreszabása',
+                              enabled: _prefs.uwuModeEnabled,
+                            ),
+                            onPressed: _openSubjectCustomizationModal,
+                            icon: const Icon(Icons.tune_rounded, size: 20),
+                          ),
+                        ],
+                      ),
+                    ),
                   Padding(
                     padding: EdgeInsets.symmetric(
                       horizontal:
                           MinimalistTokens.of(_prefs).horizontalPagePadding,
                     ),
-                    child: Hero(
-                      tag: subjectHeroTag,
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: AnimatedContainer(
+                    child: () {
+                      final headerCard = AnimatedContainer(
                           duration: const Duration(milliseconds: 240),
                           padding: EdgeInsets.all(
                             _prefs.minimalistModeEnabled ? 11 : 18,
@@ -4981,9 +5067,17 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                               ],
                             ),
                           ),
-                        ),
-                      ),
-                    ),
+                        );
+                      return widget.embeddedInLandscape
+                          ? headerCard
+                          : Hero(
+                              tag: subjectHeroTag,
+                              child: Material(
+                                type: MaterialType.transparency,
+                                child: headerCard,
+                              ),
+                            );
+                    }(),
                   ),
                   SizedBox(height: _prefs.minimalistModeEnabled ? 8 : 16),
                   _buildSubjectSimulatorCard(
@@ -5069,7 +5163,30 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
           ),
         ],
       ),
+    );
+    if (widget.embeddedInLandscape) {
+      return Material(
+        type: MaterialType.transparency,
+        child: detailBody,
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        title: Text(uwuLabel(displaySubjectName, enabled: _prefs.uwuModeEnabled)),
+        actions: [
+          IconButton(
+            tooltip: uwuLabel(
+              'Tantárgy testreszabása',
+              enabled: _prefs.uwuModeEnabled,
+            ),
+            onPressed: _openSubjectCustomizationModal,
+            icon: const Icon(Icons.tune_rounded),
+          ),
+        ],
       ),
+      body: detailBody,
     );
   }
 
@@ -5996,8 +6113,8 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                       child: TranslucentGradeBadge(
                         text: badgeText,
                         color: badgeColor,
-                        size: min.enabled ? 30 : 42,
-                        fontSize: min.enabled ? 14 : null,
+                        size: min.enabled ? 30 : 40,
+                        fontSize: min.enabled ? 14 : 16,
                       ),
                     ),
                   ),

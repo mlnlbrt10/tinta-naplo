@@ -12,6 +12,7 @@ import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/edge_fade_horizontal_scroll.dart';
+import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/real_liquid_glass.dart';
 import '../widgets/tinta_liquid_glass.dart';
@@ -158,6 +159,8 @@ class _NotificationsSettingsScreenState
     });
   }
 
+  final ValueNotifier<int> _editorRevision = ValueNotifier<int>(0);
+
   void _selectGradeTab(int? grade) {
     if (_selectedGradeTab == grade) return;
     HapticFeedback.selectionClick();
@@ -177,10 +180,12 @@ class _NotificationsSettingsScreenState
             tpl?.bodyTemplate ?? '';
       }
     });
+    _editorRevision.value++;
   }
 
   @override
   void dispose() {
+    _editorRevision.dispose();
     for (final c in _titleControllers.values) {
       c.dispose();
     }
@@ -198,6 +203,7 @@ class _NotificationsSettingsScreenState
 
   void _commitConfig(KretaNotificationConfig next) {
     setState(() => _config = next);
+    _editorRevision.value++;
     unawaited(_service.saveConfig(next));
   }
 
@@ -660,20 +666,252 @@ class _NotificationsSettingsScreenState
                   scheme,
                   activePrefs,
                 ),
-                const SizedBox(height: 14),
-                for (final cat in KretaNotificationCategory.values) ...[
-                  _buildCategoryCard(
-                    context,
-                    theme,
-                    scheme,
-                    activePrefs,
-                    cat,
+                const SizedBox(height: 18),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+                  child: Text(
+                    uwuLabel(
+                      'ÉRTESÍTÉS TÍPUSOK',
+                      enabled: uwuOn,
+                    ),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.75,
+                      color: scheme.onSurface.withValues(alpha: 0.56),
+                    ),
                   ),
-                  const SizedBox(height: 12),
-                ],
+                ),
+                _buildCategoriesGroup(
+                  context,
+                  theme,
+                  scheme,
+                  activePrefs,
+                ),
               ],
             ),
             ),
+    );
+  }
+
+  Widget _buildCategoriesGroup(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    UserProfilePrefs activePrefs,
+  ) {
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(activePrefs);
+    final groupBg = OledTheme.groupedSurface(
+      scheme,
+      theme.brightness,
+      isRealGlass: isRealGlass,
+    );
+    final groupBorder = OledTheme.groupedBorder(
+      theme.brightness,
+      isRealGlass: isRealGlass,
+    );
+    final dividerColor = OledTheme.groupedDivider(theme.brightness);
+    final categories = KretaNotificationCategory.values;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: groupBg,
+        borderRadius: OledTheme.cardRadius,
+        border: Border.all(color: groupBorder, width: 1.0),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(19),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (int i = 0; i < categories.length; i++) ...[
+                if (i > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 60, right: 14),
+                    child: Container(height: 1, color: dividerColor),
+                  ),
+                _buildCategoryRow(
+                  context,
+                  theme,
+                  scheme,
+                  activePrefs,
+                  categories[i],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryRow(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme scheme,
+    UserProfilePrefs activePrefs,
+    KretaNotificationCategory category,
+  ) {
+    final uwuOn = activePrefs.uwuModeEnabled;
+    final catConfig = _config.forCategory(category);
+    final accent = OledTheme.semanticForeground(
+      category.accentColor,
+      theme.brightness,
+    );
+    final isNewGrade = category == KretaNotificationCategory.newGrade;
+    final sample = Map<String, String>.from(
+      KretaNotificationService.sampleValuesFor(
+        category,
+        gradeValue: isNewGrade ? 5 : null,
+      ),
+    )..['{subject}'] = _previewSubject;
+    final renderedPreview = KretaNotificationService.renderSmartNotification(
+      category: category,
+      titleTemplate: catConfig.titleTemplateForGrade(isNewGrade ? 5 : null),
+      bodyTemplate: catConfig.bodyTemplateForGrade(isNewGrade ? 5 : null),
+      values: sample,
+      subjectName: _previewSubject,
+      gradeValue: isNewGrade ? 5 : null,
+    );
+    final snippetText = renderedPreview.body.isNotEmpty
+        ? '${renderedPreview.title} • ${renderedPreview.body}'
+        : renderedPreview.title;
+
+    return InkWell(
+      key: ValueKey<String>('notification-category-${category.keyName}'),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        _openNotificationTemplateEditorSheet(category);
+      },
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.14),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(category.icon, color: accent, size: 20),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    uwuLabel(category.label, enabled: uwuOn),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    snippetText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurface.withValues(alpha: 0.62),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  GestureDetector(
+                    key: ValueKey<String>(
+                      'notification-customize-${category.keyName}',
+                    ),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      _openNotificationTemplateEditorSheet(category);
+                    },
+                    child: Text(
+                      uwuLabel('Szöveg testreszabása ›', enabled: uwuOn),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            LiquidGlassToggle(
+              key: ValueKey<String>(
+                'notification-toggle-${category.keyName}',
+              ),
+              prefs: widget.prefs,
+              value: catConfig.enabled,
+              onChanged: (val) {
+                HapticFeedback.selectionClick();
+                _commitConfig(
+                  _config.withCategory(
+                    category,
+                    catConfig.copyWith(enabled: val),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openNotificationTemplateEditorSheet(
+    KretaNotificationCategory category,
+  ) {
+    final settings = AppProvidersScope.maybeOf(context)?.settings;
+    final activePrefs = settings?.prefs ?? _localPrefs;
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 560),
+      barrierColor: Colors.black54,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        return AnimatedBuilder(
+          animation: _editorRevision,
+          builder: (_, __) {
+            final theme = Theme.of(sheetCtx);
+            final scheme = theme.colorScheme;
+            final bottomInset = MediaQuery.viewInsetsOf(sheetCtx).bottom;
+            return Padding(
+              padding: EdgeInsets.only(bottom: bottomInset),
+              child: FrostedBottomSheetSurface(
+                prefs: activePrefs,
+                topRadius: 24.0,
+                showDragHandle: true,
+                includeSafeAreaBottom: true,
+                padding: EdgeInsets.zero,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+                    child: _buildCategoryEditorBody(
+                      sheetCtx,
+                      theme,
+                      scheme,
+                      activePrefs,
+                      category,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -788,7 +1026,7 @@ class _NotificationsSettingsScreenState
     );
   }
 
-  Widget _buildCategoryCard(
+  Widget _buildCategoryEditorBody(
     BuildContext context,
     ThemeData theme,
     ColorScheme scheme,
@@ -824,211 +1062,202 @@ class _NotificationsSettingsScreenState
     final previewBody = renderedPreview.body;
     final isTargetTitle = _lastFocusedIsTitle[category] == true;
 
-    return SoftGlassCard(
-      key: ValueKey<String>('notification-category-${category.keyName}'),
-      prefs: activePrefs,
-      padding: const EdgeInsets.all(16),
-      borderRadius: OledTheme.largeRadius,
-      border: Border.all(
-        color: catConfig.enabled && _config.masterEnabled
-            ? accent.withValues(alpha: 0.45)
-            : theme.dividerColor,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(category.icon, color: accent, size: 20),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(11),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  uwuLabel(category.label, enabled: uwuOn),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              LiquidGlassToggle(
-                key: ValueKey<String>(
-                  'notification-toggle-${category.keyName}',
-                ),
-                prefs: widget.prefs,
-                value: catConfig.enabled,
-                onChanged: (val) {
-                  HapticFeedback.selectionClick();
-                  _commitConfig(
-                    _config.withCategory(
-                      category,
-                      catConfig.copyWith(enabled: val),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          // Live Notification Preview Card at the top of the editor
-          Container(
-            key: ValueKey<String>('notification-preview-${category.keyName}'),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: theme.brightness == Brightness.dark
-                  ? Colors.white.withValues(alpha: 0.05)
-                  : Colors.black.withValues(alpha: 0.035),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: accent.withValues(alpha: 0.28),
-              ),
+              child: Icon(category.icon, color: accent, size: 19),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 18,
-                      height: 18,
-                      decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.18),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(category.icon, size: 11, color: accent),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        uwuLabel(
-                          'Tinta Napló • most • Élő előnézet',
-                          enabled: uwuOn,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: accent,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 10.5,
-                        ),
-                      ),
-                    ),
-                    if (isNewGrade) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        width: 22,
-                        height: 22,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: OledTheme.gradeColor(previewGrade, activePrefs),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Text(
-                          '$previewGrade',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  previewTitle.isEmpty ? category.label : previewTitle,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 14,
-                  ),
-                ),
-                if (previewBody.isNotEmpty) ...[
-                  const SizedBox(height: 2),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    previewBody,
-                    key: ValueKey<String>(
-                      'notification-preview-body-${category.keyName}',
+                    uwuLabel(category.label, enabled: uwuOn),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
                     ),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurface.withValues(alpha: 0.86),
-                      fontWeight: FontWeight.w600,
+                  ),
+                  Text(
+                    uwuLabel('Értesítési szöveg testreszabása', enabled: uwuOn),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurface.withValues(alpha: 0.62),
                     ),
                   ),
                 ],
-                if (isNewGrade ||
-                    category == KretaNotificationCategory.newExam ||
-                    category == KretaNotificationCategory.newHomework) ...[
-                  const SizedBox(height: 10),
-                  EdgeFadeHorizontalScroll(
-                    padding: const EdgeInsets.only(right: 16),
-                    child: Row(
-                      children: [
-                        Text(
-                          uwuLabel('Minta tárgy:', enabled: uwuOn),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurface.withValues(alpha: 0.56),
-                          ),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close_rounded),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        // Live Notification Preview Card inside the template modal
+        Container(
+          key: ValueKey<String>('notification-preview-${category.keyName}'),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: theme.brightness == Brightness.dark
+                ? Colors.white.withValues(alpha: 0.05)
+                : Colors.black.withValues(alpha: 0.035),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: accent.withValues(alpha: 0.28),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.18),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(category.icon, size: 11, color: accent),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      uwuLabel(
+                        'Tinta Napló • most • Élő előnézet',
+                        enabled: uwuOn,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: accent,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 10.5,
+                      ),
+                    ),
+                  ),
+                  if (isNewGrade) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      width: 22,
+                      height: 22,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: OledTheme.gradeColor(previewGrade, activePrefs),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        '$previewGrade',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white,
                         ),
-                        const SizedBox(width: 6),
-                        for (final subj in _previewSubjects)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: GestureDetector(
-                              key: ValueKey<String>(
-                                'notification-preview-subject-${category.keyName}-$subj',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                previewTitle.isEmpty ? category.label : previewTitle,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14,
+                ),
+              ),
+              if (previewBody.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  previewBody,
+                  key: ValueKey<String>(
+                    'notification-preview-body-${category.keyName}',
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurface.withValues(alpha: 0.86),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              if (isNewGrade ||
+                  category == KretaNotificationCategory.newExam ||
+                  category == KretaNotificationCategory.newHomework) ...[
+                const SizedBox(height: 10),
+                EdgeFadeHorizontalScroll(
+                  padding: const EdgeInsets.only(right: 16),
+                  child: Row(
+                    children: [
+                      Text(
+                        uwuLabel('Minta tárgy:', enabled: uwuOn),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface.withValues(alpha: 0.56),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      for (final subj in _previewSubjects)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: GestureDetector(
+                            key: ValueKey<String>(
+                              'notification-preview-subject-${category.keyName}-$subj',
+                            ),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _previewSubject = subj);
+                              _editorRevision.value++;
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
                               ),
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                setState(() => _previewSubject = subj);
-                              },
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 160),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
+                              decoration: BoxDecoration(
+                                color: _previewSubject == subj
+                                    ? accent.withValues(alpha: 0.22)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
                                   color: _previewSubject == subj
-                                      ? accent.withValues(alpha: 0.22)
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: _previewSubject == subj
-                                        ? accent
-                                        : theme.dividerColor,
-                                  ),
+                                      ? accent
+                                      : theme.dividerColor,
                                 ),
-                                child: Text(
-                                  subj,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: _previewSubject == subj
-                                        ? FontWeight.w800
-                                        : FontWeight.w600,
-                                    color: _previewSubject == subj
-                                        ? accent
-                                        : scheme.onSurface.withValues(alpha: 0.7),
-                                  ),
+                              ),
+                              child: Text(
+                                subj,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: _previewSubject == subj
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                  color: _previewSubject == subj
+                                      ? accent
+                                      : scheme.onSurface.withValues(alpha: 0.7),
                                 ),
                               ),
                             ),
                           ),
-                      ],
-                    ),
+                        ),
+                    ],
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
+        ),
           if (isNewGrade) ...[
             const SizedBox(height: 12),
             Text(
@@ -1463,7 +1692,6 @@ class _NotificationsSettingsScreenState
             ],
           ),
         ],
-      ),
-    );
+      );
   }
 }
