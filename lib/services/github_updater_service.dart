@@ -166,7 +166,7 @@ class GitHubUpdaterService {
   static const String repoUrl = 'https://github.com/mlnlbrt10/tinta-naplo';
   static const String latestReleaseApiUrl =
       'https://api.github.com/repos/mlnlbrt10/tinta-naplo/releases/latest';
-  static const String fallbackAppVersion = '3.1';
+  static const String fallbackAppVersion = '4.1';
   static const String fallbackBuildNumber = '7002';
   static const String defaultApkFileName = 'tinta-naplo-android-v3.1-arm64-v8a.apk';
 

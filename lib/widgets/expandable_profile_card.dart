@@ -363,7 +363,7 @@ class _StreamlinedProfileModalSheetState
   final ImagePicker _imagePicker = ImagePicker();
   SchoolYearSchedule? _schoolYearSchedule;
   String? _pinnedCountdownEventId;
-  String _appVersion = '4.0';
+  String _appVersion = '4.1';
   late final AnimationController _boomerangSwapCtrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 340),
