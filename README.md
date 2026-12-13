@@ -52,9 +52,9 @@ Nem egy lomha, túlzsúfolt felület, hanem egy gyors natív társ Androidra, iO
 
 A legfrissebb kiadásokat közvetlenül elérheted a [tintanaplo.hu](https://tintanaplo.hu) oldalról (amely automatikusan felismeri a készülékedet), vagy a [GitHub Releases](https://github.com/mlnlbrt10/tinta-naplo/releases/latest) felületről:
 
-* **Android:** Töltsd le a `tinta-naplo-android-*.apk` fájlt, engedélyezd az ismeretlen forrásból származó alkalmazások telepítését, majd nyisd meg az APK-t.
-* **iOS (iPhone / iPad):** Töltsd le a `tinta-naplo-ios-*.ipa` fájlt, és telepítsd az általad használt sideload eszközzel (például AltStore, SideStore vagy Sideloadly segítségével).
-* **Wear OS:** Telepítsd a `tinta-naplo-wearos-*.apk` csomagot az órádra, majd párosítsd a telefonos alkalmazással.
+* **Android:** Töltsd le a `tinta-naplo-*.apk` fájlt, engedélyezd az ismeretlen forrásból származó alkalmazások telepítését, majd nyisd meg az APK-t.
+* **iOS (iPhone / iPad):** Töltsd le a `tinta-naplo-*.ipa` fájlt, és telepítsd az általad használt sideload eszközzel (például AltStore, SideStore vagy Sideloadly segítségével).
+* **Wear OS:** Telepítsd a `tinta-naplo-wear-*.apk` csomagot az órádra, majd párosítsd a telefonos alkalmazással.
 
 ---
 
