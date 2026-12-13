@@ -1,67 +1,77 @@
 <div align="center">
   <img src="assets/images/tinta_icon.png" alt="Tinta Napló" width="104" height="104" />
   <h1>Tinta Napló</h1>
-  <p>Alternatív, független e-KRÉTA kliens Androidra és Wear OS-re.</p>
+  <p>Az e-KRÉTA, amiről mindig is álmodoztál.</p>
+  <p>Gyors, nyílt forráskódú e-KRÉTA kliens, rengeteg funkcióval, diákoknak, Androidra, iOS-re és Wear OS-re.</p>
+  <p>
+    <a href="https://tintanaplo.hu">Weboldal</a> ·
+    <a href="https://github.com/mlnlbrt10/tinta-naplo/releases/latest">Letöltés (APK / IPA)</a> ·
+    <a href="https://github.com/mlnlbrt10/tinta-naplo/issues">Hibabejelentés</a>
+  </p>
 </div>
 
 > [!IMPORTANT]
 > **A Tinta Napló nem azonos a Tintával.**
-> A Tinta egy másik, független alternatív KRÉTA-kliens, amely 2026 októbere óta elérhető, más fejlesztőtől. A két app nem kapcsolódik egymáshoz, és nem ugyanaz a kódjuk.
+> A Tinta egy másik, független alternatív KRÉTA-kliens, amely 2026 októbere óta elérhető, más fejlesztőtől. A két alkalmazás nem kapcsolódik egymáshoz, és nem ugyanaz a kódjuk.
 > * A Tinta oldala: [tinta.pacuka.hu](https://tinta.pacuka.hu/)
 > * A Tinta hibáit és kérdéseit ott jelentsd be, ne itt.
 
 ---
 
-## Fő funkciók
+## Miért válts a Tinta Naplóra?
 
-### Főoldal, Órarend & Live Activity
-* **Élő óra- és szünetkövetés:** Vizuális visszaszámláló gyűrű az óraszám körül órán, szünetben és suli előtt is, az utolsó percben másodpercalapú visszaszámlálással.
-* **Android 16 Live Activity & Samsung Now Bar:** Az aktuális óra és a hátralévő idő folyamatos megjelenítése a zárolási képernyőn és az állapotsoron, az app megnyitása nélkül is.
-* **Kezdőképernyős widgetek:** 2×1-es (aktuális óra + visszaszámláló gyűrű) és 2×2-es (aktuális + következő óra) widgetek.
-* **Órarendbe integrált dolgozatok és házik:** A számonkérések és a házi feladatok közvetlenül az adott napi órarendben is megjelennek (külön ki/bekapcsolható nézetekkel), egyedi naptárválasztóval és testreszabható óraszám-színekkel.
-* **Google Naptár szinkronizálás:** Közelgő dolgozatok, felelések és házi feladatok automatikus szinkronizálása natív naptárba, eseménytípusonként választható színekkel.
+Nem egy lomha, túlzsúfolt felület, hanem egy gyors natív társ Androidra, iOS-re és Wear OS-re, amivel minden reggel spórolsz pár percet és egy csomó idegeskedést.
 
-### Jegyek, Ösztöndíj & Hiányzások
-* **Átlaghatás és Aura Glow:** Minden jegynél azonnal látszik, mennyit húz az adott tantárgy átlagán, a frissen beírt értékelések pedig Aura Glow kiemelést kapnak.
-* **Szellemjegyek & célátlag-kalkulátor:** Tantárgyakon belül hozzáadható szellemjegyek azonnali átlag-számítással, plusz reális céljegy-javaslatok (nem csak 5-ösökkel számolva).
-* **Szakképzési ösztöndíj-kalkulátor:** Tanulmányi átlag alapú ösztöndíj-becslés és lépésenkénti célkövetés.
-* **Átlátható hiányzások:** Tantárgyankénti százalékos bontás és órarend-stílusú napi nézet, ahol pirossal látszanak a mulasztott órák.
+### Mindennapok, reggeltől a hazaútig
+* **Átlátható napi és heti órarend:** Teremszám, tanár és pontos csengetési rend egy tiszta nézetben, elmaradt és helyettesített órák jelölésével.
+* **Határidők rögtön elöl:** A közelgő számonkérések és házi feladatok automatikusan határidő szerint rendezve jelennek meg a főoldalon, szűrhető hírfolyammal.
+* **Beépített MenetrendGO:** Helyi és helyközi menetrend közvetlenül az alkalmazásból, valós idejű késésfigyeléssel és lépésről lépésre átszállási tervvel, hogy reggel időben beérj a suliba, kicsöngetés után pedig azonnal lásd a járatod.
+* **Tanév rendje az appban:** Szünetek, munkanap-áthelyezések és fontos dátumok egy helyen, saját iskolai menetrend importálásával.
+* **Naptár szinkronizálás:** Szinkronizáld az órarendedet és a sulis eseményeket a saját naptáradba, hogy minden programod egy helyen legyen.
 
-### Wear OS társalkalmazás
-* Külön **Wear OS** alkalmazás a csuklódra, telefonos szinkronizálással.
-* Elérhető róla az aktuális és a következő óra, a mai és a holnapi órarend, valamint a legutóbbi jegyek és számonkérések.
+### Jegyek, Ösztöndíj & Jegy Széria
+* **Súlyozott átlagok egy helyen:** Azonnali átlaghatás minden új jegynél, Aura Glow kiemelés a friss értékelésekre, és okos rendezés javítandó vagy legjobb eredmény szerint.
+* **Beépített ösztöndíj kalkulátor:** Szakirányú és ágazati ösztöndíjsávok támogatása, várható havi összeggel és személyre szabott javaslatokkal, hogy pontosan lásd, hány ötös kell a következő sávhoz.
+* **Jegy Széria & Szériamentő:** Tartsd életben a pozitív jegysorozatodat globális vagy tantárgyankénti szabályokkal, és gyűjts szériamentőket minden hiányzás és késés nélküli iskolai hét után.
+* **Szellemjegyek & hiányzások:** Próba-jegyek hozzáadása az átlagszámításhoz, valamint tantárgyankénti és napi bontású hiányzás-áttekintés.
 
-### MenetrendGO & Tanév rendje
-* **MenetrendGO integráció:** Reggeli és délutáni ingázáshoz igazított menetrend-kártya a Főoldalon, állítható gyaloglási tempóval (3–8 km/h) és közlekedési módokkal (vonat, busz stb.).
-* **Tanév rendje:** Az iskola adatai alapján lekérdezett tanítási szünetek és munkanap-áthelyezések a profilmenüben.
+### Lezárt képernyő & Wear OS
+* **Live Activity & élő értesítések:** Kövesd az aktuális órát, a hátralévő időt és a következő termet valós időben az állapotsoron, a lezárt képernyőn, Samsung Now Baron vagy iOS Dynamic Islanden és Live Activityn keresztül.
+* **Wear OS társapp:** Külön okosórás alkalmazás a csuklódra, amivel két óra között azonnal látod a következő tanórát és termet, telefon elővétele nélkül.
+* **Kezdőképernyős widgetek:** Gyors áttekintés az aktuális és a következő óráról közvetlenül a főképernyőről.
 
-### Értesítések & Testreszabás
-* **Azonnali, átírható értesítések:** Értesítés új jegyről, számonkérésről, elmaradt óráról, helyettesítésről, késésről, hiányzásról és új üzenetről — kategóriánként kapcsolhatóan, teljesen szerkeszthető szövegsablonokkal.
-* **Megjelenés & témák:** Valódi AMOLED fekete (`#000000`), letisztult Világos mód, **Liquid Glass** (0–100% áttetszőség + blur + élő hátterek), kompakt **Minimalista mód**, valamint saját **custom CSS** támogatás.
-* **Extrák:** Beépített **GitHub OTA frissítő**, offline gyorsítótár, 100+ napszakhoz igazodó üdvözlő üzenet, és kikapcsolható UwU mód.
-* **Közvetlen kommunikáció:** Nincs köztes szerver vagy adatgyűjtés; az alkalmazás közvetlenül a hivatalos e-KRÉTA végpontokkal kommunikál.
+### Tedd magadévá & Biztonság
+* **Teljes testreszabhatóság:** Material 3 vagy Liquid Glass kinézet, valódi OLED fekete téma, egyedi jegy- és appszínek, ikonok, élő háttér, gesztusvezérlés és személyes üdvözlő üzenetek.
+* **Karácsonyi mód:** Téli fenyőzöld-bordó színvilág, ünnepi ikonok és reaktív havazás egyetlen kapcsolóval.
+* **Adataid kizárólag a Te kezedben maradnak:** Nincs köztes szerver és nincs adatgyűjtés. A belépési adataid és jegyeid közvetlenül a készüléked és a hivatalos e-KRÉTA szerverek között mozognak.
+* **Alkalmazáson belüli frissítés:** Új kiadás esetén az alkalmazás belülről értesít, és egy koppintással elérheted a legfrissebb verziót.
 
 ---
 
-## Telepítés
+## Letöltés és telepítés
 
-1. Töltsd le a legfrissebb telefonos (`tinta-naplo-android-*.apk`) vagy órás (`tinta-naplo-wearos-*.apk`) telepítőt a [GitHub Releases](https://github.com/mlnlbrt10/tinta-naplo/releases/latest) oldalról, vagy a [tintanaplo.hu](https://tintanaplo.hu) címről.
-2. Engedélyezd az ismeretlen forrásból származó alkalmazások telepítését.
-3. Telepítsd az APK-t, majd jelentkezz be a KRÉTA-fiókoddal (a későbbi verziókat az app már magától jelzi és telepíti).
+A legfrissebb kiadásokat közvetlenül elérheted a [tintanaplo.hu](https://tintanaplo.hu) oldalról (amely automatikusan felismeri a készülékedet), vagy a [GitHub Releases](https://github.com/mlnlbrt10/tinta-naplo/releases/latest) felületről:
+
+* **Android:** Töltsd le a `tinta-naplo-android-*.apk` fájlt, engedélyezd az ismeretlen forrásból származó alkalmazások telepítését, majd nyisd meg az APK-t.
+* **iOS (iPhone / iPad):** Töltsd le a `tinta-naplo-ios-*.ipa` fájlt, és telepítsd az általad használt sideload eszközzel (például AltStore, SideStore vagy Sideloadly segítségével).
+* **Wear OS:** Telepítsd a `tinta-naplo-wearos-*.apk` csomagot az órádra, majd párosítsd a telefonos alkalmazással.
 
 ---
 
 ## Fordítás forráskódból
 
-Szükséges hozzá a Flutter SDK és az Android SDK / JDK.
+Szükséges hozzá a Flutter SDK, valamint a célplatformnak megfelelő fejlesztői környezet (Android SDK / JDK vagy Xcode).
 
 ```bash
-git clone [https://github.com/mlnlbrt10/tinta-naplo.git](https://github.com/mlnlbrt10/tinta-naplo.git)
+git clone https://github.com/mlnlbrt10/tinta-naplo.git
 cd tinta-naplo
 flutter pub get
 
-# Telefonos APK
+# Android APK
 flutter build apk --release
+
+# iOS IPA (macOS + Xcode szükséges)
+flutter build ipa --release
 
 # Wear OS APK
 cd android && ./gradlew :wear:assembleRelease
@@ -73,5 +83,5 @@ cd android && ./gradlew :wear:assembleRelease
 
 * **Független fejlesztés:** A **Tinta Napló** egy teljes mértékben független, nem hivatalos kliensalkalmazás. Nem áll semmilyen kapcsolatban az e-KRÉTA rendszerrel, az eKRÉTA Informatikai Zrt.-vel, sem annak hivatalos fejlesztőivel vagy üzemeltetőivel, és nem minősül hivatalos terméknek. Az alkalmazás „jelen állapotában” (*as-is*), bármiféle garancia nélkül érhető el.
 * **Licenc:** A projekt a [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/) licenc alatt áll (csak nem kereskedelmi célra használható fel és módosítható, a forrás megjelölésével és azonos licenc alatt történő továbbadással).
-* **Köszönetnyilvánítás:** Az ikonok designját a [Firka (QwIT)](https://firka.app/) inspirálta.
+* **Köszönetnyilvánítás:** Az ikonok designját a [Firka (QwIT)](https://firka.app/) inspirálta, a menetrend-integrációhoz pedig a [MenetrendGO](https://github.com/matepazy/menetrend-go) (*matepazy*) nyújt alapot.
 * **Felhasznált kód:** A `kreta_api` modul a [Firka](https://github.com/QwIT-Development/firka) (QwIT-Development) `kreta_api` modulján alapul, amely a CC BY-NC-SA 4.0 licenc alatt áll. Részletek: [`kreta_api/NOTICE`](kreta_api/NOTICE).
