@@ -81,14 +81,19 @@ class _LiquidPillMotionScope extends InheritedWidget {
       oldWidget.motionFactor != motionFactor;
 }
 
-/// Shared lively underdamped liquid spring parameters (`dampingRatio ~ 0.64`)
-/// used by the floating bottom dock, weekday selector, and filter tab bars so
-/// pills glide with fluid elastic overshoot and settle smoothly in-bounds.
+/// Shared well-damped liquid spring parameters (`mass: 1.0, stiffness: 380.0,
+/// damping: 26.0`, damping ratio ~0.67) used by floating docks, filter bars,
+/// and sheet snaps so transitions glide fluidly with subtle overshoot and zero
+/// jitter or oscillation.
 const SpringDescription kLiquidPillSpring = SpringDescription(
   mass: 1.0,
-  stiffness: 360.0,
-  damping: 24.5,
+  stiffness: 380.0,
+  damping: 26.0,
 );
+
+/// Critically-tuned subtle boomerang curve (~0.04 peak overshoot) replacing
+/// overly bouncy `Curves.easeOutBack` on cards, chips, and badges.
+const Cubic kSubtleBoomerangCurve = Cubic(0.22, 1.04, 0.36, 1.0);
 
 /// Paints an ultra-thin stadium-shaped optical glass rim tracing the outer pill
 /// contour (and optional Ripple Gel concentric touch pulse), tailored to
@@ -378,8 +383,7 @@ class LiquidGlassPillSurface extends StatelessWidget {
     }
 
     final effectivePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
-    if (!isIOSPlatform &&
-        !solidBase &&
+    if (!solidBase &&
         TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
       final activeT = math.max(t, motionScope?.motionFactor ?? 0.0).clamp(0.0, 1.0);
       final dropletTint = isDark
@@ -668,6 +672,9 @@ class _LiquidInteractivePhysics {
 
   void _ensureTickerRunning() {
     if (_disposed) return;
+    if (pillAnim.isAnimating) {
+      pillAnim.stop(canceled: true);
+    }
     _physicsTicker ??= vsync.createTicker(_onPhysicsTick);
     if (!_physicsTicker!.isActive) {
       _lastPhysicsUs = null;
@@ -1890,8 +1897,7 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
               builder: (context, _) {
                 final effectivePrefs =
                     AppProvidersScope.maybeOf(context)?.settings.prefs;
-                final isRealGlass = !isIOSPlatform &&
-                    resolvedLiquidGlassEnabled &&
+                final isRealGlass = resolvedLiquidGlassEnabled &&
                     TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
                 final pos = _physics.pillAnim.value;
                 final offsetY =
@@ -2221,36 +2227,46 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
     if (isIOSPlatform && widget.items.length >= 2) {
       final safeSelected =
           widget.selectedIndex.clamp(0, widget.items.length - 1);
-      final compactFontSize = widget.fontSize.clamp(10.5, 12.5);
+      final compactFontSize = widget.fontSize.clamp(13.5, 14.0);
       final useCapsuleTrack =
           widget.realGlassStyle == RealGlassBarStyle.frostedCapsuleTrack ||
               widget.items.length > 6;
+      final resolvedHeight = widget.items.length >= 3
+          ? widget.height.clamp(44.0, 46.0)
+          : math.max(widget.height, useCapsuleTrack ? 44.0 : 40.0).clamp(
+                40.0,
+                46.0,
+              );
       return Padding(
         padding: widget.padding,
-        child: NativeIosGlassSegmentedBar(
-          selectedIndex: safeSelected,
-          onSelected: widget.onSelected,
-          height: math.max(widget.height, useCapsuleTrack ? 42.0 : 38.0),
-          fontSize: compactFontSize,
-          isCapsuleTrack: useCapsuleTrack,
-          items: [
-            for (final item in widget.items)
-              NativeIosGlassSegmentItem(
-                key: item.key,
-                label: item.label,
-                subLabel: item.subLabel,
-                sfSymbol: item.icon == null
-                    ? null
-                    : sfSymbolForMaterialIcon(item.icon),
-                fallbackIcon: item.icon,
-                isHighlighted: item.isHighlighted,
-              ),
-          ],
+        child: SizedBox(
+          width: double.infinity,
+          height: resolvedHeight,
+          child: NativeIosGlassSegmentedBar(
+            selectedIndex: safeSelected,
+            onSelected: widget.onSelected,
+            height: resolvedHeight,
+            fontSize: compactFontSize,
+            isCapsuleTrack: useCapsuleTrack,
+            equalFlex: widget.equalFlex,
+            items: [
+              for (final item in widget.items)
+                NativeIosGlassSegmentItem(
+                  key: item.key,
+                  label: item.label,
+                  subLabel: item.subLabel,
+                  sfSymbol: item.icon == null
+                      ? null
+                      : sfSymbolForMaterialIcon(item.icon),
+                  fallbackIcon: item.icon,
+                  isHighlighted: item.isHighlighted,
+                ),
+            ],
+          ),
         ),
       );
     }
-    final useRealShaderTrack = !isIOSPlatform &&
-        liquidGlass &&
+    final useRealShaderTrack = liquidGlass &&
         TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
 
     if (useRealShaderTrack && widget.items.length >= 2) {
@@ -3080,9 +3096,9 @@ class _TactileBounceState extends State<TactileBounce> {
       child: AnimatedScale(
         scale: _isPressed ? effectivePressedScale : 1.0,
         duration: Duration(
-          milliseconds: _isPressed ? 105 : (bubblePhysics ? 230 : 190),
+          milliseconds: _isPressed ? 100 : (bubblePhysics ? 200 : 180),
         ),
-        curve: _isPressed ? Curves.easeOutCubic : Curves.easeOutBack,
+        curve: _isPressed ? Curves.easeOutCubic : kSubtleBoomerangCurve,
         child: widget.child,
       ),
     );
@@ -3092,7 +3108,7 @@ class _TactileBounceState extends State<TactileBounce> {
 /// Smoothly animates floating-point or integer number rollups (grade averages,
 /// ghost simulator projected averages, countdown minutes) using
 /// [TweenAnimationBuilder] and `Curves.easeOutCubic`.
-class AnimatedNumberText extends StatelessWidget {
+class AnimatedNumberText extends StatefulWidget {
   final double value;
   final int fractionDigits;
   final String prefix;
@@ -3111,18 +3127,47 @@ class AnimatedNumberText extends StatelessWidget {
   });
 
   @override
+  State<AnimatedNumberText> createState() => _AnimatedNumberTextState();
+}
+
+class _AnimatedNumberTextState extends State<AnimatedNumberText> {
+  late double _fromValue;
+  late double _currentDisplayedValue;
+
+  @override
+  void initState() {
+    super.initState();
+    _fromValue = widget.value;
+    _currentDisplayedValue = widget.value;
+  }
+
+  @override
+  void didUpdateWidget(covariant AnimatedNumberText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((oldWidget.value - widget.value).abs() > 1e-6) {
+      _fromValue = _currentDisplayedValue;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final effectiveStyle = (widget.style ?? const TextStyle()).copyWith(
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    );
     return TweenAnimationBuilder<double>(
-      tween: Tween<double>(end: value),
-      duration: duration,
+      tween: Tween<double>(begin: _fromValue, end: widget.value),
+      duration: widget.duration,
       curve: Curves.easeOutCubic,
       builder: (context, animatedVal, _) {
-        final formatted = fractionDigits == 0
+        _currentDisplayedValue = animatedVal;
+        final formatted = widget.fractionDigits == 0
             ? animatedVal.round().toString()
-            : animatedVal.toStringAsFixed(fractionDigits);
+            : animatedVal.toStringAsFixed(widget.fractionDigits);
         return Text(
-          '$prefix$formatted$suffix',
-          style: style,
+          '${widget.prefix}$formatted${widget.suffix}',
+          maxLines: 1,
+          softWrap: false,
+          style: effectiveStyle,
         );
       },
     );

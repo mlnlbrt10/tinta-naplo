@@ -143,11 +143,11 @@ enum LiquidGlassMode {
     label: 'Classic Frost',
     subtitle: 'Alapértelmezett matt üveg',
     description:
-        'Kiegyensúlyozott matt üvegfelület, élénk alulcsillapított rugófizika és lágy felső peremfény.',
-    stiffnessX: 360.0,
-    dampingX: 24.5,
-    stiffnessY: 360.0,
-    dampingY: 24.5,
+        'Kiegyensúlyozott matt üvegfelület, simán csillapított rugófizika és lágy felső peremfény.',
+    stiffnessX: 380.0,
+    dampingX: 26.0,
+    stiffnessY: 380.0,
+    dampingY: 26.0,
     stretchMultiplier: 1.0,
   ),
   hydroMercury(
@@ -155,10 +155,10 @@ enum LiquidGlassMode {
     subtitle: 'Folyékony Higany',
     description:
         'Nagy felületi feszültségű higanycsepp fizika, élénk nyújtás és fémes peremtükröződés.',
-    stiffnessX: 410.0,
-    dampingX: 19.5,
+    stiffnessX: 400.0,
+    dampingX: 25.0,
     stiffnessY: 380.0,
-    dampingY: 21.0,
+    dampingY: 25.5,
     stretchMultiplier: 1.05,
   ),
   opticalPrism(
@@ -166,10 +166,10 @@ enum LiquidGlassMode {
     subtitle: 'Optikai Prizma',
     description:
         'Kristálytiszta üveg finom meleg-borostyán és jégkék kromatikus élszóródással.',
-    stiffnessX: 360.0,
-    dampingX: 24.0,
-    stiffnessY: 360.0,
-    dampingY: 24.0,
+    stiffnessX: 380.0,
+    dampingX: 26.0,
+    stiffnessY: 380.0,
+    dampingY: 26.0,
     stretchMultiplier: 1.02,
   ),
   smokedObsidian(
@@ -188,10 +188,10 @@ enum LiquidGlassMode {
     subtitle: 'Hidrogél',
     description:
         'Puha rugalmas zselé összenyomódás érintéspontból sugárzó koncentrikus fényhullámmal.',
-    stiffnessX: 330.0,
-    dampingX: 21.5,
-    stiffnessY: 330.0,
-    dampingY: 21.5,
+    stiffnessX: 360.0,
+    dampingX: 25.0,
+    stiffnessY: 360.0,
+    dampingY: 25.0,
     stretchMultiplier: 1.04,
   );
 
@@ -795,6 +795,14 @@ class UserProfilePrefs {
   UserProfilePrefs withDevRealLiquidGlassEnabled(bool enabled) =>
       withExtra('devRealLiquidGlassEnabled', enabled);
 
+  /// Developer Options flag simulating the 1st day of the month so the
+  /// Monthly Recap Play button appears in the Home header for testing.
+  bool get devMonthlyRecapSimulated =>
+      extras['devMonthlyRecapSimulated'] == true;
+
+  UserProfilePrefs withDevMonthlyRecapSimulated(bool enabled) =>
+      withExtra('devMonthlyRecapSimulated', enabled);
+
   /// Live-tuning optical parameters (`refraction`, `chromaticAberration`,
   /// `blur`, `lightIntensity`) persisted in JSON export/import with safe
   /// clamped bounds for `liquid_glass_renderer`'s [LiquidGlassSettings].
@@ -904,6 +912,8 @@ class UserProfilePrefs {
     sanitizedExtras['devRealLiquidGlassEnabled'] = false;
     final allowedIosIcon = appIconPreset == 'default' ||
         appIconPreset == 'icon_normal' ||
+        appIconPreset == 'classic' ||
+        appIconPreset == 'icon_classic' ||
         isChristmasIconId(appIconPreset);
     return copyWith(
       useDynamicColor: false,

@@ -13,10 +13,78 @@ private struct NativeGlassSegmentItem: Identifiable, Equatable {
 private final class NativeIosGlassSegmentedBarModel: ObservableObject {
   @Published var selectedIndex: Int = 0
   @Published var items: [NativeGlassSegmentItem] = []
-  @Published var accentColor: Color = .blue
+  @Published var accentColor: Color = .white
+  @Published var accentUIColor: UIColor = .white
   @Published var isDark: Bool = true
-  @Published var fontSize: CGFloat = 12.0
+  @Published var fontSize: CGFloat = 14.0
+  @Published var height: CGFloat = 42.0
   @Published var isCapsuleTrack: Bool = false
+  @Published var equalFlex: Bool = false
+  @Published var glassRefreshID: UUID = UUID()
+}
+
+/// Strictly transparent container keeping the hosted native `UISegmentedControl`
+/// or SwiftUI Liquid Glass segmented bar pinned to Flutter's assigned bounds,
+/// with matching capsule corner clipping and zero rectangular border/shadow.
+private final class GlassSegmentedBarHostingContainerView: UIView {
+  var onWindowAttach: (() -> Void)?
+  var onLayoutBounds: ((CGRect) -> Void)?
+  var allowOverflowForStretch: Bool = false
+  private var didRefreshForCurrentWindow = false
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    backgroundColor = .clear
+    isOpaque = false
+    clipsToBounds = true
+    layer.backgroundColor = UIColor.clear.cgColor
+    layer.shadowOpacity = 0
+    layer.borderWidth = 0
+    layer.borderColor = nil
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil {
+      didRefreshForCurrentWindow = false
+      return
+    }
+    guard !didRefreshForCurrentWindow else { return }
+    didRefreshForCurrentWindow = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self, self.window != nil else { return }
+      self.onWindowAttach?()
+    }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let radius = max(0.0, min(bounds.width, bounds.height) * 0.5)
+    layer.cornerRadius = radius
+    layer.cornerCurve = .circular
+    layer.shadowOpacity = 0
+    clipsToBounds = !allowOverflowForStretch
+    for subview in subviews {
+      if subview.transform.isIdentity {
+        subview.frame = bounds
+      } else {
+        subview.bounds = bounds
+        subview.center = CGPoint(x: bounds.midX, y: bounds.midY)
+      }
+      subview.backgroundColor = .clear
+      subview.isOpaque = false
+      subview.layer.backgroundColor = UIColor.clear.cgColor
+      subview.layer.shadowOpacity = 0
+      subview.layer.cornerRadius = radius
+      subview.layer.cornerCurve = .circular
+      subview.clipsToBounds = !allowOverflowForStretch
+    }
+    onLayoutBounds?(bounds)
+  }
 }
 
 private struct NativeIosGlassSegmentedBarSwiftUIView: View {
@@ -25,6 +93,9 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
 
   @Namespace private var selectionNamespace
   @State private var dragIndex: Int?
+  @State private var dragLocationX: CGFloat?
+  @State private var dragVelocityStretch: CGFloat = 0.0
+  @State private var isScrubbing: Bool = false
 
   private var highlightedIndex: Int {
     let count = max(1, model.items.count)
@@ -32,16 +103,42 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
   }
 
   var body: some View {
+    let targetHeight = max(32.0, model.height)
     GeometryReader { geo in
-      containerBody(totalWidth: max(1, geo.size.width))
+      let totalWidth = max(1.0, geo.size.width)
+      let barHeight = geo.size.height > 0 ? min(targetHeight, geo.size.height) : targetHeight
+      let outerStretchX: CGFloat = isScrubbing ? min(1.055, 1.02 + dragVelocityStretch * 0.16) : 1.0
+      let outerStretchY: CGFloat = isScrubbing ? 1.055 : 1.0
+      containerBody(totalWidth: totalWidth, barHeight: barHeight)
+        .frame(width: totalWidth, height: barHeight, alignment: .center)
+        .scaleEffect(x: outerStretchX, y: outerStretchY)
+        .animation(.interactiveSpring(response: 0.35, dampingFraction: 0.78), value: isScrubbing)
         .contentShape(Capsule())
-        .gesture(
-          DragGesture(minimumDistance: 0)
+        .simultaneousGesture(
+          DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { value in
               guard !model.items.isEmpty else { return }
               let count = model.items.count
-              let slotWidth = max(1.0, geo.size.width / CGFloat(count))
-              let idx = min(max(0, Int(value.location.x / slotWidth)), count - 1)
+              let inset: CGFloat = 3.0
+              let innerWidth = max(1.0, totalWidth - inset * 2.0)
+              let slotWidth = innerWidth / CGFloat(count)
+
+              if !isScrubbing {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
+                  isScrubbing = true
+                }
+              }
+
+              let prevX = dragLocationX ?? value.location.x
+              let deltaX = value.location.x - prevX
+              let velocityFactor = min(0.18, abs(deltaX) * 0.012)
+              dragLocationX = value.location.x
+              dragVelocityStretch = velocityFactor
+
+              let clampedX = min(max(0.0, value.location.x - inset), innerWidth - 0.01)
+              let idx = min(max(0, Int(clampedX / max(1.0, slotWidth))), count - 1)
+              // Only animate the hovering droplet under the finger — NEVER commit onSelect mid-drag.
               if dragIndex != idx {
                 withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
                   dragIndex = idx
@@ -52,98 +149,202 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
             .onEnded { value in
               guard !model.items.isEmpty else {
                 dragIndex = nil
+                dragLocationX = nil
+                dragVelocityStretch = 0.0
+                isScrubbing = false
                 return
               }
               let count = model.items.count
-              let slotWidth = max(1.0, geo.size.width / CGFloat(count))
-              let idx = min(max(0, Int(value.location.x / slotWidth)), count - 1)
+              let inset: CGFloat = 3.0
+              let innerWidth = max(1.0, totalWidth - inset * 2.0)
+              let slotWidth = innerWidth / CGFloat(count)
+              let clampedX = min(max(0.0, value.location.x - inset), innerWidth - 0.01)
+              let idx = min(max(0, Int(clampedX / max(1.0, slotWidth))), count - 1)
+              let shouldCommit = model.selectedIndex != idx
               withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
                 dragIndex = nil
-                if model.selectedIndex != idx {
+                dragLocationX = nil
+                dragVelocityStretch = 0.0
+                isScrubbing = false
+                if shouldCommit {
                   model.selectedIndex = idx
                 }
               }
+              // Strictly fire selection callback when the finger lifts off the screen.
               onSelect(idx)
             }
         )
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .frame(height: targetHeight)
+    .fixedSize(horizontal: false, vertical: true)
     .background(Color.clear)
     .preferredColorScheme(model.isDark ? .dark : .light)
   }
 
-  @ViewBuilder
-  private func containerBody(totalWidth: CGFloat) -> some View {
-    #if compiler(>=6.2)
-    if #available(iOS 26.0, *) {
-      GlassEffectContainer(spacing: 4) {
-        ZStack {
-          Capsule()
-            .fill(Color.clear)
-            .glassEffect(.regular.interactive(), in: .capsule)
-          segmentRow
-            .padding(3)
-        }
-        .frame(width: totalWidth)
-        .frame(maxHeight: .infinity)
-      }
-    } else {
-      fallbackTrack(totalWidth: totalWidth)
+  private func rubberBandEdgeOffset(rawCenter: CGFloat, minCenter: CGFloat, maxCenter: CGFloat) -> CGFloat {
+    if rawCenter < minCenter {
+      let over = minCenter - rawCenter
+      return minCenter - (18.0 * (over / (over + 54.0)))
     }
-    #else
-    fallbackTrack(totalWidth: totalWidth)
-    #endif
+    if rawCenter > maxCenter {
+      let over = rawCenter - maxCenter
+      return maxCenter + (18.0 * (over / (over + 54.0)))
+    }
+    return rawCenter
   }
 
   @ViewBuilder
-  private var segmentRow: some View {
-    HStack(spacing: 2) {
+  private func containerBody(totalWidth: CGFloat, barHeight: CGFloat) -> some View {
+    let inset: CGFloat = 3.0
+    let count = max(1, model.items.count)
+    let innerWidth = max(1.0, totalWidth - inset * 2.0)
+    let innerHeight = max(26.0, barHeight - inset * 2.0)
+    let slotWidth = innerWidth / CGFloat(count)
+    let minCenter = inset + slotWidth * 0.5
+    let maxCenter = inset + innerWidth - slotWidth * 0.5
+    let targetSlotCenter = inset + slotWidth * (CGFloat(highlightedIndex) + 0.5)
+    let liveCenter: CGFloat = {
+      if isScrubbing, let lx = dragLocationX {
+        return rubberBandEdgeOffset(rawCenter: lx, minCenter: minCenter, maxCenter: maxCenter)
+      }
+      return targetSlotCenter
+    }()
+    let edgePullStretch: CGFloat = {
+      guard isScrubbing, let lx = dragLocationX else { return 0.0 }
+      if lx < minCenter {
+        return min(0.14, (minCenter - lx) * 0.003)
+      }
+      if lx > maxCenter {
+        return min(0.14, (lx - maxCenter) * 0.003)
+      }
+      return 0.0
+    }()
+    let stretchX = 1.0 + (isScrubbing ? max(0.05, dragVelocityStretch + edgePullStretch) : 0.0)
+    let stretchY = 1.0 + (isScrubbing ? 0.08 : 0.0)
+
+    ZStack(alignment: .leading) {
+      #if compiler(>=6.2)
+      if #available(iOS 26.0, *) {
+        // Genuine iOS 26 Liquid Glass outer capsule track outside
+        // GlassEffectContainer so the outer bar never merges with the droplet.
+        Capsule()
+          .fill(Color.clear)
+          .glassEffect(.regular, in: .capsule)
+          .clipShape(Capsule())
+          .frame(width: totalWidth, height: barHeight)
+          .zIndex(0)
+
+        GlassEffectContainer(spacing: 8) {
+          if isScrubbing {
+            activeDroplet
+              .frame(width: slotWidth, height: innerHeight)
+              .scaleEffect(x: stretchX, y: stretchY)
+              .position(x: liveCenter, y: barHeight * 0.5)
+          } else {
+            HStack(spacing: 0) {
+              ForEach(model.items) { item in
+                let isSelected = item.id == highlightedIndex
+                ZStack {
+                  if isSelected {
+                    activeDroplet
+                      .frame(width: slotWidth, height: innerHeight)
+                  }
+                }
+                .frame(width: slotWidth, height: innerHeight)
+              }
+            }
+            .padding(.horizontal, inset)
+            .frame(width: totalWidth, height: barHeight)
+          }
+        }
+        .id(model.glassRefreshID)
+        .frame(width: totalWidth, height: barHeight)
+        .zIndex(1)
+      } else {
+        fallbackTrack(
+          totalWidth: totalWidth,
+          barHeight: barHeight,
+          inset: inset,
+          slotWidth: slotWidth,
+          innerHeight: innerHeight
+        )
+        .zIndex(0)
+      }
+      #else
+      fallbackTrack(
+        totalWidth: totalWidth,
+        barHeight: barHeight,
+        inset: inset,
+        slotWidth: slotWidth,
+        innerHeight: innerHeight
+      )
+      .zIndex(0)
+      #endif
+
+      segmentRow(slotWidth: slotWidth, innerHeight: innerHeight)
+        .padding(.horizontal, inset)
+        .frame(width: totalWidth, height: barHeight)
+        .allowsHitTesting(false)
+        .zIndex(2)
+    }
+    .frame(width: totalWidth, height: barHeight)
+    .clipShape(Capsule())
+  }
+
+  @ViewBuilder
+  private func segmentRow(slotWidth: CGFloat, innerHeight: CGFloat) -> some View {
+    let maxLabelChars = model.items.map { $0.label.count }.max() ?? 0
+    let labelSize: CGFloat = (model.items.count >= 4 && maxLabelChars >= 11)
+      ? min(max(10.0, model.fontSize), 11.2)
+      : max(10.5, model.fontSize)
+    HStack(spacing: 0) {
       ForEach(model.items) { item in
         let isSelected = item.id == highlightedIndex
-        let fgColor: Color = isSelected
-          ? (model.isDark ? Color.white : model.accentColor)
-          : (item.isHighlighted
-              ? model.accentColor
-              : (model.isDark ? Color.white.opacity(0.76) : Color.black.opacity(0.68)))
+        let selectedColor: Color = model.isDark ? .white : .black
+        let unselectedColor: Color = item.isHighlighted
+          ? model.accentColor
+          : (model.isDark ? .white.opacity(0.68) : .black.opacity(0.62))
+        let fgColor: Color = isSelected ? selectedColor : unselectedColor
 
         Group {
           if let sub = item.subLabel, !sub.isEmpty {
             VStack(spacing: 1) {
               Text(item.label)
-                .font(.system(size: model.fontSize, weight: isSelected ? .bold : .semibold))
+                .font(.system(size: labelSize, weight: isSelected ? .bold : .semibold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.68)
+                .allowsTightening(true)
+                .minimumScaleFactor(0.55)
+                .foregroundStyle(fgColor)
               Text(sub)
-                .font(.system(size: max(9.0, model.fontSize - 1.5), weight: isSelected ? .semibold : .regular))
+                .font(.system(size: max(9.0, labelSize - 2.0), weight: isSelected ? .bold : .medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.68)
-                .opacity(isSelected ? 0.92 : 0.74)
+                .minimumScaleFactor(0.62)
+                .foregroundStyle(isSelected ? selectedColor.opacity(0.92) : unselectedColor)
             }
           } else {
             let hasIcon = item.sfSymbol.map { !$0.isEmpty } ?? false
-            HStack(spacing: hasIcon ? 4 : 0) {
+            HStack(spacing: (hasIcon && !item.label.isEmpty) ? 4 : 0) {
               if let symbol = item.sfSymbol, !symbol.isEmpty {
                 Image(systemName: symbol)
-                  .font(.system(size: min(14.0, model.fontSize + 1.5), weight: isSelected ? .semibold : .regular))
+                  .renderingMode(.template)
+                  .symbolRenderingMode(.monochrome)
+                  .font(.system(size: max(11.5, labelSize + 1.0), weight: isSelected ? .bold : .semibold))
+                  .foregroundStyle(fgColor)
               }
               if !item.label.isEmpty {
                 Text(item.label)
-                  .font(.system(size: model.fontSize, weight: isSelected ? .bold : .semibold))
+                  .font(.system(size: labelSize, weight: isSelected ? .bold : .semibold))
                   .lineLimit(1)
                   .allowsTightening(true)
-                  .minimumScaleFactor(0.60)
+                  .minimumScaleFactor(0.48)
+                  .foregroundStyle(fgColor)
               }
             }
-            .padding(.horizontal, hasIcon ? 4 : 2)
+            .padding(.horizontal, hasIcon ? 3 : 2)
           }
         }
         .foregroundStyle(fgColor)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-          if isSelected {
-            activeDroplet
-          }
-        }
+        .frame(width: slotWidth, height: innerHeight)
       }
     }
   }
@@ -152,10 +353,11 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
   private var activeDroplet: some View {
     #if compiler(>=6.2)
     if #available(iOS 26.0, *) {
-      Color.clear
+      Capsule()
+        .fill(Color.clear)
         .glassEffect(.regular.interactive(), in: .capsule)
         .glassEffectID("selected_pill", in: selectionNamespace)
-        .matchedGeometryEffect(id: "selected_pill_geo", in: selectionNamespace)
+        .clipShape(Capsule())
     } else {
       fallbackDroplet
     }
@@ -165,29 +367,46 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
   }
 
   @ViewBuilder
-  private func fallbackTrack(totalWidth: CGFloat) -> some View {
-    segmentRow
-      .padding(3)
-      .frame(width: totalWidth)
-      .frame(maxHeight: .infinity)
-      .background(.ultraThinMaterial, in: Capsule())
-      .overlay(
-        Capsule()
-          .strokeBorder(
-            Color.white.opacity(model.isDark ? (model.isCapsuleTrack ? 0.22 : 0.16) : 0.45),
-            lineWidth: 0.75
-          )
-      )
+  private func fallbackTrack(
+    totalWidth: CGFloat,
+    barHeight: CGFloat,
+    inset: CGFloat,
+    slotWidth: CGFloat,
+    innerHeight: CGFloat
+  ) -> some View {
+    ZStack(alignment: .leading) {
+      Capsule()
+        .fill(.ultraThinMaterial)
+        .overlay(
+          Capsule()
+            .strokeBorder(
+              Color.white.opacity(model.isDark ? (model.isCapsuleTrack ? 0.22 : 0.16) : 0.45),
+              lineWidth: 0.75
+            )
+        )
+        .frame(width: totalWidth, height: barHeight)
+        .zIndex(0)
+
+      fallbackDroplet
+        .frame(width: slotWidth, height: innerHeight)
+        .offset(x: inset + CGFloat(highlightedIndex) * slotWidth)
+        .zIndex(1)
+    }
+    .frame(width: totalWidth, height: barHeight)
   }
 
   private var fallbackDroplet: some View {
     Capsule()
-      .fill(Color.white.opacity(model.isDark ? 0.14 : 0.42))
+      .fill(Color.white.opacity(model.isDark ? 0.14 : 0.35))
+      .overlay(
+        Capsule()
+          .strokeBorder(Color.white.opacity(model.isDark ? 0.28 : 0.55), lineWidth: 0.75)
+      )
       .matchedGeometryEffect(id: "selected_pill_geo", in: selectionNamespace)
   }
 }
 
-/// Factory for native SwiftUI Liquid Glass segmented bars (`"tinta/native_ios_glass_segmented_bar"`).
+/// Factory for native iOS 26 Liquid Glass segmented bars (`"tinta/native_ios_glass_segmented_bar"`).
 final class NativeIosGlassSegmentedBarFactory: NSObject, FlutterPlatformViewFactory {
   private let messenger: FlutterBinaryMessenger
 
@@ -214,11 +433,32 @@ final class NativeIosGlassSegmentedBarFactory: NSObject, FlutterPlatformViewFact
   }
 }
 
-final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformView {
-  private let containerView: UIView
+private final class InlineSubTabBar: UITabBar {
+  override var safeAreaInsets: UIEdgeInsets { .zero }
+
+  override func sizeThatFits(_ size: CGSize) -> CGSize {
+    var fitted = super.sizeThatFits(size)
+    let targetH = bounds.height > 10.0 ? bounds.height : 46.0
+    fitted.height = max(44.0, min(46.0, targetH))
+    return fitted
+  }
+}
+
+final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformView, UIGestureRecognizerDelegate, UITabBarDelegate {
+  private let containerView: GlassSegmentedBarHostingContainerView
   private let model: NativeIosGlassSegmentedBarModel
-  private let hostingController: UIHostingController<NativeIosGlassSegmentedBarSwiftUIView>
   private let channel: FlutterMethodChannel
+
+  private var inlineTabBar: InlineSubTabBar?
+  private var uiSegmentedControl: UISegmentedControl?
+  private var hostingController: UIHostingController<NativeIosGlassSegmentedBarSwiftUIView>?
+  private var usingNativeUITabBar: Bool = false
+  private var usingNativeSegmentedControl: Bool = false
+  private var lastRebuiltItems: [NativeGlassSegmentItem] = []
+  private var lastBuiltWidth: CGFloat = 0.0
+  private var pressRecognizer: UILongPressGestureRecognizer?
+  private var panRecognizer: UIPanGestureRecognizer?
+  private var isBubbleStretched: Bool = false
 
   init(
     frame: CGRect,
@@ -233,24 +473,30 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     let model = NativeIosGlassSegmentedBarModel()
     self.channel = channel
     self.model = model
-    self.containerView = UIView(frame: frame)
-    self.hostingController = UIHostingController(
-      rootView: NativeIosGlassSegmentedBarSwiftUIView(
-        model: model,
-        onSelect: { idx in
-          channel.invokeMethod("onSegmentSelected", arguments: idx)
-        }
-      )
-    )
+    self.containerView = GlassSegmentedBarHostingContainerView(frame: frame)
     super.init()
 
-    containerView.backgroundColor = .clear
-    containerView.isOpaque = false
-    configureTransparentHostingController(hostingController)
-    hostingController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    hostingController.view.frame = containerView.bounds
+    containerView.onWindowAttach = { [weak self] in
+      guard let self = self else { return }
+      self.model.glassRefreshID = UUID()
+      self.refreshContainerStyle()
+      if self.usingNativeUITabBar {
+        self.syncInlineTabBarItemsAndSelection(animated: false)
+      }
+      self.containerView.setNeedsLayout()
+      self.hostingController?.view.setNeedsLayout()
+      self.inlineTabBar?.setNeedsLayout()
+      self.uiSegmentedControl?.setNeedsLayout()
+    }
+    containerView.onLayoutBounds = { [weak self] bounds in
+      guard let self = self else { return }
+      if self.usingNativeUITabBar,
+         bounds.width > 1.0,
+         abs(bounds.width - self.lastBuiltWidth) > 2.0 {
+        self.syncInlineTabBarItemsAndSelection(animated: false)
+      }
+    }
 
-    containerView.addSubview(hostingController.view)
     applyParams(args as? [String: Any], animated: false)
 
     channel.setMethodCallHandler { [weak self] call, result in
@@ -273,6 +519,475 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
 
   func view() -> UIView {
     return containerView
+  }
+
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    return true
+  }
+
+  private func shouldUseNativeUITabBar(for items: [NativeGlassSegmentItem]) -> Bool {
+    return items.count >= 3
+  }
+
+  private func shouldUseNativeUISegmentedControl(for items: [NativeGlassSegmentItem]) -> Bool {
+    return false
+  }
+
+  private func ensureActiveModeView(
+    useUITabBar: Bool,
+    useUISegmentedControl: Bool
+  ) {
+    if useUITabBar == usingNativeUITabBar &&
+        useUISegmentedControl == usingNativeSegmentedControl &&
+        (inlineTabBar != nil || uiSegmentedControl != nil || hostingController != nil) {
+      return
+    }
+    usingNativeUITabBar = useUITabBar
+    usingNativeSegmentedControl = useUISegmentedControl
+
+    for subview in containerView.subviews {
+      subview.removeFromSuperview()
+    }
+    if let pr = pressRecognizer {
+      containerView.removeGestureRecognizer(pr)
+      pressRecognizer = nil
+    }
+    if let pan = panRecognizer {
+      containerView.removeGestureRecognizer(pan)
+      panRecognizer = nil
+    }
+
+    if useUITabBar {
+      uiSegmentedControl = nil
+      hostingController = nil
+      let bar = InlineSubTabBar(frame: containerView.bounds)
+      bar.delegate = self
+      bar.barTintColor = nil
+      bar.backgroundImage = nil
+      bar.shadowImage = nil
+      bar.isTranslucent = true
+      bar.backgroundColor = .clear
+      bar.isOpaque = false
+      bar.clipsToBounds = false
+      bar.itemPositioning = .fill
+      bar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      containerView.addSubview(bar)
+      inlineTabBar = bar
+      lastRebuiltItems = []
+      lastBuiltWidth = 0.0
+    } else if useUISegmentedControl {
+      inlineTabBar = nil
+      hostingController = nil
+      let control = UISegmentedControl(frame: containerView.bounds)
+      control.backgroundColor = .clear
+      control.isOpaque = false
+      control.layer.backgroundColor = UIColor.clear.cgColor
+      control.layer.shadowOpacity = 0
+      control.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      control.addTarget(self, action: #selector(handleSegmentedValueChanged(_:)), for: .valueChanged)
+      containerView.addSubview(control)
+      uiSegmentedControl = control
+      lastRebuiltItems = []
+
+      let press = UILongPressGestureRecognizer(
+        target: self,
+        action: #selector(handleSegmentedTouchStretch(_:))
+      )
+      press.minimumPressDuration = 0.0
+      press.cancelsTouchesInView = false
+      press.delegate = self
+      containerView.addGestureRecognizer(press)
+      pressRecognizer = press
+
+      let pan = UIPanGestureRecognizer(
+        target: self,
+        action: #selector(handleSegmentedPanScrub(_:))
+      )
+      pan.cancelsTouchesInView = false
+      pan.delegate = self
+      containerView.addGestureRecognizer(pan)
+      panRecognizer = pan
+    } else {
+      inlineTabBar = nil
+      uiSegmentedControl = nil
+      let controller = UIHostingController(
+        rootView: NativeIosGlassSegmentedBarSwiftUIView(
+          model: model,
+          onSelect: { [weak self] idx in
+            self?.channel.invokeMethod("onSegmentSelected", arguments: idx)
+          }
+        )
+      )
+      configureTransparentHostingController(controller)
+      controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      controller.view.frame = containerView.bounds
+      containerView.addSubview(controller.view)
+      hostingController = controller
+    }
+    refreshContainerStyle()
+  }
+
+  private func updateOuterCapsuleStretch(
+    active: Bool,
+    dragDeltaX: CGFloat = 0.0,
+    velocityX: CGFloat = 0.0
+  ) {
+    guard let control = uiSegmentedControl else { return }
+    if active {
+      if !isBubbleStretched {
+        isBubbleStretched = true
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      }
+      let extraX = min(0.045, abs(velocityX) * 0.00004 + abs(dragDeltaX) * 0.00025)
+      let shiftX = max(-5.0, min(5.0, dragDeltaX * 0.055))
+      let targetTransform = CGAffineTransform(translationX: shiftX, y: 0.0)
+        .scaledBy(x: 1.032 + extraX, y: 1.065)
+      UIView.animate(
+        withDuration: 0.22,
+        delay: 0,
+        usingSpringWithDamping: 0.72,
+        initialSpringVelocity: 0.4,
+        options: [.allowUserInteraction, .beginFromCurrentState]
+      ) {
+        control.transform = targetTransform
+      }
+    } else {
+      isBubbleStretched = false
+      UIView.animate(
+        withDuration: 0.34,
+        delay: 0,
+        usingSpringWithDamping: 0.62,
+        initialSpringVelocity: 0.55,
+        options: [.allowUserInteraction, .beginFromCurrentState]
+      ) {
+        control.transform = .identity
+      }
+    }
+  }
+
+  private func segmentIndex(at location: CGPoint, in control: UISegmentedControl) -> Int? {
+    let count = model.items.count
+    guard count > 0, control.bounds.width > 1.0 else { return nil }
+    let slotWidth = control.bounds.width / CGFloat(count)
+    let clampedX = min(max(0.0, location.x), control.bounds.width - 0.01)
+    return min(max(0, Int(clampedX / max(1.0, slotWidth))), count - 1)
+  }
+
+  @objc private func handleSegmentedTouchStretch(_ recognizer: UILongPressGestureRecognizer) {
+    guard let control = uiSegmentedControl else { return }
+    switch recognizer.state {
+    case .began:
+      updateOuterCapsuleStretch(active: true)
+    case .changed:
+      let loc = recognizer.location(in: control)
+      if let idx = segmentIndex(at: loc, in: control), control.selectedSegmentIndex != idx {
+        UIView.animate(withDuration: 0.20) {
+          control.selectedSegmentIndex = idx
+        }
+        UISelectionFeedbackGenerator().selectionChanged()
+      }
+    case .ended, .cancelled, .failed:
+      let idx = control.selectedSegmentIndex
+      if idx >= 0, idx < model.items.count, model.selectedIndex != idx {
+        model.selectedIndex = idx
+        channel.invokeMethod("onSegmentSelected", arguments: idx)
+      }
+      updateOuterCapsuleStretch(active: false)
+    default:
+      break
+    }
+  }
+
+  @objc private func handleSegmentedPanScrub(_ recognizer: UIPanGestureRecognizer) {
+    guard let control = uiSegmentedControl else { return }
+    switch recognizer.state {
+    case .began, .changed:
+      let translation = recognizer.translation(in: control)
+      let velocity = recognizer.velocity(in: control)
+      updateOuterCapsuleStretch(
+        active: true,
+        dragDeltaX: translation.x,
+        velocityX: velocity.x
+      )
+      let loc = recognizer.location(in: control)
+      if let idx = segmentIndex(at: loc, in: control), control.selectedSegmentIndex != idx {
+        UIView.animate(withDuration: 0.20) {
+          control.selectedSegmentIndex = idx
+        }
+        UISelectionFeedbackGenerator().selectionChanged()
+      }
+    case .ended, .cancelled, .failed:
+      let loc = recognizer.location(in: control)
+      if let idx = segmentIndex(at: loc, in: control) {
+        if control.selectedSegmentIndex != idx {
+          UIView.animate(withDuration: 0.20) {
+            control.selectedSegmentIndex = idx
+          }
+          UISelectionFeedbackGenerator().selectionChanged()
+        }
+        if model.selectedIndex != idx {
+          model.selectedIndex = idx
+          channel.invokeMethod("onSegmentSelected", arguments: idx)
+        }
+      }
+      updateOuterCapsuleStretch(active: false)
+    default:
+      break
+    }
+  }
+
+  @objc private func handleSegmentedValueChanged(_ sender: UISegmentedControl) {
+    let idx = sender.selectedSegmentIndex
+    guard idx >= 0, idx < model.items.count else { return }
+    if model.selectedIndex != idx {
+      model.selectedIndex = idx
+      UISelectionFeedbackGenerator().selectionChanged()
+      channel.invokeMethod("onSegmentSelected", arguments: idx)
+    }
+  }
+
+  private func refreshContainerStyle() {
+    let style: UIUserInterfaceStyle = model.isDark ? .dark : .light
+    containerView.overrideUserInterfaceStyle = style
+    containerView.backgroundColor = .clear
+    containerView.isOpaque = false
+    containerView.layer.backgroundColor = UIColor.clear.cgColor
+    containerView.layer.shadowOpacity = 0
+
+    if let bar = inlineTabBar {
+      containerView.allowOverflowForStretch = true
+      containerView.clipsToBounds = false
+      bar.overrideUserInterfaceStyle = style
+      bar.tintColor = model.accentUIColor
+      bar.unselectedItemTintColor = model.isDark
+        ? UIColor.white.withAlphaComponent(0.72)
+        : UIColor.black.withAlphaComponent(0.62)
+
+      #if compiler(>=6.2)
+      if #available(iOS 26.0, *) {
+        bar.isTranslucent = true
+        bar.backgroundColor = .clear
+        bar.barTintColor = nil
+      } else {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithDefaultBackground()
+        appearance.backgroundEffect = UIBlurEffect(
+          style: model.isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight
+        )
+        bar.standardAppearance = appearance
+        if #available(iOS 15.0, *) {
+          bar.scrollEdgeAppearance = appearance
+        }
+      }
+      #else
+      let appearance = UITabBarAppearance()
+      appearance.configureWithDefaultBackground()
+      appearance.backgroundEffect = UIBlurEffect(
+        style: model.isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight
+      )
+      bar.standardAppearance = appearance
+      if #available(iOS 15.0, *) {
+        bar.scrollEdgeAppearance = appearance
+      }
+      #endif
+    }
+
+    if let control = uiSegmentedControl {
+      control.overrideUserInterfaceStyle = style
+      control.backgroundColor = .clear
+      control.isOpaque = false
+      control.layer.backgroundColor = UIColor.clear.cgColor
+      control.layer.shadowOpacity = 0
+
+      // Equal segment widths across Home, Grades, and Timetable segmented bars.
+      control.apportionsSegmentWidthsByContent = false
+      // Allow UISegmentedControl's iOS 26 rubber-stretch droplet to animate cleanly
+      // without clipping while keeping all container backgrounds strictly clear.
+      containerView.allowOverflowForStretch = true
+      containerView.clipsToBounds = false
+      control.clipsToBounds = false
+
+      let normalColor = model.isDark
+        ? UIColor.white.withAlphaComponent(0.76)
+        : UIColor.black.withAlphaComponent(0.64)
+      let selectedColor = model.isDark ? UIColor.white : UIColor.black
+      let maxLabelLen = model.items.map { $0.label.count }.max() ?? 0
+      let baseFont = max(10.5, min(model.fontSize + 0.5, 13.5))
+      let resolvedFontSize = (model.items.count >= 4 && maxLabelLen >= 11)
+        ? min(baseFont, 11.2)
+        : baseFont
+      control.setTitleTextAttributes(
+        [
+          .font: UIFont.systemFont(ofSize: resolvedFontSize, weight: .semibold),
+          .foregroundColor: normalColor,
+        ],
+        for: .normal
+      )
+      control.setTitleTextAttributes(
+        [
+          .font: UIFont.systemFont(ofSize: resolvedFontSize, weight: .bold),
+          .foregroundColor: selectedColor,
+        ],
+        for: .selected
+      )
+
+      #if compiler(>=6.2)
+      if #available(iOS 26.0, *) {
+        control.selectedSegmentTintColor = nil
+      }
+      #endif
+    }
+  }
+
+  private func renderSingleLineTemplateImage(
+    label: String,
+    sfSymbol: String?,
+    maxSlotWidth: CGFloat,
+    fontSize: CGFloat
+  ) -> UIImage {
+    let targetW = max(24.0, maxSlotWidth - 8.0)
+    var resolvedFontSize = max(13.5, min(fontSize, 14.0))
+    var font = UIFont.systemFont(ofSize: resolvedFontSize, weight: .semibold)
+    let str = NSString(string: label)
+    while resolvedFontSize > 10.0 {
+      font = UIFont.systemFont(ofSize: resolvedFontSize, weight: .semibold)
+      let measured = str.size(withAttributes: [.font: font]).width
+      if measured <= targetW { break }
+      resolvedFontSize -= 0.5
+    }
+    let attrs: [NSAttributedString.Key: Any] = [
+      .font: font,
+      .foregroundColor: UIColor.black,
+    ]
+    let textSize = str.size(withAttributes: attrs)
+    let imgWidth = min(targetW, ceil(textSize.width) + 2.0)
+    let imgHeight = max(26.0, ceil(textSize.height) + 9.0)
+    let size = CGSize(width: max(22.0, imgWidth), height: imgHeight)
+    let renderer = UIGraphicsImageRenderer(size: size)
+    let img = renderer.image { _ in
+      let x = (size.width - textSize.width) * 0.5
+      let y = (size.height - textSize.height) * 0.5
+      str.draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
+    }
+    return img.withRenderingMode(.alwaysTemplate)
+  }
+
+  private func renderTwoLineTemplateImage(
+    label: String,
+    subLabel: String,
+    fontSize: CGFloat,
+    isHighlighted: Bool
+  ) -> UIImage {
+    let topFont = UIFont.systemFont(ofSize: max(12.5, min(fontSize, 14.0)), weight: .semibold)
+    let subFont = UIFont.systemFont(ofSize: max(10.0, min(fontSize - 2.5, 11.5)), weight: .medium)
+    let topStr = NSString(string: label)
+    let subStr = NSString(string: isHighlighted ? "• \(subLabel)" : subLabel)
+    let topAttrs: [NSAttributedString.Key: Any] = [.font: topFont, .foregroundColor: UIColor.black]
+    let subAttrs: [NSAttributedString.Key: Any] = [.font: subFont, .foregroundColor: UIColor.black]
+    let topSize = topStr.size(withAttributes: topAttrs)
+    let subSize = subStr.size(withAttributes: subAttrs)
+    let width = ceil(max(topSize.width, subSize.width)) + 4.0
+    let contentH = ceil(topSize.height + subSize.height + 1.0)
+    let size = CGSize(width: max(26.0, width), height: max(32.0, contentH + 4.0))
+    let renderer = UIGraphicsImageRenderer(size: size)
+    let img = renderer.image { _ in
+      let topX = (size.width - topSize.width) * 0.5
+      let subX = (size.width - subSize.width) * 0.5
+      let yOffset = max(0.0, (size.height - (topSize.height + subSize.height)) * 0.5)
+      topStr.draw(at: CGPoint(x: topX, y: yOffset), withAttributes: topAttrs)
+      subStr.draw(at: CGPoint(x: subX, y: yOffset + topSize.height), withAttributes: subAttrs)
+    }
+    return img.withRenderingMode(.alwaysTemplate)
+  }
+
+  private func syncInlineTabBarItemsAndSelection(animated: Bool) {
+    guard let bar = inlineTabBar, !model.items.isEmpty else { return }
+    let availableW = containerView.bounds.width > 10.0 ? containerView.bounds.width : 340.0
+    let slotW = (availableW - 12.0) / CGFloat(max(1, model.items.count))
+    let widthChanged = abs(availableW - lastBuiltWidth) > 2.0
+
+    if lastRebuiltItems != model.items || (bar.items?.count ?? 0) != model.items.count || widthChanged {
+      lastRebuiltItems = model.items
+      lastBuiltWidth = availableW
+      let symbolConfig = UIImage.SymbolConfiguration(pointSize: 16.0, weight: .semibold)
+      let items: [UITabBarItem] = model.items.enumerated().map { idx, item in
+        let img: UIImage?
+        if let sub = item.subLabel, !sub.isEmpty {
+          img = renderTwoLineTemplateImage(
+            label: item.label,
+            subLabel: sub,
+            fontSize: model.fontSize,
+            isHighlighted: item.isHighlighted
+          )
+        } else if item.label.isEmpty, let symbol = item.sfSymbol, !symbol.isEmpty {
+          img = UIImage(systemName: symbol, withConfiguration: symbolConfig)
+        } else {
+          img = renderSingleLineTemplateImage(
+            label: item.label,
+            sfSymbol: item.sfSymbol,
+            maxSlotWidth: slotW,
+            fontSize: model.fontSize
+          )
+        }
+        let tabItem = UITabBarItem(title: nil, image: img, selectedImage: img)
+        tabItem.tag = idx
+        tabItem.imageInsets = UIEdgeInsets(top: 5, left: 0, bottom: -5, right: 0)
+        return tabItem
+      }
+      bar.setItems(items, animated: animated && !(bar.items?.isEmpty ?? true))
+    }
+
+    if let items = bar.items, !items.isEmpty {
+      let clamped = min(max(0, model.selectedIndex), items.count - 1)
+      let target = items[clamped]
+      if bar.selectedItem !== target {
+        bar.selectedItem = target
+      }
+    }
+  }
+
+  private func syncUISegmentedControlItemsAndSelection(animated: Bool) {
+    guard let control = uiSegmentedControl else { return }
+    if lastRebuiltItems != model.items || control.numberOfSegments != model.items.count {
+      lastRebuiltItems = model.items
+      control.removeAllSegments()
+      let symbolConfig = UIImage.SymbolConfiguration(
+        pointSize: max(12.0, model.fontSize + 2.0),
+        weight: .semibold
+      )
+      for (idx, item) in model.items.enumerated() {
+        if let sub = item.subLabel, !sub.isEmpty {
+          let img = renderTwoLineTemplateImage(
+            label: item.label,
+            subLabel: sub,
+            fontSize: model.fontSize,
+            isHighlighted: item.isHighlighted
+          )
+          control.insertSegment(with: img, at: idx, animated: false)
+        } else if item.label.isEmpty, let symbol = item.sfSymbol, !symbol.isEmpty,
+           let img = UIImage(systemName: symbol, withConfiguration: symbolConfig) {
+          control.insertSegment(with: img, at: idx, animated: false)
+        } else {
+          control.insertSegment(withTitle: item.label, at: idx, animated: false)
+        }
+      }
+    }
+
+    if !model.items.isEmpty {
+      let clamped = min(max(0, model.selectedIndex), model.items.count - 1)
+      if control.selectedSegmentIndex != clamped {
+        if animated {
+          UIView.animate(withDuration: 0.22) {
+            control.selectedSegmentIndex = clamped
+          }
+        } else {
+          control.selectedSegmentIndex = clamped
+        }
+      }
+    }
   }
 
   private func applyParams(_ params: [String: Any]?, animated: Bool) {
@@ -307,6 +1022,7 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
       }
       if let accent = params?["accentColor"] as? NSNumber {
         self.model.accentColor = Color(tintaArgb: accent.intValue)
+        self.model.accentUIColor = UIColor(tintaArgb: accent.intValue)
       }
       if let dark = params?["isDark"] as? Bool {
         self.model.isDark = dark
@@ -314,10 +1030,32 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
       if let fontSize = params?["fontSize"] as? NSNumber {
         self.model.fontSize = CGFloat(max(9.5, fontSize.doubleValue))
       }
+      if let h = params?["height"] as? NSNumber {
+        self.model.height = CGFloat(max(32.0, h.doubleValue))
+      }
       if let capsuleTrack = params?["isCapsuleTrack"] as? Bool {
         self.model.isCapsuleTrack = capsuleTrack
       }
-      self.containerView.overrideUserInterfaceStyle = self.model.isDark ? .dark : .light
+      if let eq = params?["equalFlex"] as? Bool {
+        self.model.equalFlex = eq
+      }
+
+      let useUITabBar = self.shouldUseNativeUITabBar(for: self.model.items)
+      let useUISegmented = !useUITabBar && self.shouldUseNativeUISegmentedControl(for: self.model.items)
+      self.ensureActiveModeView(
+        useUITabBar: useUITabBar,
+        useUISegmentedControl: useUISegmented
+      )
+      self.refreshContainerStyle()
+      if useUITabBar {
+        self.syncInlineTabBarItemsAndSelection(animated: animated)
+      } else if useUISegmented {
+        self.syncUISegmentedControlItemsAndSelection(animated: animated)
+      }
+      self.containerView.setNeedsLayout()
+      self.hostingController?.view.setNeedsLayout()
+      self.inlineTabBar?.setNeedsLayout()
+      self.uiSegmentedControl?.setNeedsLayout()
     }
     if Thread.isMainThread {
       apply()
@@ -326,7 +1064,17 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     }
   }
 
+  func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+    let idx = item.tag
+    guard idx >= 0, idx < model.items.count else { return }
+    model.selectedIndex = idx
+    UISelectionFeedbackGenerator().selectionChanged()
+    channel.invokeMethod("onSegmentSelected", arguments: idx)
+  }
+
   deinit {
+    inlineTabBar?.delegate = nil
+    uiSegmentedControl?.removeTarget(self, action: #selector(handleSegmentedValueChanged(_:)), for: .valueChanged)
     channel.setMethodCallHandler(nil)
   }
 }

@@ -415,18 +415,16 @@ class _NotificationsSettingsScreenState
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : Padding(
-              padding: EdgeInsets.only(top: adaptiveAppBarTopPadding(context)),
-              child: ListView(
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  4,
-                  16,
-                  28 + MediaQuery.paddingOf(context).bottom,
-                ),
+          : ListView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                adaptiveAppBarTopPadding(context),
+                16,
+                28 + MediaQuery.paddingOf(context).bottom,
+              ),
                 children: [
                 if (isIOSPlatform) ...[
                   SoftGlassCard(
@@ -519,11 +517,11 @@ class _NotificationsSettingsScreenState
                       TintaSwitchListTile(
                         key: const ValueKey<String>('notifications-master-switch'),
                         contentPadding: EdgeInsets.zero,
-                        secondary: Icon(
-                          Icons.notifications_active_rounded,
-                          color: _config.masterEnabled
+                        secondary: SettingsSquircleIcon(
+                          icon: Icons.notifications_active_rounded,
+                          accentColor: _config.masterEnabled
                               ? scheme.primary
-                              : scheme.onSurface.withValues(alpha: 0.5),
+                              : scheme.onSurface.withValues(alpha: 0.55),
                         ),
                         title: Text(
                           uwuLabel(
@@ -690,7 +688,6 @@ class _NotificationsSettingsScreenState
                 ),
               ],
             ),
-            ),
     );
   }
 
@@ -789,14 +786,9 @@ class _NotificationsSettingsScreenState
         padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
         child: Row(
           children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.14),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(category.icon, color: accent, size: 20),
+            SettingsSquircleIcon(
+              icon: category.icon,
+              accentColor: accent,
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -870,13 +862,10 @@ class _NotificationsSettingsScreenState
   ) {
     final settings = AppProvidersScope.maybeOf(context)?.settings;
     final activePrefs = settings?.prefs ?? _localPrefs;
-    return showModalBottomSheet<void>(
+    return showFloatingGlassSheet<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 560),
+      prefs: activePrefs,
       barrierColor: Colors.black54,
-      backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
         return AnimatedBuilder(
           animation: _editorRevision,
@@ -888,7 +877,7 @@ class _NotificationsSettingsScreenState
               padding: EdgeInsets.only(bottom: bottomInset),
               child: FrostedBottomSheetSurface(
                 prefs: activePrefs,
-                topRadius: 24.0,
+                topRadius: 28.0,
                 showDragHandle: true,
                 includeSafeAreaBottom: true,
                 padding: EdgeInsets.zero,
@@ -897,7 +886,10 @@ class _NotificationsSettingsScreenState
                     maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,
                   ),
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+                    physics: const FloatingSheetScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     child: _buildCategoryEditorBody(
                       sheetCtx,
                       theme,
@@ -936,6 +928,12 @@ class _NotificationsSettingsScreenState
             key: const ValueKey<String>('hw-reminder-toggle'),
             prefs: activePrefs,
             contentPadding: EdgeInsets.zero,
+            secondary: SettingsSquircleIcon(
+              icon: Icons.menu_book_rounded,
+              accentColor: enabled
+                  ? scheme.primary
+                  : scheme.onSurface.withValues(alpha: 0.55),
+            ),
             title: Text(
               uwuLabel('Házi feladat emlékeztető', enabled: uwuOn),
               style: theme.textTheme.titleSmall?.copyWith(

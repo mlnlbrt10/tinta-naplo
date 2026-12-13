@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
@@ -22,6 +23,7 @@ export 'package:liquid_glass_renderer/liquid_glass_renderer.dart'
         FakeGlass,
         LiquidGlass,
         LiquidGlassAppearance,
+        LiquidGlassCapture,
         LiquidGlassLayer,
         LiquidGlassSettings,
         LiquidOval,
@@ -29,6 +31,68 @@ export 'package:liquid_glass_renderer/liquid_glass_renderer.dart'
         LiquidRoundedSuperellipse,
         LiquidShape,
         LiquidStretch;
+
+/// Global [RouteObserver] registered on [MaterialApp.navigatorObservers] so
+/// routes can pause background snow tickers on push and force backdrop glass
+/// shaders/tickers to rebind immediately when returning via `didPopNext`, while
+/// also pausing snow whenever any [PopupRoute] (dialog / modal bottom sheet)
+/// is active above the current page.
+class TintaRouteObserver extends RouteObserver<ModalRoute<void>> {
+  final Set<Route<dynamic>> _activePopupRoutes = <Route<dynamic>>{};
+
+  void _syncPopupState() {
+    TintaLiquidGlassManager.setRouteModalActive(_activePopupRoutes.isNotEmpty);
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPush(route, previousRoute);
+    if (route is PopupRoute) {
+      _activePopupRoutes.add(route);
+      _syncPopupState();
+    }
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didPop(route, previousRoute);
+    if (_activePopupRoutes.remove(route)) {
+      _syncPopupState();
+    }
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    super.didRemove(route, previousRoute);
+    if (_activePopupRoutes.remove(route)) {
+      _syncPopupState();
+    }
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    super.didReplace(newRoute: newRoute, oldRoute: oldRoute);
+    bool changed = false;
+    if (oldRoute != null && _activePopupRoutes.remove(oldRoute)) {
+      changed = true;
+    }
+    if (newRoute is PopupRoute && _activePopupRoutes.add(newRoute)) {
+      changed = true;
+    }
+    if (changed) {
+      _syncPopupState();
+    }
+  }
+
+  @visibleForTesting
+  void resetForTesting() {
+    _activePopupRoutes.clear();
+    _syncPopupState();
+  }
+}
+
+/// Global [RouteObserver] instance attached to [MaterialApp].
+final TintaRouteObserver appRouteObserver = TintaRouteObserver();
 
 /// Safe, live-tunable optical parameters mapped directly to
 /// [LiquidGlassSettings] from `liquid_glass_renderer`, configurable in
@@ -176,19 +240,24 @@ class LiquidGlassTuning {
     bool isDroplet = false,
   }) {
     final isDark = brightness == Brightness.dark;
+    final balancedGpu = RealLiquidGlassTheme.isBalancedGpuTier;
     final double refH =
-        (refractionHeightOverride ?? refraction).clamp(0.0, maxRefraction);
+        (refractionHeightOverride ?? (refraction * 1.15)).clamp(0.0, 34.0);
     final double refAmount = (refractionAmountOverride ??
-            (refraction * (isDroplet ? 2.6 : 2.2)))
-        .clamp(0.0, 72.0);
-    final double effDispersion = (dispersionOverride ?? chromaticAberration)
+            (refraction * (isDroplet ? 3.2 : 2.75)))
+        .clamp(0.0, 88.0);
+    final double effDispersion = (dispersionOverride ??
+            (chromaticAberration * 1.35))
         .clamp(minChromaticAberration, maxChromaticAberration);
     final double rawFrost = frostOverride != null
         ? (frostOverride * blurScale)
         : blur;
-    final double effFrost = isDroplet
-        ? rawFrost.clamp(0.0, 2.2)
-        : rawFrost.clamp(minBlur, maxBlur);
+    final double maxBalancedFrost = isDroplet ? 0.0 : 3.0;
+    final double effFrost = balancedGpu
+        ? rawFrost.clamp(0.0, maxBalancedFrost)
+        : (isDroplet
+            ? rawFrost.clamp(0.0, 2.2)
+            : rawFrost.clamp(minBlur, maxBlur));
     final double effHighlight =
         (highlightOverride ?? lightIntensity).clamp(0.0, 1.0);
 
@@ -199,8 +268,8 @@ class LiquidGlassTuning {
       frost: effFrost,
       dispersion: effDispersion,
       highlight: effHighlight,
-      contourStrength: isDark ? 0.78 : 0.50,
-      contourDirectionality: isDark ? 0.94 : 0.80,
+      contourStrength: isDark ? 0.82 : 0.54,
+      contourDirectionality: isDark ? 0.96 : 0.82,
       bevelShadowStrength: isDroplet ? 0.025 : 0.044,
       tintAmount: isDroplet ? 0.0 : (isDark ? 0.08 : 0.14),
     );
@@ -239,17 +308,224 @@ class TintaLiquidGlassManager {
   /// Bumped whenever live tuning sliders change so glass layers update immediately.
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
+  /// Tracks whether the app is actively resumed in the foreground (`true`) or
+  /// transitioning through `inactive` / `hidden` / `paused` / `detached`
+  /// (`false`) so heavy shaders, snow tickers, and backdrop repaints pause
+  /// immediately for smooth 120fps Android app-exit animations.
+  static final ValueNotifier<bool> appForeground = ValueNotifier<bool>(true);
+
+  static bool _predictiveBackActive = false;
+  static int _horizontalSwipeCount = 0;
+  static int _modalOverlayCount = 0;
+  static bool _routeModalActive = false;
+  static int _modalTransitionCount = 0;
+  static int _backdropMotionCount = 0;
+
+  static bool _isAppForeground = true;
+  static bool _isHorizontalSwipeActive = false;
+  static bool _isModalOverlayOpen = false;
+  static bool _isBackgroundEffectsPaused = false;
+  static bool _isLiveBackdropSuspended = false;
+  static bool _deferredFlushScheduled = false;
+
+  static final ValueNotifier<bool> horizontalSwipeActive =
+      ValueNotifier<bool>(false);
+  static final ValueNotifier<bool> modalOverlayOpen =
+      ValueNotifier<bool>(false);
+  static final ValueNotifier<bool> backgroundEffectsPaused =
+      ValueNotifier<bool>(false);
+  static final ValueNotifier<bool> suspendLiveBackdrop =
+      ValueNotifier<bool>(false);
+  static final ValueNotifier<int> glassRebindRevision = ValueNotifier<int>(0);
+  static final ValueNotifier<bool> backdropMotionActive =
+      ValueNotifier<bool>(false);
+
+  static final Listenable opticalBackdropListenable = Listenable.merge(
+    <Listenable>[suspendLiveBackdrop, glassRebindRevision],
+  );
+  static final Listenable glassBoxListenable = Listenable.merge(
+    <Listenable>[revision, suspendLiveBackdrop, glassRebindRevision],
+  );
+
+  static bool get isAppForeground => _isAppForeground;
+  static bool get isPredictiveBackActive => _predictiveBackActive;
+  static bool get isHorizontalSwipeActive => _isHorizontalSwipeActive;
+  static bool get isModalOverlayOpen => _isModalOverlayOpen;
+  static bool get isBackgroundEffectsPaused => _isBackgroundEffectsPaused;
+  static bool get isLiveBackdropSuspended => _isLiveBackdropSuspended;
+  static bool get isBackdropMotionActive => _backdropMotionCount > 0;
+
+  static void _flushSuspensionNotifiers() {
+    _deferredFlushScheduled = false;
+    if (appForeground.value != _isAppForeground) {
+      appForeground.value = _isAppForeground;
+    }
+    if (horizontalSwipeActive.value != _isHorizontalSwipeActive) {
+      horizontalSwipeActive.value = _isHorizontalSwipeActive;
+    }
+    if (modalOverlayOpen.value != _isModalOverlayOpen) {
+      modalOverlayOpen.value = _isModalOverlayOpen;
+    }
+    if (backgroundEffectsPaused.value != _isBackgroundEffectsPaused) {
+      backgroundEffectsPaused.value = _isBackgroundEffectsPaused;
+    }
+    if (suspendLiveBackdrop.value != _isLiveBackdropSuspended) {
+      suspendLiveBackdrop.value = _isLiveBackdropSuspended;
+    }
+  }
+
+  static void _recomputeSuspensionStates() {
+    final swipe = _horizontalSwipeCount > 0;
+    final modalOpen = _modalOverlayCount > 0 || _routeModalActive;
+    final modalTransition = _modalTransitionCount > 0;
+    final fg = _isAppForeground;
+
+    _isHorizontalSwipeActive = swipe;
+    _isModalOverlayOpen = modalOpen;
+    _isBackgroundEffectsPaused = !fg || _predictiveBackActive || swipe || modalOpen;
+    _isLiveBackdropSuspended =
+        !fg || _predictiveBackActive || swipe || modalTransition;
+
+    final bool isLockedPhase = SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks;
+    if (isLockedPhase) {
+      if (!_deferredFlushScheduled) {
+        _deferredFlushScheduled = true;
+        SchedulerBinding.instance.addPostFrameCallback((_) {
+          _flushSuspensionNotifiers();
+        });
+      }
+      return;
+    }
+    _flushSuspensionNotifiers();
+  }
+
+  static void setAppForeground(bool isForeground) {
+    if (isForeground) {
+      _predictiveBackActive = false;
+    }
+    _isAppForeground = isForeground;
+    _recomputeSuspensionStates();
+  }
+
+  static void setPredictiveBackActive(bool active) {
+    if (_predictiveBackActive == active) return;
+    _predictiveBackActive = active;
+    _recomputeSuspensionStates();
+  }
+
+  static void beginHorizontalSwipe() {
+    _horizontalSwipeCount++;
+    _recomputeSuspensionStates();
+  }
+
+  static void endHorizontalSwipe() {
+    if (_horizontalSwipeCount > 0) {
+      _horizontalSwipeCount--;
+    }
+    _recomputeSuspensionStates();
+  }
+
+  static void pushModalOverlay() {
+    _modalOverlayCount++;
+    _recomputeSuspensionStates();
+  }
+
+  static void popModalOverlay() {
+    if (_modalOverlayCount > 0) {
+      _modalOverlayCount--;
+    }
+    _recomputeSuspensionStates();
+  }
+
+  static void setRouteModalActive(bool active) {
+    if (_routeModalActive == active) return;
+    _routeModalActive = active;
+    _recomputeSuspensionStates();
+  }
+
+  static void _notifyBackdropMotion() {
+    final active = _backdropMotionCount > 0;
+    if (backdropMotionActive.value == active) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        final nowActive = _backdropMotionCount > 0;
+        if (backdropMotionActive.value != nowActive) {
+          backdropMotionActive.value = nowActive;
+        }
+      });
+      return;
+    }
+    backdropMotionActive.value = active;
+  }
+
+  static void beginBackdropMotion() {
+    _backdropMotionCount++;
+    _notifyBackdropMotion();
+  }
+
+  static void endBackdropMotion() {
+    if (_backdropMotionCount > 0) {
+      _backdropMotionCount--;
+    }
+    _notifyBackdropMotion();
+  }
+
+  /// Bumps shader/backdrop revision counters outside frame-build so layers
+  /// cleanly rebind after route pops, theme toggles, or lifecycle resumes.
+  static void markBackdropDirty() {
+    if (!_isAppForeground) return;
+    void bump() {
+      revision.value++;
+      glassRebindRevision.value++;
+    }
+
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (_isAppForeground) {
+          bump();
+        }
+      });
+      return;
+    }
+    bump();
+  }
+
+  /// Forces immediate recovery of glass backdrop bindings and background
+  /// suspension state when returning from pushed routes or app backgrounding.
+  static void forceGlassRebindAndResume() {
+    _predictiveBackActive = false;
+    _horizontalSwipeCount = 0;
+    _isAppForeground = true;
+    _recomputeSuspensionStates();
+    markBackdropDirty();
+  }
+
+  static void beginModalTransition() {
+    _modalTransitionCount++;
+    _recomputeSuspensionStates();
+  }
+
+  static void endModalTransition() {
+    if (_modalTransitionCount > 0) {
+      _modalTransitionCount--;
+    }
+    _recomputeSuspensionStates();
+  }
+
   static bool get isShaderSupported =>
-      !isIOSPlatform &&
-      (isShaderFilterSupportedOverride ??
-          ui.ImageFilter.isShaderFilterSupported);
+      isShaderFilterSupportedOverride ?? ui.ImageFilter.isShaderFilterSupported;
 
   static LiquidGlassTuning get activeTuning => _activeTuning;
 
   static void syncTuning(LiquidGlassTuning tuning) {
     if (_activeTuning == tuning) return;
     _activeTuning = tuning;
-    revision.value++;
+    if (appForeground.value) {
+      revision.value++;
+    }
   }
 
   static void syncTuningFromPrefs([UserProfilePrefs? prefs]) {
@@ -258,7 +534,9 @@ class TintaLiquidGlassManager {
     final parsed = LiquidGlassTuning.fromJson(map);
     if (_activeTuning != parsed) {
       _activeTuning = parsed;
-      revision.value++;
+      if (appForeground.value) {
+        revision.value++;
+      }
     }
   }
 
@@ -290,8 +568,29 @@ class TintaLiquidGlassManager {
     _precached = false;
     _activeTuning = LiquidGlassTuning.defaults;
     isShaderFilterSupportedOverride = null;
+    _isAppForeground = true;
+    _predictiveBackActive = false;
+    _horizontalSwipeCount = 0;
+    _modalOverlayCount = 0;
+    _routeModalActive = false;
+    _modalTransitionCount = 0;
+    _backdropMotionCount = 0;
+    _isHorizontalSwipeActive = false;
+    _isModalOverlayOpen = false;
+    _isBackgroundEffectsPaused = false;
+    _isLiveBackdropSuspended = false;
+    _deferredFlushScheduled = false;
+    appRouteObserver.resetForTesting();
+    _flushSuspensionNotifiers();
+    _notifyBackdropMotion();
+    glassRebindRevision.value = 0;
+    // ignore: invalid_use_of_visible_for_testing_member
+    RealLiquidGlassTheme.resetPerformanceTierForTesting();
   }
 }
+
+final Map<double, ui.ImageFilter> _opticalBlurFilterCache =
+    <double, ui.ImageFilter>{};
 
 /// Builds an optical glass [ui.ImageFilter] combining Gaussian frosted blur
 /// (`TileMode.mirror` to preserve edge color bleed without dark halo seams)
@@ -301,13 +600,22 @@ ui.ImageFilter buildOpticalGlassImageFilter({
   double zoomFactor = 1.032,
   Offset? focalCenter,
 }) {
-  final sigma = blurSigma.clamp(0.0, 28.0);
-  final blur = ui.ImageFilter.blur(
-    sigmaX: sigma,
-    sigmaY: sigma,
-    tileMode: ui.TileMode.mirror,
+  final balancedGpu = RealLiquidGlassTheme.isBalancedGpuTier;
+  final maxSigma = balancedGpu ? 7.0 : 28.0;
+  final sigma =
+      (blurSigma.clamp(0.0, maxSigma) * 100.0).roundToDouble() / 100.0;
+  if (_opticalBlurFilterCache.length > 32) {
+    _opticalBlurFilterCache.clear();
+  }
+  final blur = _opticalBlurFilterCache.putIfAbsent(
+    sigma,
+    () => ui.ImageFilter.blur(
+      sigmaX: sigma,
+      sigmaY: sigma,
+      tileMode: ui.TileMode.mirror,
+    ),
   );
-  if (sigma <= 0.25 || zoomFactor <= 1.001 || focalCenter == null) {
+  if (balancedGpu || sigma <= 0.25 || zoomFactor <= 1.001 || focalCenter == null) {
     return blur;
   }
   final z = zoomFactor.clamp(1.0, 1.08);
@@ -328,6 +636,46 @@ ui.ImageFilter buildOpticalGlassImageFilter({
   );
 }
 
+/// Isolates floating top-level glass chrome inside a composited repaint boundary
+/// so static frames skip redundant backdrop shader invalidation and capture.
+class StaticFrameBackdropBoundary extends SingleChildRenderObjectWidget {
+  final bool enabled;
+
+  const StaticFrameBackdropBoundary({
+    super.key,
+    this.enabled = true,
+    required super.child,
+  });
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      RenderStaticFrameBackdropBoundary(enabled: enabled);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderStaticFrameBackdropBoundary renderObject,
+  ) {
+    renderObject.enabled = enabled;
+  }
+}
+
+class RenderStaticFrameBackdropBoundary extends RenderProxyBox {
+  RenderStaticFrameBackdropBoundary({required bool enabled})
+      : _enabled = enabled;
+
+  bool _enabled;
+  bool get enabled => _enabled;
+  set enabled(bool value) {
+    if (_enabled == value) return;
+    _enabled = value;
+    markNeedsCompositingBitsUpdate();
+  }
+
+  @override
+  bool get isRepaintBoundary => _enabled;
+}
+
 /// Renders optical frosted glass backdrop filtering with `TileMode.mirror` edge
 /// preservation and subtle optical refraction depth while preserving
 /// [BackdropFilter] in the widget tree.
@@ -345,7 +693,7 @@ class OpticalBackdropGlass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isIOSPlatform) {
+    if (isIOSPlatform || blurSigma <= 0.01) {
       return child;
     }
     return BackdropFilter(
@@ -459,6 +807,7 @@ class _OpticalSpecularRimPainter extends CustomPainter {
 /// bridge (`"tinta/native_liquid_glass"`), with zero touch interception.
 class NativeIosLiquidGlassSurface extends StatefulWidget {
   final BorderRadius borderRadius;
+  final double? bottomCornerRadius;
   final Color? tintColor;
   final double tintOpacity;
   final bool isInteractive;
@@ -483,6 +832,7 @@ class NativeIosLiquidGlassSurface extends StatefulWidget {
   const NativeIosLiquidGlassSurface({
     super.key,
     required this.borderRadius,
+    this.bottomCornerRadius,
     this.tintColor,
     this.tintOpacity = 0.18,
     this.isInteractive = false,
@@ -509,6 +859,7 @@ class _NativeIosLiquidGlassSurfaceState
 
   Map<String, dynamic> _buildParams() => <String, dynamic>{
         'cornerRadius': _resolvedRadius,
+        'bottomCornerRadius': widget.bottomCornerRadius,
         'tintColor': widget.tintColor?.toARGB32(),
         'tintOpacity': widget.tintOpacity,
         'isInteractive': widget.isInteractive,
@@ -520,6 +871,7 @@ class _NativeIosLiquidGlassSurfaceState
   void didUpdateWidget(covariant NativeIosLiquidGlassSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.borderRadius != widget.borderRadius ||
+        oldWidget.bottomCornerRadius != widget.bottomCornerRadius ||
         oldWidget.tintColor != widget.tintColor ||
         oldWidget.tintOpacity != widget.tintOpacity ||
         oldWidget.isInteractive != widget.isInteractive ||
@@ -595,10 +947,27 @@ class TintaLiquidGlassBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scopePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
+    TintaLiquidGlassManager.syncTuningFromPrefs(scopePrefs);
+
     final theme = Theme.of(context);
     final brightness = theme.brightness;
     final isDark = brightness == Brightness.dark;
     final double cornerR = _resolvedCornerRadius();
+    final LiquidShape shape = LiquidRoundedSuperellipse(borderRadius: cornerR);
+
+    final Color resolvedTint = tintColor ??
+        (isDark
+            ? const Color(0xFF141822).withValues(alpha: isDroplet ? 0.10 : 0.16)
+            : Colors.white.withValues(alpha: isDroplet ? 0.18 : 0.28));
+
+    final LiquidGlassAppearance appearance = isDroplet
+        ? LiquidGlassAppearance.ios27Clear(tint: resolvedTint)
+        : LiquidGlassAppearance.ios27Regular(
+            brightness: brightness,
+            tint: resolvedTint,
+          );
+
     final Widget paddedChild =
         padding != null ? Padding(padding: padding!, child: child) : child;
 
@@ -648,27 +1017,10 @@ class TintaLiquidGlassBox extends StatelessWidget {
       );
     }
 
-    final scopePrefs = AppProvidersScope.maybeOf(context)?.settings.prefs;
-    TintaLiquidGlassManager.syncTuningFromPrefs(scopePrefs);
-
-    final LiquidShape shape = LiquidRoundedSuperellipse(borderRadius: cornerR);
-
-    final Color resolvedTint = tintColor ??
-        (isDark
-            ? const Color(0xFF141822).withValues(alpha: isDroplet ? 0.10 : 0.16)
-            : Colors.white.withValues(alpha: isDroplet ? 0.18 : 0.28));
-
-    final LiquidGlassAppearance appearance = isDroplet
-        ? LiquidGlassAppearance.ios27Clear(tint: resolvedTint)
-        : LiquidGlassAppearance.ios27Regular(
-            brightness: brightness,
-            tint: resolvedTint,
-          );
-
-    return ValueListenableBuilder<int>(
-      valueListenable: TintaLiquidGlassManager.revision,
+    return ListenableBuilder(
+      listenable: TintaLiquidGlassManager.glassBoxListenable,
       child: paddedChild,
-      builder: (context, _, cachedChild) {
+      builder: (context, cachedChild) {
         final tuning = TintaLiquidGlassManager.activeTuning;
         final LiquidGlassSettings settings = tuning.toRendererSettings(
           brightness: brightness,
@@ -680,8 +1032,9 @@ class TintaLiquidGlassBox extends StatelessWidget {
           isDroplet: isDroplet,
         );
 
-        final bool useFake =
-            !enabled || !TintaLiquidGlassManager.isShaderSupported;
+        final bool useFake = !enabled ||
+            !TintaLiquidGlassManager.isShaderSupported ||
+            TintaLiquidGlassManager.isLiveBackdropSuspended;
 
         final Widget glassWidget;
         if (useFake) {
@@ -700,12 +1053,18 @@ class TintaLiquidGlassBox extends StatelessWidget {
             child: cachedChild!,
           );
         } else {
-          glassWidget = LiquidGlass.withOwnLayer(
-            shape: shape,
-            settings: settings,
-            appearance: appearance,
-            shadows: boxShadow ?? const <BoxShadow>[],
-            child: cachedChild!,
+          final rebindRev = TintaLiquidGlassManager.glassRebindRevision.value;
+          glassWidget = LiquidGlassCapture(
+            child: StaticFrameBackdropBoundary(
+              child: LiquidGlass.withOwnLayer(
+                key: ValueKey<int>(rebindRev),
+                shape: shape,
+                settings: settings,
+                appearance: appearance,
+                shadows: boxShadow ?? const <BoxShadow>[],
+                child: cachedChild!,
+              ),
+            ),
           );
         }
 
@@ -747,21 +1106,22 @@ class LiquidGlassButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!isIOSPlatform && TintaLiquidGlassManager.isRealGlassActive()) {
+    if (TintaLiquidGlassManager.isRealGlassActive()) {
       final brightness = Theme.of(context).brightness;
       return ValueListenableBuilder<int>(
         valueListenable: TintaLiquidGlassManager.revision,
         builder: (context, _, __) {
-          return lgw.GlassButton.custom(
-            onTap: onTap == null
-                ? () {}
-                : () {
-                    HapticFeedback.lightImpact();
-                    onTap!();
-                  },
-            enabled: onTap != null,
-            useOwnLayer: true,
-            quality: RealLiquidGlassTheme.resolveQuality(),
+          return StaticFrameBackdropBoundary(
+            child: lgw.GlassButton.custom(
+              onTap: onTap == null
+                  ? () {}
+                  : () {
+                      HapticFeedback.lightImpact();
+                      onTap!();
+                    },
+              enabled: onTap != null,
+              useOwnLayer: true,
+              quality: lgw.GlassQuality.standard,
             stretch: RealLiquidGlassTheme.buttonStretch,
             interactionScale: RealLiquidGlassTheme.buttonInteractionScale,
             shape: lgw.LiquidRoundedSuperellipse(
@@ -772,9 +1132,10 @@ class LiquidGlassButton extends StatelessWidget {
               tintColor: tintColor,
               blurOverride: blurSigma,
             ),
-            child: Padding(
-              padding: padding ?? EdgeInsets.zero,
-              child: child,
+              child: Padding(
+                padding: padding ?? EdgeInsets.zero,
+                child: child,
+              ),
             ),
           );
         },
@@ -1024,7 +1385,7 @@ class _TintaIosSwitchState extends State<TintaIosSwitch>
   }
 
   void _animatePos(double target) {
-    const spring = SpringDescription(mass: 1.0, stiffness: 520.0, damping: 32.0);
+    const spring = SpringDescription(mass: 1.0, stiffness: 380.0, damping: 26.0);
     _posCtrl.animateWith(
       SpringSimulation(spring, _posCtrl.value, target, _dragVelocityNorm),
     );
@@ -1057,7 +1418,7 @@ class _TintaIosSwitchState extends State<TintaIosSwitch>
         onTap: !enabled
             ? null
             : () {
-                HapticFeedback.selectionClick();
+                HapticFeedback.lightImpact();
                 widget.onChanged!(!widget.value);
               },
         onTapDown: !enabled
@@ -1065,10 +1426,16 @@ class _TintaIosSwitchState extends State<TintaIosSwitch>
             : (_) => _pressCtrl.animateTo(1.0, curve: Curves.easeOutCubic),
         onTapUp: !enabled
             ? null
-            : (_) => _pressCtrl.animateBack(0.0, curve: Curves.easeOutBack),
+            : (_) => _pressCtrl.animateBack(
+                  0.0,
+                  curve: const Cubic(0.22, 1.04, 0.36, 1.0),
+                ),
         onTapCancel: !enabled
             ? null
-            : () => _pressCtrl.animateBack(0.0, curve: Curves.easeOutBack),
+            : () => _pressCtrl.animateBack(
+                  0.0,
+                  curve: const Cubic(0.22, 1.04, 0.36, 1.0),
+                ),
         onHorizontalDragStart: !enabled
             ? null
             : (_) {
@@ -1091,9 +1458,12 @@ class _TintaIosSwitchState extends State<TintaIosSwitch>
                 final bool nextVal =
                     vx.abs() > 140 ? vx > 0 : _posCtrl.value >= 0.5;
                 _isDragging = false;
-                _pressCtrl.animateBack(0.0, curve: Curves.easeOutBack);
+                _pressCtrl.animateBack(
+                  0.0,
+                  curve: const Cubic(0.22, 1.04, 0.36, 1.0),
+                );
                 if (nextVal != widget.value) {
-                  HapticFeedback.selectionClick();
+                  HapticFeedback.lightImpact();
                   widget.onChanged!(nextVal);
                 } else {
                   _animatePos(widget.value ? 1.0 : 0.0);
@@ -1103,7 +1473,10 @@ class _TintaIosSwitchState extends State<TintaIosSwitch>
             ? null
             : () {
                 _isDragging = false;
-                _pressCtrl.animateBack(0.0, curve: Curves.easeOutBack);
+                _pressCtrl.animateBack(
+                  0.0,
+                  curve: const Cubic(0.22, 1.04, 0.36, 1.0),
+                );
                 _animatePos(widget.value ? 1.0 : 0.0);
               },
         child: AnimatedBuilder(

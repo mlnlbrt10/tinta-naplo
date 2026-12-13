@@ -1609,10 +1609,13 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
 
     if (focusEvent != null) {
       if (isOngoing) {
-        eyebrowLabel = 'Aktuális időszak';
+        eyebrowLabel =
+            isPinned ? 'Kitűzött • Aktuális' : 'Aktuális időszak';
         countdownPill = 'Még ${focusEvent.daysRemaining(now)} nap';
       } else {
-        eyebrowLabel = isBreakFocus ? 'Következő szünet' : 'Következő esemény';
+        eyebrowLabel = isPinned
+            ? 'Kitűzött esemény'
+            : (isBreakFocus ? 'Következő szünet' : 'Következő esemény');
         final until = focusEvent.daysUntil(now);
         countdownPill = until == 0 ? 'Ma' : '$until nap múlva';
       }

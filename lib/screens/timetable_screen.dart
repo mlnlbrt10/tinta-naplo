@@ -235,6 +235,9 @@ class _TimetableScreenState extends State<TimetableScreen>
   late final ValueNotifier<int> _currentPageNotifier;
   final ValueNotifier<bool> _isAnimatingPageNotifier =
       ValueNotifier<bool>(false);
+  final ValueNotifier<double> _topScrimOpacityNotifier =
+      ValueNotifier<double>(0.0);
+  final Map<int, double> _dayScrollOffsets = <int, double>{};
   late PageController _pageController;
   bool _isAnimatingPage = false;
   int? _programmaticTargetPage;
@@ -506,16 +509,38 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   DateTime _now() => widget.clock?.call() ?? DateTime.now();
 
+  void _updateDayScrollOffset(int pageIdx, double pixels) {
+    final clamped = pixels <= 0.0 ? 0.0 : pixels;
+    _dayScrollOffsets[pageIdx] = clamped;
+    if (pageIdx == _currentPageNotifier.value) {
+      _syncTopScrimOpacityForDay(pageIdx);
+    }
+  }
+
+  void _syncTopScrimOpacityForDay(int pageIdx) {
+    final px = _dayScrollOffsets[pageIdx] ?? 0.0;
+    final next = px <= 0.0 ? 0.0 : (px / 28.0).clamp(0.0, 1.0);
+    final prev = _topScrimOpacityNotifier.value;
+    final snapped = (next <= 0.001 && prev > 0.0) ||
+        (next >= 0.999 && prev < 1.0);
+    if (snapped || (prev - next).abs() > 0.025) {
+      _topScrimOpacityNotifier.value =
+          next <= 0.001 ? 0.0 : (next >= 0.999 ? 1.0 : next);
+    }
+  }
+
   void _syncCurrentPage(int nextPage, {bool deferNotify = false}) {
     _currentPage = nextPage;
     if (deferNotify) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _currentPageNotifier.value != _currentPage) {
           _currentPageNotifier.value = _currentPage;
+          _syncTopScrimOpacityForDay(_currentPage);
         }
       });
     } else if (_currentPageNotifier.value != nextPage) {
       _currentPageNotifier.value = nextPage;
+      _syncTopScrimOpacityForDay(nextPage);
     }
     if (_isWeeklyMode && !deferNotify && mounted) {
       setState(() {});
@@ -734,6 +759,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     _clockNotifier.dispose();
     _currentPageNotifier.dispose();
     _isAnimatingPageNotifier.dispose();
+    _topScrimOpacityNotifier.dispose();
     _gestureAxisLock.dispose();
     _pageController.dispose();
     SystemChrome.setPreferredOrientations(const [
@@ -1313,14 +1339,22 @@ class _TimetableScreenState extends State<TimetableScreen>
         Expanded(
           child: RepaintBoundary(
             key: const ValueKey<String>('timetable-day-pager-boundary'),
-            child: VerticalScrollEdgeFades(
-              key: const ValueKey<String>('timetable-lesson-list-fade'),
-              prefs: effectivePrefs,
-              topHeaderHeight: 0.0,
-              topFeatherHeight: min.enabled ? 14.0 : 24.0,
-              bottomFadeHeight: 0.0,
-              scrollDrivenTopFeather: true,
-              child: _isLoading
+            child: ValueListenableBuilder<double>(
+              valueListenable: _topScrimOpacityNotifier,
+              builder: (_, scrimOpacity, child) => TopScrollAlphaFadeMask(
+                key: const ValueKey<String>('timetable-top-edge-fade-scrim'),
+                fadeFactor: scrimOpacity,
+                dissolveHeight: min.enabled ? 20.0 : 28.0,
+                child: child!,
+              ),
+              child: VerticalScrollEdgeFades(
+                  key: const ValueKey<String>('timetable-lesson-list-fade'),
+                  prefs: effectivePrefs,
+                  topHeaderHeight: 0.0,
+                  topFeatherHeight: 0.0,
+                  bottomFadeHeight: 0.0,
+                  scrollDrivenTopFeather: false,
+                  child: _isLoading
                   ? TimetableSkeletonList(
                       key: const ValueKey<String>('timetable-loading-skeleton'),
                       prefs: effectivePrefs,
@@ -1494,13 +1528,18 @@ class _TimetableScreenState extends State<TimetableScreen>
                               );
                                 return _KeepAliveDayPage(
                                   key: ValueKey<int>(pageIdx),
-                                  child: ValueListenableBuilder<int>(
-                                    valueListenable: _currentPageNotifier,
+                                  child: NotificationListener<ScrollNotification>(
+                                    onNotification: (n) {
+                                      if (n.metrics.axis == Axis.vertical &&
+                                          n.depth == 0) {
+                                        _updateDayScrollOffset(
+                                          pageIdx,
+                                          n.metrics.pixels,
+                                        );
+                                      }
+                                      return false;
+                                    },
                                     child: dayPullList,
-                                    builder: (_, curPage, child) => HeroMode(
-                                      enabled: pageIdx == curPage,
-                                      child: child!,
-                                    ),
                                   ),
                                 );
                                   },
@@ -1510,6 +1549,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                       ),
             ),
           ),
+        ),
         ),
       ],
     );
@@ -1643,7 +1683,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     double? width,
     double? height,
   }) {
-    if (!isIOSPlatform && TintaLiquidGlassManager.isRealGlassActive(prefs)) {
+    if (TintaLiquidGlassManager.isRealGlassActive(prefs)) {
       final brightness = Theme.of(context).brightness;
       final shape = isCircular
           ? const lgw.LiquidOval()
@@ -1713,8 +1753,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     final isDark = theme.brightness == Brightness.dark;
     final liquid = prefs.liquidGlassEnabled;
     final min = MinimalistTokens.of(prefs);
-    final isRealGlass =
-        !isIOSPlatform && TintaLiquidGlassManager.isRealGlassActive(prefs);
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(prefs);
     final controlSize = min.enabled ? 32.0 : (compactWidth ? 36.0 : 38.0);
     final bubbleBorder = liquid
         ? Colors.white.withValues(alpha: isDark ? 0.20 : 0.48)
@@ -1752,88 +1791,8 @@ class _TimetableScreenState extends State<TimetableScreen>
     required double height,
   }) {
     final isDark = theme.brightness == Brightness.dark;
-    final switcherWidth = min.enabled ? 64.0 : 68.0;
-
-    if (isIOSPlatform) {
-      return Container(
-        width: switcherWidth,
-        height: height,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color:
-                (isDark ? Colors.white : Colors.black).withValues(alpha: 0.14),
-          ),
-        ),
-        child: Stack(
-          children: [
-            IgnorePointer(
-              child: AnimatedAlign(
-                alignment: _isWeeklyMode
-                    ? Alignment.centerRight
-                    : Alignment.centerLeft,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: FractionallySizedBox(
-                  widthFactor: 0.5,
-                  heightFactor: 1.0,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.20),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: Tooltip(
-                    message: uwu('Napi nézet'),
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _setWeeklyMode(false),
-                      child: Center(
-                        child: Icon(
-                          Icons.view_day_rounded,
-                          size: 15,
-                          color: !_isWeeklyMode
-                              ? (isDark ? Colors.white : scheme.primary)
-                              : scheme.onSurface.withValues(alpha: 0.72),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: Tooltip(
-                    message: uwu('Heti nézet'),
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _setWeeklyMode(true),
-                      child: Center(
-                        child: Icon(
-                          Icons.view_week_rounded,
-                          size: 15,
-                          color: _isWeeklyMode
-                              ? (isDark ? Colors.white : scheme.primary)
-                              : scheme.onSurface.withValues(alpha: 0.72),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
-
     final quality = RealLiquidGlassTheme.resolveQuality();
+    final switcherWidth = min.enabled ? 64.0 : 68.0;
 
     return SizedBox(
       width: switcherWidth,
@@ -1954,8 +1913,7 @@ class _TimetableScreenState extends State<TimetableScreen>
   ) {
     final isDark = theme.brightness == Brightness.dark;
     final liquid = effectivePrefs.liquidGlassEnabled;
-    final isRealGlass = !isIOSPlatform &&
-        TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(effectivePrefs);
     final min = MinimalistTokens.of(effectivePrefs);
     final compactWidth = MediaQuery.sizeOf(context).width < 410 && !min.enabled;
     final controlSize = min.enabled ? 32.0 : (compactWidth ? 36.0 : 38.0);
@@ -2065,6 +2023,7 @@ class _TimetableScreenState extends State<TimetableScreen>
               height: controlSize,
               fontSize: 11,
               isCapsuleTrack: true,
+              equalFlex: true,
               items: const [
                 NativeIosGlassSegmentItem(
                   label: '',
@@ -2346,7 +2305,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         ),
       ],
     );
-    if (isIOSPlatform || !isRealGlass) {
+    if (!isRealGlass) {
       return controlsRow;
     }
     return ValueListenableBuilder<int>(
@@ -2574,11 +2533,13 @@ class _TimetableScreenState extends State<TimetableScreen>
         return LiquidBubbleTabBar(
           key: const ValueKey<String>('timetable-weekday-selector-bar'),
           padding: EdgeInsets.zero,
-          height: min.enabled ? 31 : 42,
-          fontSize: min.enabled ? 10.5 : 12,
-          itemPadding: min.enabled
-              ? const EdgeInsets.symmetric(horizontal: 3, vertical: 2)
-              : const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          height: isIOSPlatform ? 46.0 : (min.enabled ? 31 : 42),
+          fontSize: isIOSPlatform ? 13.5 : (min.enabled ? 10.5 : 12),
+          itemPadding: isIOSPlatform
+              ? const EdgeInsets.symmetric(horizontal: 4, vertical: 4.5)
+              : (min.enabled
+                  ? const EdgeInsets.symmetric(horizontal: 3, vertical: 2)
+                  : const EdgeInsets.symmetric(horizontal: 4, vertical: 3)),
           equalFlex: true,
           liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
           realGlassStyle: RealGlassBarStyle.frostedCapsuleTrack,
@@ -2954,7 +2915,6 @@ class _TimetableScreenState extends State<TimetableScreen>
     final isPlaceholder = isInactivePlaceholderLesson(lesson);
     final isCancelled = isLessonCancelled(lesson) && !isPlaceholder;
     final hasSub = isLessonSubstituted(lesson);
-    final heroTag = 'weekly_lesson_num_${lesson.uid}';
     final rawSubject = lesson.subject?.name ?? lesson.name;
     final subjectDisplay =
         effectivePrefs.resolveSubjectName(rawSubject, lesson.subject?.uid);
@@ -2991,18 +2951,22 @@ class _TimetableScreenState extends State<TimetableScreen>
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 3),
-      child: TactileBounce(
-        pressedScale: 0.97,
-        onTap: () => showLessonInspectionModal(
-          context,
-          lesson,
-          heroTag: heroTag,
-          prefs: effectivePrefs,
-          homework: homework,
-          tests: lessonTests,
-          omission: lessonOmission,
-        ),
-        child: Container(
+      child: Builder(
+        builder: (cardCtx) {
+          final weeklyHeroTag =
+              'lesson_weekly_${lesson.uid}_${lesson.start.millisecondsSinceEpoch}';
+          return TactileBounce(
+            pressedScale: 0.97,
+            onTap: () => showLessonInspectionModal(
+              cardCtx,
+              lesson,
+              heroTag: weeklyHeroTag,
+              prefs: effectivePrefs,
+              homework: homework,
+              tests: lessonTests,
+              omission: lessonOmission,
+            ),
+            child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
             color: isPlaceholder
@@ -3034,30 +2998,25 @@ class _TimetableScreenState extends State<TimetableScreen>
             children: [
               if (lesson.lessonNumber != null)
                 if (!isPlaceholder)
-                  Hero(
-                    tag: heroTag,
-                    createRectTween: createLinearHeroRectTween,
-                    flightShuttleBuilder: buildBoomerangBadgeHeroShuttle,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: Text(
-                        '${lesson.lessonNumber}. ',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: isCancelled
-                              ? OledTheme.semanticForeground(
-                                  const Color(0xFFEF5350),
-                                  theme.brightness,
-                                )
-                              : hasSub
-                                  ? OledTheme.semanticForeground(
-                                      const Color(0xFFF59E0B),
-                                      theme.brightness,
-                                    )
-                                  : scheme.primary,
-                          fontWeight: FontWeight.w800,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+                  BoomerangBadgeHero(
+                    tag: weeklyHeroTag,
+                    child: Text(
+                      '${lesson.lessonNumber}. ',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: isCancelled
+                            ? OledTheme.semanticForeground(
+                                const Color(0xFFEF5350),
+                                theme.brightness,
+                              )
+                            : hasSub
+                                ? OledTheme.semanticForeground(
+                                    const Color(0xFFF59E0B),
+                                    theme.brightness,
+                                  )
+                                : scheme.primary,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   )
@@ -3124,6 +3083,8 @@ class _TimetableScreenState extends State<TimetableScreen>
             ],
           ),
         ),
+        );
+        },
       ),
     );
   }
@@ -3465,20 +3426,22 @@ Widget buildOledLessonCard(
   final bool hasSemanticBorder =
       !isPlaceholder && (isCancelled || omissionColor != null || hasSubstitute || hasExam);
 
-  final Widget card = TactileBounce(
-    pressedScale: 0.97,
-    onTap: onTapOverride ??
-        () => showLessonInspectionModal(
-              context,
-              lesson,
-              heroTag: heroTag,
-              prefs: prefs,
-              homework: showHomework ? homework : null,
-              isHomeworkCompleted: showHomework && isHomeworkCompleted,
-              tests: showExams ? tests : const <Test>[],
-              omission: effectiveOmission,
-            ),
-    child: SoftGlassCard(
+  final Widget card = Builder(
+    builder: (cardCtx) => TactileBounce(
+      pressedScale: 0.97,
+      onTap: onTapOverride ??
+          () => showLessonInspectionModal(
+                cardCtx,
+                lesson,
+                heroTag: heroTag,
+                prefs: prefs,
+                homework: showHomework ? homework : null,
+                isHomeworkCompleted: showHomework && isHomeworkCompleted,
+                tests: showExams ? tests : const <Test>[],
+                omission: effectiveOmission,
+                sourceRect: captureSourceRect(cardCtx),
+              ),
+      child: SoftGlassCard(
       prefs: resolvedCardPrefs,
       padding: min.enabled
           ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
@@ -3505,34 +3468,29 @@ Widget buildOledLessonCard(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Hero(
+            BoomerangBadgeHero(
               tag: heroTag,
-              createRectTween: createLinearHeroRectTween,
-              flightShuttleBuilder: buildBoomerangBadgeHeroShuttle,
-              child: Material(
-                type: MaterialType.transparency,
-                child: PeriodCountdownBadge(
-                  label: lesson.lessonNumber != null
-                      ? '${lesson.lessonNumber}.'
-                      : '•',
-                  backgroundColor: badgeBg,
-                  textStyle: TextStyle(
-                    fontSize: min.enabled ? 11.5 : 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: badgeTextColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                  ringColor: ringColor,
-                  remainingFraction: countdownFraction,
-                  startTime: showsCountdownRing ? startLocal : null,
-                  endTime: showsCountdownRing ? endLocal : null,
-                  now: showsCountdownRing ? nowLocal : null,
-                  clock: showsCountdownRing ? clock : null,
-                  idleShape: BoxShape.circle,
-                  idleSize: min.enabled ? 28 : 34,
-                  outerSize: min.enabled ? 32 : 40,
-                  innerSize: min.enabled ? 24 : 30,
+              child: PeriodCountdownBadge(
+                label: lesson.lessonNumber != null
+                    ? '${lesson.lessonNumber}.'
+                    : '•',
+                backgroundColor: badgeBg,
+                textStyle: TextStyle(
+                  fontSize: min.enabled ? 11.5 : 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: badgeTextColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
+                ringColor: ringColor,
+                remainingFraction: countdownFraction,
+                startTime: showsCountdownRing ? startLocal : null,
+                endTime: showsCountdownRing ? endLocal : null,
+                now: showsCountdownRing ? nowLocal : null,
+                clock: showsCountdownRing ? clock : null,
+                idleShape: BoxShape.circle,
+                idleSize: min.enabled ? 28 : 34,
+                outerSize: min.enabled ? 32 : 40,
+                innerSize: min.enabled ? 24 : 30,
               ),
             ),
             SizedBox(width: min.enabled ? 9 : 12),
@@ -3601,10 +3559,11 @@ Widget buildOledLessonCard(
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () => showTestInspectionModal(
-                              context,
+                              cardCtx,
                               tests.first,
                               heroTag: 'lesson_exam_${tests.first.uid}',
                               prefs: prefs,
+                              sourceRect: captureSourceRect(cardCtx),
                             ),
                             child: Container(
                               padding: EdgeInsets.symmetric(
@@ -3825,6 +3784,7 @@ Widget buildOledLessonCard(
           ],
         ),
       ),
+    ),
   );
 
   return RepaintBoundary(

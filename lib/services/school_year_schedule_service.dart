@@ -553,6 +553,22 @@ class SchoolYearScheduleService {
     }
   }
 
+  /// Notifies listeners (e.g. Profile countdown tile & schedule header) when the
+  /// user changes their pinned countdown event.
+  final ValueNotifier<int> pinnedCountdownRevision = ValueNotifier<int>(0);
+
+  /// Normalizes the effective institute code across session & student models.
+  static String? resolveEffectiveInstituteCode({
+    String? instituteCode,
+    Student? student,
+  }) {
+    final direct = instituteCode?.trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+    final fromStudent = student?.instituteCode.trim();
+    if (fromStudent != null && fromStudent.isNotEmpty) return fromStudent;
+    return null;
+  }
+
   Future<String?> loadPinnedCountdownEventId(String? instituteCode) async {
     try {
       final sp = await _prefsProvider();
@@ -577,11 +593,13 @@ class SchoolYearScheduleService {
     } else {
       await sp.setString(key, eventId.trim());
     }
+    pinnedCountdownRevision.value++;
   }
 
   /// Resolves the target countdown event for the Hero card / Profile tile:
-  /// uses [pinnedEventId] if that event still exists and hasn't ended yet,
-  /// otherwise falls back automatically to the closest active/upcoming event.
+  /// strictly prioritizes [pinnedEventId] first if that event still exists
+  /// and hasn't ended yet; only falls back to the next chronological
+  /// school-year calendar event when no future pinned event is set.
   SchoolYearEvent? resolveCountdownEvent(
     SchoolYearSchedule schedule,
     DateTime now, {
@@ -589,9 +607,10 @@ class SchoolYearScheduleService {
     Set<SchoolYearEventCategory> hiddenCategories = const {},
   }) {
     final d = DateUtils.dateOnly(now.toLocal());
-    if (pinnedEventId != null && pinnedEventId.isNotEmpty) {
+    final trimmedPin = pinnedEventId?.trim();
+    if (trimmedPin != null && trimmedPin.isNotEmpty) {
       for (final e in schedule.events) {
-        if (e.id == pinnedEventId && !e.isPastOn(d)) {
+        if (e.id == trimmedPin && !e.isPastOn(d)) {
           return e;
         }
       }
@@ -610,13 +629,6 @@ class SchoolYearScheduleService {
         .toList()
       ..sort((a, b) => a.startDate.compareTo(b.startDate));
     if (visibleUpcoming.isNotEmpty) {
-      for (final e in visibleUpcoming) {
-        if (e.category == SchoolYearEventCategory.szunetek ||
-            e.type == SchoolYearEventType.schoolBreak ||
-            e.type == SchoolYearEventType.nationalHoliday) {
-          return e;
-        }
-      }
       return visibleUpcoming.first;
     }
     return schedule.activeEventOn(d) ?? schedule.nextUpcomingEvent(d);
@@ -2242,9 +2254,15 @@ class SchoolYearScheduleService {
       if (!seenKeys.add(key)) continue;
 
       final cleanDescription = sourceLine.replaceAll(' | ', ' • ').trim();
+      final stableTitleHash =
+          (_normalizeHu(classified.title).hashCode & 0x7fffffff).toRadixString(36);
+      final stableDateKey = DateUtils.dateOnly(range.start)
+          .toIso8601String()
+          .split('T')
+          .first;
       events.add(
         SchoolYearEvent(
-          id: 'web_${classified.type.name}_${events.length}',
+          id: 'web_${classified.type.name}_${stableDateKey}_$stableTitleHash',
           title: classified.title,
           startDate: range.start,
           endDate: range.end.isBefore(range.start) ? range.start : range.end,

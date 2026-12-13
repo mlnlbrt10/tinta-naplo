@@ -818,26 +818,36 @@ void main() {
         expect(find.textContaining('Első feladat'), findsOneWidget);
         expect(find.textContaining('Második feladat'), findsOneWidget);
 
-        // Zero-gap concentric 4px nav pill padding & matching slot pill geometry
+        // Zero-gap concentric 6px nav pill padding & matching slot pill geometry
         final navGlass = tester.widget<LiquidGlassSurface>(
           find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
         );
-        expect(navGlass.padding, equals(const EdgeInsets.all(4.0)));
+        expect(navGlass.padding, equals(const EdgeInsets.all(6.0)));
+        expect(navGlass.borderRadius, equals(BorderRadius.circular(29.0)));
         final pillTrack = tester.widget<LiquidSpringPillTrack>(
           find.descendant(
             of: find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
             matching: find.byType(LiquidSpringPillTrack),
           ),
         );
-        expect(pillTrack.height, closeTo(42.0, 0.01));
+        expect(pillTrack.height, closeTo(46.0, 0.01));
         expect(pillTrack.pillWidth, closeTo(64.0, 0.01));
-        expect(pillTrack.pillHeight, closeTo(42.0, 0.01));
-        final navSize = tester.getSize(
+        expect(pillTrack.pillHeight, closeTo(46.0, 0.01));
+        final navRect = tester.getRect(
           find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
         );
-        expect(navSize.height, closeTo(50.0, 0.01));
+        expect(navRect.height, closeTo(58.0, 0.01));
         // With fewer than 5 items, nav bar scales dynamically instead of stretching full width
-        expect(navSize.width, lessThan(tester.view.physicalSize.width));
+        expect(navRect.width, lessThan(tester.view.physicalSize.width));
+        final activePillRect = tester.getRect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
+            matching: find.byType(Material3TonalPillSurface),
+          ),
+        );
+        expect(activePillRect.left - navRect.left, closeTo(6.0, 0.01));
+        expect(activePillRect.top - navRect.top, closeTo(6.0, 0.01));
+        expect(navRect.bottom - activePillRect.bottom, closeTo(6.0, 0.01));
 
         // Upcoming exams section header uses clean typography (no orange icon)
         expect(find.text('Közelgő számonkérések'), findsOneWidget);

@@ -85,20 +85,71 @@
 		</dict>
 		<key>CFBundleAlternateIcons</key>
 		<dict>
-			<key>icon_christmas_cookies_oled</key>
+			<key>icon_classic</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
 				<array>
-					<string>icon_christmas_cookies_oled</string>
+					<string>icon_classic</string>
 				</array>
 				<key>UIPrerenderedIcon</key>
 				<false/>
 			</dict>
-			<key>icon_christmas_cookies_red</key>
+			<key>xmas_oled</key>
 			<dict>
 				<key>CFBundleIconFiles</key>
 				<array>
-					<string>icon_christmas_cookies_red</string>
+					<string>xmas_oled</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>xmas_red</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>xmas_red</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+		</dict>
+	</dict>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon</string>
+			</array>
+			<key>UIPrerenderedIcon</key>
+			<false/>
+		</dict>
+		<key>CFBundleAlternateIcons</key>
+		<dict>
+			<key>icon_classic</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>icon_classic</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>xmas_oled</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>xmas_oled</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>xmas_red</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>xmas_red</string>
 				</array>
 				<key>UIPrerenderedIcon</key>
 				<false/>

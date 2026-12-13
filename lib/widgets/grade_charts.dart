@@ -8,6 +8,7 @@ import 'package:kreta_api/kreta_api.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
 import '../utils/uwu_helper.dart';
+import 'tinta_liquid_glass.dart';
 
 /// Interactive colorful vertical bar chart visualizing grade distribution (5→1)
 /// with percentages, counts, average stats, and tap-to-inspect details.
@@ -609,15 +610,30 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
             ? cumulativeAverages[clampedIdx]
             : null;
     final dateFmt = DateFormat('MM. dd.');
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(widget.prefs);
+    final avgColor = widget.average != null
+        ? OledTheme.averageColor(widget.average!, widget.prefs)
+        : scheme.primary;
+    final avgFg = OledTheme.semanticForeground(avgColor, theme.brightness);
+    final avgBg = OledTheme.tonalBadgeBackground(avgColor, theme.brightness);
+    final avgBorder = OledTheme.tonalBadgeBorder(avgColor, theme.brightness);
 
     return Container(
       key: const ValueKey<String>('subject-grade-trend-chart'),
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
-        color: scheme.onSurface.withValues(alpha: isDark ? 0.05 : 0.035),
-        borderRadius: BorderRadius.circular(18),
+        color: OledTheme.groupedSurface(
+          scheme,
+          theme.brightness,
+          isRealGlass: isRealGlass,
+        ),
+        borderRadius: OledTheme.cardRadius,
         border: Border.all(
-          color: scheme.onSurface.withValues(alpha: isDark ? 0.10 : 0.08),
+          color: OledTheme.groupedBorder(
+            theme.brightness,
+            isRealGlass: isRealGlass,
+          ),
+          width: 1.0,
         ),
       ),
       child: Column(
@@ -628,7 +644,10 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
               Icon(
                 Icons.show_chart_rounded,
                 size: 16,
-                color: scheme.primary,
+                color: OledTheme.semanticForeground(
+                  scheme.primary,
+                  theme.brightness,
+                ),
               ),
               const SizedBox(width: 7),
               Expanded(
@@ -642,23 +661,21 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
               if (widget.average != null)
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
+                    horizontal: 9,
+                    vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    color: OledTheme.averageColor(
-                      widget.average!,
-                      widget.prefs,
-                    ),
+                    color: avgBg,
                     borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: avgBorder, width: 1.0),
                   ),
                   child: Text(
                     'Ø ${widget.average!.toStringAsFixed(2)}',
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: avgFg,
                       fontSize: 10.5,
-                      fontWeight: FontWeight.w900,
-                      fontFeatures: [FontFeature.tabularFigures()],
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
@@ -726,17 +743,36 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
                     height: 26,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: OledTheme.gradeColor(
-                        selectedGrade.numericValue,
-                        widget.prefs,
+                      color: OledTheme.tonalBadgeBackground(
+                        OledTheme.gradeColor(
+                          selectedGrade.numericValue,
+                          widget.prefs,
+                        ),
+                        theme.brightness,
                       ),
                       shape: BoxShape.circle,
+                      border: Border.all(
+                        color: OledTheme.tonalBadgeBorder(
+                          OledTheme.gradeColor(
+                            selectedGrade.numericValue,
+                            widget.prefs,
+                          ),
+                          theme.brightness,
+                        ),
+                        width: 1.0,
+                      ),
                     ),
                     child: Text(
                       '${selectedGrade.numericValue}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
+                      style: TextStyle(
+                        color: OledTheme.semanticForeground(
+                          OledTheme.gradeColor(
+                            selectedGrade.numericValue,
+                            widget.prefs,
+                          ),
+                          theme.brightness,
+                        ),
+                        fontWeight: FontWeight.w800,
                         fontSize: 13,
                       ),
                     ),

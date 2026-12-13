@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -24,6 +25,7 @@ import '../services/kreta_notification_service.dart';
 import '../services/menetrend_service.dart';
 import '../services/school_year_schedule_service.dart';
 import '../services/subject_lesson_counter.dart';
+import '../services/tinta_wrapped_service.dart';
 import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
 import '../theme/minimalist_tokens.dart';
@@ -48,6 +50,7 @@ import '../widgets/tinta_toast.dart';
 import 'about_app_screen.dart';
 import 'developer_options_screen.dart';
 import 'notifications_settings_screen.dart';
+import 'tinta_wrapped_screen.dart';
 
 enum _AttendanceFilter {
   all('Összes'),
@@ -6358,19 +6361,9 @@ class _MoreScreenState extends State<MoreScreen>
                   ),
                   child: Row(
                     children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: scheme.primary.withValues(alpha: 0.14),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          icon,
-                          size: 20,
-                          color: scheme.primary,
-                        ),
+                      SettingsSquircleIcon(
+                        icon: icon,
+                        accentColor: scheme.primary,
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -6537,7 +6530,7 @@ class _MoreScreenState extends State<MoreScreen>
                   icon: Icons.palette_rounded,
                   title: 'Megjelenés és témák',
                   subtitle: isIOSPlatform
-                      ? 'Alaptéma, színek, háttér és Liquid Glass'
+                      ? 'Alaptéma, színek, karácsonyi mód és ikonok'
                       : 'Alaptéma, színek, karácsonyi mód és elrendezés',
                   onTap: () => _pushSettingsSubScreen(
                     'Megjelenés és témák',
@@ -6585,6 +6578,13 @@ class _MoreScreenState extends State<MoreScreen>
                     _buildTimetableSettingsChildren,
                   ),
                 ),
+                buildSettingsRow(
+                  rowKey: const ValueKey<String>('settings-wrapped-recap-row'),
+                  icon: Icons.auto_awesome_rounded,
+                  title: 'Tinta Napló Wrapped & Havi visszatekintő',
+                  subtitle: 'Előző hónap összefoglalója, Félévi és Év végi Wrapped',
+                  onTap: () => _openWrappedAndMonthlyRecapSheet(context),
+                ),
               ],
             ),
             buildCategoryGroup(
@@ -6615,6 +6615,197 @@ class _MoreScreenState extends State<MoreScreen>
           ];
         }(),
       ],
+    );
+  }
+
+  Future<void> _openWrappedAndMonthlyRecapSheet(BuildContext ctx) async {
+    HapticFeedback.selectionClick();
+    final activePrefs = _livePrefs(ctx);
+    final uwuOn = activePrefs.uwuModeEnabled;
+    final prevMonth = TintaWrappedService.previousCalendarMonthWindow(
+      DateTime.now(),
+    );
+
+    void launchPeriod(TintaWrappedPeriod period) {
+      final acctKey = TokenStorageService.accountKeyForSession(widget.session);
+      final completedHwIds = AppProvidersScope.maybeOf(ctx)
+              ?.settings
+              .completedHomeworkIds ??
+          const <String>{};
+      final stats = TintaWrappedService.computeStats(
+        period: period,
+        data: widget.dashboardData,
+        prefs: activePrefs,
+        accountKey: acctKey,
+        allowFallbackMockIfEmpty: activePrefs.demoModeEnabled ||
+            (period == TintaWrappedPeriod.monthly &&
+                activePrefs.devMonthlyRecapSimulated),
+        completedHomeworkIds: completedHwIds,
+      );
+      Navigator.of(ctx).push(
+        MaterialPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (_) => TintaWrappedScreen(
+            stats: stats,
+            prefs: activePrefs,
+          ),
+        ),
+      );
+    }
+
+    await showFloatingGlassSheet<void>(
+      context: ctx,
+      prefs: activePrefs,
+      builder: (sheetCtx) {
+        final theme = Theme.of(sheetCtx);
+        final scheme = theme.colorScheme;
+        final isDark = theme.brightness == Brightness.dark;
+        final options = <({
+          TintaWrappedPeriod period,
+          IconData icon,
+          Color accent,
+          String title,
+          String subtitle,
+          Key key,
+        })>[
+          (
+            period: TintaWrappedPeriod.monthly,
+            icon: Icons.play_circle_filled_rounded,
+            accent: scheme.primary,
+            title: 'Havi Összefoglaló',
+            subtitle: 'Előző hónap: ${prevMonth.displayLabel}',
+            key: const ValueKey<String>('settings-recap-monthly-btn'),
+          ),
+          (
+            period: TintaWrappedPeriod.semester,
+            icon: Icons.auto_awesome_rounded,
+            accent: const Color(0xFF10B981),
+            title: 'Félévi Tinta Napló Wrapped',
+            subtitle: 'Az első félév statisztikái és személyiségtípusod',
+            key: const ValueKey<String>('settings-recap-semester-btn'),
+          ),
+          (
+            period: TintaWrappedPeriod.endOfYear,
+            icon: Icons.celebration_rounded,
+            accent: const Color(0xFFA855F7),
+            title: 'Év végi Tinta Napló Wrapped',
+            subtitle: 'A teljes tanév legnagyobb pillanatai',
+            key: const ValueKey<String>('settings-recap-year-btn'),
+          ),
+        ];
+
+        return Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1.0,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: FrostedBottomSheetSurface(
+              key: const ValueKey<String>('settings-wrapped-recap-sheet'),
+              prefs: activePrefs,
+              showDragHandle: true,
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          uwuLabel(
+                            'Tinta Napló Wrapped & Havi visszatekintő',
+                            enabled: uwuOn,
+                          ),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 17.5,
+                          ),
+                        ),
+                      ),
+                      PopupTopCloseButton(
+                        onTap: () => Navigator.of(sheetCtx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  for (int i = 0; i < options.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 10),
+                    TactileBounce(
+                      key: options[i].key,
+                      pressedScale: 0.98,
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        launchPeriod(options[i].period);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: options[i].accent.withValues(
+                            alpha: isDark ? 0.14 : 0.08,
+                          ),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: options[i].accent.withValues(alpha: 0.36),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: options[i].accent.withValues(alpha: 0.20),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(
+                                options[i].icon,
+                                color: options[i].accent,
+                                size: 22,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    uwuLabel(options[i].title, enabled: uwuOn),
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    uwuLabel(
+                                      options[i].subtitle,
+                                      enabled: uwuOn,
+                                    ),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurface
+                                          .withValues(alpha: 0.70),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: scheme.onSurface.withValues(alpha: 0.55),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -6672,11 +6863,11 @@ class _MoreScreenState extends State<MoreScreen>
       _SettingsSearchEntry(
         icon: Icons.palette_rounded,
         title: isIOSPlatform
-            ? 'Alaptéma és Liquid Glass'
+            ? 'Alaptéma és színek'
             : 'Alaptéma, színek és OLED mód',
         category: 'Megjelenés és témák',
         description: isIOSPlatform
-            ? 'Rendszer, Sötét, Világos és natív Liquid Glass'
+            ? 'Rendszer, Sötét, Világos és kiemelő színek'
             : 'OLED Fekete, Sötét M3, Világos, Material You',
         keywords: isIOSPlatform
             ? const [
@@ -6684,8 +6875,7 @@ class _MoreScreenState extends State<MoreScreen>
                 'rendszer',
                 'sotet',
                 'vilagos',
-                'liquid',
-                'glass',
+                'szin',
               ]
             : const [
                 'tema',
@@ -6912,6 +7102,21 @@ class _MoreScreenState extends State<MoreScreen>
           'Órarend',
           _buildTimetableSettingsChildren,
         ),
+      ),
+      _SettingsSearchEntry(
+        icon: Icons.auto_awesome_rounded,
+        title: 'Tinta Napló Wrapped & Havi visszatekintő',
+        category: 'Iskola & Tanulmányok',
+        description: 'Havi összefoglaló, Félévi és Év végi Wrapped visszanézése',
+        keywords: const [
+          'wrapped',
+          'havi',
+          'osszefoglalo',
+          'visszatekinto',
+          'ev',
+          'felevi',
+        ],
+        onTap: () => _openWrappedAndMonthlyRecapSheet(context),
       ),
       _SettingsSearchEntry(
         icon: Icons.color_lens_rounded,
@@ -7729,18 +7934,9 @@ class _MoreScreenState extends State<MoreScreen>
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Row(
               children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: 0.13),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: scheme.primary.withValues(alpha: 0.24),
-                    ),
-                  ),
-                  child: Icon(icon, size: 19, color: scheme.primary),
+                SettingsSquircleIcon(
+                  icon: icon,
+                  accentColor: scheme.primary,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -7836,7 +8032,7 @@ class _MoreScreenState extends State<MoreScreen>
               child: FrostedBottomSheetSurface(
                 prefs: prefsNow,
                 showDragHandle: true,
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -8070,6 +8266,12 @@ class _MoreScreenState extends State<MoreScreen>
           TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
+            secondary: SettingsSquircleIcon(
+              icon: Icons.palette_outlined,
+              accentColor: prefs.useDynamicColor
+                  ? scheme.primary
+                  : scheme.onSurface.withValues(alpha: 0.62),
+            ),
             title: Text(
               uwuLabel(
                 'Material You (Rendszerszín követése)',
@@ -8099,7 +8301,7 @@ class _MoreScreenState extends State<MoreScreen>
                 uwuLabel(
                   includeDynamicToggle
                       ? 'Egyedi Material 3 alapszín:'
-                      : 'Kiemelő és Liquid Glass árnyalat:',
+                      : 'Kiemelő szín:',
                   enabled: prefs.uwuModeEnabled,
                 ),
                 style: theme.textTheme.labelMedium?.copyWith(
@@ -8123,7 +8325,7 @@ class _MoreScreenState extends State<MoreScreen>
         ),
         const SizedBox(height: 10),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
           child: Wrap(
             spacing: 10,
             runSpacing: 10,
@@ -8229,19 +8431,9 @@ class _MoreScreenState extends State<MoreScreen>
                   'A képernyőkön belüli alfülek közötti váltás csúsztatással.',
               selected: prefs.horizontalSwipeTarget ==
                   HorizontalSwipeTarget.subTabs,
-              leading: Container(
-                width: 36,
-                height: 36,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: scheme.primary.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Icon(
-                  Icons.tab_rounded,
-                  size: 18,
-                  color: scheme.primary,
-                ),
+              leading: SettingsSquircleIcon(
+                icon: Icons.tab_rounded,
+                accentColor: scheme.primary,
               ),
             ),
             (
@@ -8251,19 +8443,9 @@ class _MoreScreenState extends State<MoreScreen>
                   'A főoldal, órarend, jegyek és egyéb nézetek váltása húzással.',
               selected: prefs.horizontalSwipeTarget ==
                   HorizontalSwipeTarget.mainTabs,
-              leading: Container(
-                width: 36,
-                height: 36,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: scheme.primary.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Icon(
-                  Icons.view_carousel_rounded,
-                  size: 18,
-                  color: scheme.primary,
-                ),
+              leading: SettingsSquircleIcon(
+                icon: Icons.view_carousel_rounded,
+                accentColor: scheme.primary,
               ),
             ),
           ],
@@ -8311,19 +8493,9 @@ class _MoreScreenState extends State<MoreScreen>
                 label: mode.label,
                 description: descForCloseMode(mode),
                 selected: prefs.modalCloseMode == mode,
-                leading: Container(
-                  width: 36,
-                  height: 36,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Icon(
-                    iconForCloseMode(mode),
-                    size: 18,
-                    color: scheme.primary,
-                  ),
+                leading: SettingsSquircleIcon(
+                  icon: iconForCloseMode(mode),
+                  accentColor: scheme.primary,
                 ),
               ),
           ],
@@ -8340,6 +8512,12 @@ class _MoreScreenState extends State<MoreScreen>
           key: const ValueKey<String>('appearance-liquid-glass-switch'),
           dense: true,
           contentPadding: EdgeInsets.zero,
+          secondary: SettingsSquircleIcon(
+            icon: Icons.auto_fix_high_rounded,
+            accentColor: prefs.liquidGlassEnabled
+                ? scheme.primary
+                : scheme.onSurface.withValues(alpha: 0.62),
+          ),
           title: Text(
             uwuLabel('Liquid Glass', enabled: prefs.uwuModeEnabled),
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
@@ -8368,9 +8546,9 @@ class _MoreScreenState extends State<MoreScreen>
             ),
             dense: true,
             contentPadding: EdgeInsets.zero,
-            secondary: Icon(
-              Icons.bubble_chart_rounded,
-              color: prefs.liquidGlassBubblePhysicsEnabled
+            secondary: SettingsSquircleIcon(
+              icon: Icons.bubble_chart_rounded,
+              accentColor: prefs.liquidGlassBubblePhysicsEnabled
                   ? scheme.primary
                   : scheme.onSurface.withValues(alpha: 0.62),
             ),
@@ -8517,20 +8695,9 @@ class _MoreScreenState extends State<MoreScreen>
                                 label: '${mode.label} (${mode.subtitle})',
                                 description: mode.description,
                                 selected: prefs.liquidGlassMode == mode,
-                                leading: Container(
-                                  width: 36,
-                                  height: 36,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color:
-                                        scheme.primary.withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(11),
-                                  ),
-                                  child: Icon(
-                                    iconForLiquidGlassMode(mode),
-                                    size: 18,
-                                    color: scheme.primary,
-                                  ),
+                                leading: SettingsSquircleIcon(
+                                  icon: iconForLiquidGlassMode(mode),
+                                  accentColor: scheme.primary,
                                 ),
                               ),
                           ],
@@ -8810,9 +8977,9 @@ class _MoreScreenState extends State<MoreScreen>
               key: const ValueKey<String>('appearance-christmas-mode-switch'),
               dense: true,
               contentPadding: EdgeInsets.zero,
-              secondary: Icon(
-                Icons.ac_unit_rounded,
-                color: activePrefs.christmasModeEnabled
+              secondary: SettingsSquircleIcon(
+                icon: Icons.ac_unit_rounded,
+                accentColor: activePrefs.christmasModeEnabled
                     ? OledTheme.christmasRedDark
                     : scheme.primary,
               ),
@@ -8846,9 +9013,9 @@ class _MoreScreenState extends State<MoreScreen>
                 ),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                secondary: Icon(
-                  Icons.cleaning_services_rounded,
-                  color: scheme.primary,
+                secondary: SettingsSquircleIcon(
+                  icon: Icons.cleaning_services_rounded,
+                  accentColor: scheme.primary,
                 ),
                 title: Text(
                   uwuLabel(
@@ -8879,12 +9046,6 @@ class _MoreScreenState extends State<MoreScreen>
         ),
         const _StandaloneSettingsChild(child: SizedBox(height: 16)),
         buildSectionGroup(
-          icon: Icons.blur_on_rounded,
-          title: 'Liquid Glass & Háttér',
-          cardChildren: buildLiquidGlassSectionChildren(activePrefs),
-        ),
-        const _StandaloneSettingsChild(child: SizedBox(height: 16)),
-        buildSectionGroup(
           icon: Icons.view_quilt_rounded,
           title: 'Kezelés & Felület',
           cardChildren: [
@@ -8912,9 +9073,9 @@ class _MoreScreenState extends State<MoreScreen>
             TintaSwitchListTile(
               key: const ValueKey<String>('appearance-fun-greetings-switch'),
               contentPadding: EdgeInsets.zero,
-              secondary: Icon(
-                Icons.sentiment_very_satisfied_rounded,
-                color: scheme.primary,
+              secondary: SettingsSquircleIcon(
+                icon: Icons.sentiment_very_satisfied_rounded,
+                accentColor: scheme.primary,
               ),
               title: Text(
                 uwuLabel(
@@ -8959,19 +9120,9 @@ class _MoreScreenState extends State<MoreScreen>
                       label: mode.label,
                       description: mode.description,
                       selected: activePrefs.greetingSubtitleMode == mode,
-                      leading: Container(
-                        width: 36,
-                        height: 36,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: scheme.primary.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(11),
-                        ),
-                        child: Icon(
-                          iconForGreetingSubtitle(mode),
-                          size: 18,
-                          color: scheme.primary,
-                        ),
+                      leading: SettingsSquircleIcon(
+                        icon: iconForGreetingSubtitle(mode),
+                        accentColor: scheme.primary,
                       ),
                     ),
                 ],
@@ -9035,6 +9186,26 @@ class _MoreScreenState extends State<MoreScreen>
                 const SizedBox(width: 10),
                 Expanded(
                   child: buildIconOptionCard(
+                    presetKey: 'classic',
+                    assetPath: AppIconPresetInfo.classicIconAsset,
+                    title: uwuLabel(
+                      'Klasszikus',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    subtitle: uwuLabel(
+                      'Korábbi ikon',
+                      enabled: activePrefs.uwuModeEnabled,
+                    ),
+                    selected: isClassicIcon,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: buildIconOptionCard(
                     presetKey: 'icon_christmas_cookies_oled',
                     assetPath: AppIconPresetInfo.christmasCookiesOledIconAsset,
                     title: uwuLabel(
@@ -9048,11 +9219,7 @@ class _MoreScreenState extends State<MoreScreen>
                     selected: isChristmasCookiesOledIcon,
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
+                const SizedBox(width: 10),
                 Expanded(
                   child: buildIconOptionCard(
                     presetKey: 'icon_christmas_cookies_red',
@@ -9068,8 +9235,6 @@ class _MoreScreenState extends State<MoreScreen>
                     selected: isChristmasCookiesRedIcon,
                   ),
                 ),
-                const SizedBox(width: 10),
-                const Expanded(child: SizedBox.shrink()),
               ],
             ),
             const SizedBox(height: 10),
@@ -9080,7 +9245,10 @@ class _MoreScreenState extends State<MoreScreen>
             const SizedBox(height: 4),
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.color_lens_outlined, color: scheme.primary),
+              leading: SettingsSquircleIcon(
+                icon: Icons.color_lens_outlined,
+                accentColor: scheme.primary,
+              ),
               title: Text(
                 uwuLabel(
                   'Érdemjegyek színpalettája',
@@ -9196,9 +9364,9 @@ class _MoreScreenState extends State<MoreScreen>
             key: const ValueKey<String>('appearance-christmas-mode-switch'),
             dense: true,
             contentPadding: EdgeInsets.zero,
-            secondary: Icon(
-              Icons.ac_unit_rounded,
-              color: activePrefs.christmasModeEnabled
+            secondary: SettingsSquircleIcon(
+              icon: Icons.ac_unit_rounded,
+              accentColor: activePrefs.christmasModeEnabled
                   ? OledTheme.christmasRedDark
                   : scheme.primary,
             ),
@@ -9239,9 +9407,9 @@ class _MoreScreenState extends State<MoreScreen>
               ),
               dense: true,
               contentPadding: EdgeInsets.zero,
-              secondary: Icon(
-                Icons.cleaning_services_rounded,
-                color: scheme.primary,
+              secondary: SettingsSquircleIcon(
+                icon: Icons.cleaning_services_rounded,
+                accentColor: scheme.primary,
               ),
               title: Text(
                 uwuLabel(
@@ -9297,9 +9465,9 @@ class _MoreScreenState extends State<MoreScreen>
             key: const ValueKey<String>('appearance-minimalist-mode-switch'),
             dense: true,
             contentPadding: EdgeInsets.zero,
-            secondary: Icon(
-              Icons.compress_rounded,
-              color: scheme.primary,
+            secondary: SettingsSquircleIcon(
+              icon: Icons.compress_rounded,
+              accentColor: scheme.primary,
             ),
             title: Text(
               uwuLabel(
@@ -9360,9 +9528,9 @@ class _MoreScreenState extends State<MoreScreen>
           TintaSwitchListTile(
             key: const ValueKey<String>('appearance-fun-greetings-switch'),
             contentPadding: EdgeInsets.zero,
-            secondary: Icon(
-              Icons.sentiment_very_satisfied_rounded,
-              color: scheme.primary,
+            secondary: SettingsSquircleIcon(
+              icon: Icons.sentiment_very_satisfied_rounded,
+              accentColor: scheme.primary,
             ),
             title: Text(
               uwuLabel(
@@ -9405,19 +9573,9 @@ class _MoreScreenState extends State<MoreScreen>
                     label: mode.label,
                     description: mode.description,
                     selected: activePrefs.greetingSubtitleMode == mode,
-                    leading: Container(
-                      width: 36,
-                      height: 36,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                      child: Icon(
-                        iconForGreetingSubtitle(mode),
-                        size: 18,
-                        color: scheme.primary,
-                      ),
+                    leading: SettingsSquircleIcon(
+                      icon: iconForGreetingSubtitle(mode),
+                      accentColor: scheme.primary,
                     ),
                   ),
               ],
@@ -9557,7 +9715,10 @@ class _MoreScreenState extends State<MoreScreen>
           const SizedBox(height: 4),
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.color_lens_outlined, color: scheme.primary),
+            leading: SettingsSquircleIcon(
+              icon: Icons.color_lens_outlined,
+              accentColor: scheme.primary,
+            ),
             title: Text(
               uwuLabel(
                 'Érdemjegyek színpalettája',
@@ -9707,9 +9868,14 @@ class _MoreScreenState extends State<MoreScreen>
 
   List<Widget> _buildTimetableSettingsChildren(BuildContext subCtx) {
     final activePrefs = _livePrefs(subCtx);
+    final primary = Theme.of(subCtx).colorScheme.primary;
     return [
       TintaSwitchListTile(
         contentPadding: EdgeInsets.zero,
+        secondary: SettingsSquircleIcon(
+          icon: Icons.event_busy_rounded,
+          accentColor: primary,
+        ),
         title: Text(
           uwuLabel(
             'Elmaradó órák elrejtése',
@@ -9724,6 +9890,10 @@ class _MoreScreenState extends State<MoreScreen>
       ),
       TintaSwitchListTile(
         contentPadding: EdgeInsets.zero,
+        secondary: SettingsSquircleIcon(
+          icon: Icons.hourglass_empty_rounded,
+          accentColor: primary,
+        ),
         title: Text(
           uwuLabel(
             'Lyukas / szabad órák elrejtése',
@@ -9738,6 +9908,10 @@ class _MoreScreenState extends State<MoreScreen>
       ),
       TintaSwitchListTile(
         contentPadding: EdgeInsets.zero,
+        secondary: SettingsSquircleIcon(
+          icon: Icons.weekend_outlined,
+          accentColor: primary,
+        ),
         title: Text(
           uwuLabel(
             'Hétvége mutatása az órarendben',
@@ -9752,6 +9926,10 @@ class _MoreScreenState extends State<MoreScreen>
       ),
       TintaSwitchListTile(
         contentPadding: EdgeInsets.zero,
+        secondary: SettingsSquircleIcon(
+          icon: Icons.assignment_outlined,
+          accentColor: primary,
+        ),
         title: Text(
           uwuLabel(
             'Számonkérések mutatása az órarenden',
@@ -9766,6 +9944,10 @@ class _MoreScreenState extends State<MoreScreen>
       ),
       TintaSwitchListTile(
         contentPadding: EdgeInsets.zero,
+        secondary: SettingsSquircleIcon(
+          icon: Icons.book_outlined,
+          accentColor: primary,
+        ),
         title: Text(
           uwuLabel(
             'Házik mutatása az órarenden',
@@ -9789,6 +9971,10 @@ class _MoreScreenState extends State<MoreScreen>
       TintaSwitchListTile(
         key: const ValueKey<String>('settings-scholarship-calculator-switch'),
         contentPadding: EdgeInsets.zero,
+        secondary: SettingsSquircleIcon(
+          icon: Icons.workspace_premium_rounded,
+          accentColor: scheme.primary,
+        ),
         title: Text(
           uwuLabel(
             'Ösztöndíj kalkulátor megjelenítése',
@@ -10429,6 +10615,10 @@ class _MoreScreenState extends State<MoreScreen>
           TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
+            secondary: SettingsSquircleIcon(
+              icon: Icons.directions_railway_filled_rounded,
+              accentColor: scheme.primary,
+            ),
             title: Text(
               uwuLabel(
                 'MenetrendGO kártya megjelenítése a főoldalon',
@@ -10559,7 +10749,10 @@ class _MoreScreenState extends State<MoreScreen>
           TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            secondary: const Icon(Icons.train_rounded, size: 20),
+            secondary: SettingsSquircleIcon(
+              icon: Icons.train_rounded,
+              accentColor: scheme.primary,
+            ),
             title: Text(
               uwuLabel('Vonat', enabled: activePrefs.uwuModeEnabled),
               style:
@@ -10573,7 +10766,10 @@ class _MoreScreenState extends State<MoreScreen>
           TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            secondary: const Icon(Icons.directions_bus_filled_rounded, size: 20),
+            secondary: SettingsSquircleIcon(
+              icon: Icons.directions_bus_filled_rounded,
+              accentColor: scheme.primary,
+            ),
             title: Text(
               uwuLabel(
                 'Helyközi / távolsági busz',
@@ -10590,7 +10786,10 @@ class _MoreScreenState extends State<MoreScreen>
           TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            secondary: const Icon(Icons.directions_bus_rounded, size: 20),
+            secondary: SettingsSquircleIcon(
+              icon: Icons.directions_bus_rounded,
+              accentColor: scheme.primary,
+            ),
             title: Text(
               uwuLabel('Helyi járat', enabled: activePrefs.uwuModeEnabled),
               style:
@@ -10604,7 +10803,10 @@ class _MoreScreenState extends State<MoreScreen>
           TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            secondary: const Icon(Icons.tram_rounded, size: 20),
+            secondary: SettingsSquircleIcon(
+              icon: Icons.tram_rounded,
+              accentColor: scheme.primary,
+            ),
             title: Text(
               uwuLabel(
                 'Villamos / HÉV / Metró',
@@ -10693,6 +10895,10 @@ class _MoreScreenState extends State<MoreScreen>
           TintaSwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
+            secondary: SettingsSquircleIcon(
+              icon: Icons.notifications_active_rounded,
+              accentColor: scheme.primary,
+            ),
             title: Text(
               uwuLabel(
                 'Indulási & késés riasztások',
@@ -12896,9 +13102,11 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
 
       return AdaptiveBackgroundScaffold(
         prefs: activePrefs,
+        showTopEdgeFade: false,
         appBar: buildAdaptiveTransparentAppBar(
           context,
           title: uwu('Összes hiányzás és késés'),
+          frostedBackdrop: false,
         ),
         body: Builder(
           builder: (bodyContext) {
@@ -12908,12 +13116,32 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
             final effectivePrefs = activePrefs;
           final liquidGlass = resolveLiquidGlassEnabled(effectivePrefs);
           final topPad = adaptiveAppBarTopPadding(bodyContext, extra: 4);
-          final borderColor = scheme.outlineVariant.withValues(
-            alpha: isDark ? 0.28 : 0.42,
-          );
+          final borderColor = isDark
+              ? const Color(0xFF222825)
+              : scheme.outlineVariant.withValues(alpha: 0.42);
 
           final Widget headerBackdrop;
-          if (liquidGlass) {
+          if (isIOSPlatform) {
+            headerBackdrop = Positioned.fill(
+              child: RepaintBoundary(
+                child: ClipRect(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xCC0D100F)
+                            : const Color(0xCCF5F7FA),
+                        border: Border(
+                          bottom: BorderSide(color: borderColor, width: 1.0),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          } else if (liquidGlass) {
             final tintColor = (isDark
                     ? scheme.surfaceContainerHigh
                     : theme.scaffoldBackgroundColor)
@@ -12921,35 +13149,16 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
             headerBackdrop = Positioned.fill(
               child: RepaintBoundary(
                 child: ClipRect(
-                  child: NativeIosLiquidGlassSurface.shouldUseNativeView
-                      ? Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            NativeIosLiquidGlassSurface(
-                              borderRadius: BorderRadius.zero,
-                              tintColor: scheme.primary,
-                              tintOpacity: 0.12,
-                              isDark: isDark,
-                            ),
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                border: Border(
-                                  bottom: BorderSide(color: borderColor, width: 0.7),
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                      : DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? const Color(0xFF111413).withValues(alpha: 0.94)
-                                : tintColor.withValues(alpha: 0.94),
-                            border: Border(
-                              bottom: BorderSide(color: borderColor, width: 0.7),
-                            ),
-                          ),
-                        ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF111413).withValues(alpha: 0.94)
+                          : tintColor.withValues(alpha: 0.94),
+                      border: Border(
+                        bottom: BorderSide(color: borderColor, width: 0.7),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             );
@@ -14774,9 +14983,11 @@ class _CalendarSyncSettingsSectionState
         TintaSwitchListTile(
           key: const ValueKey<String>('calendar-sync-main-switch'),
           contentPadding: EdgeInsets.zero,
-          secondary: Icon(
-            Icons.event_available_rounded,
-            color: _settings.enabled ? scheme.primary : null,
+          secondary: SettingsSquircleIcon(
+            icon: Icons.event_available_rounded,
+            accentColor: _settings.enabled
+                ? scheme.primary
+                : scheme.onSurface.withValues(alpha: 0.55),
           ),
           title: Text(
             uwuLabel(
@@ -14946,9 +15157,11 @@ class _CalendarSyncSettingsSectionState
           TintaSwitchListTile(
             key: const ValueKey<String>('calendar-sync-timetable-switch'),
             contentPadding: EdgeInsets.zero,
-            secondary: Icon(
-              Icons.calendar_view_day_rounded,
-              color: _settings.syncTimetable ? scheme.primary : null,
+            secondary: SettingsSquircleIcon(
+              icon: Icons.calendar_view_day_rounded,
+              accentColor: _settings.syncTimetable
+                  ? scheme.primary
+                  : scheme.onSurface.withValues(alpha: 0.55),
             ),
             title: Text(
               uwuLabel(
@@ -15419,7 +15632,6 @@ class _AppearanceLiveActivitySectionState
     final scheme = theme.colorScheme;
     final uwuOn = widget.prefs.uwuModeEnabled;
     final enabled = widget.prefs.liveActivityEnabled;
-    final isDark = theme.brightness == Brightness.dark;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -15428,9 +15640,9 @@ class _AppearanceLiveActivitySectionState
           key: const ValueKey<String>('appearance-live-activity-switch'),
           dense: true,
           contentPadding: EdgeInsets.zero,
-          secondary: Icon(
-            Icons.bolt_rounded,
-            color: enabled
+          secondary: SettingsSquircleIcon(
+            icon: Icons.bolt_rounded,
+            accentColor: enabled
                 ? scheme.primary
                 : scheme.onSurface.withValues(alpha: 0.62),
           ),
@@ -15452,105 +15664,6 @@ class _AppearanceLiveActivitySectionState
           ),
           value: enabled,
           onChanged: _toggling ? null : _toggleLiveActivity,
-        ),
-        const SizedBox(height: 8),
-        // Live compact preview capsule illustrating the clean Now Bar / Live Activity layout
-        AnimatedOpacity(
-          duration: const Duration(milliseconds: 200),
-          opacity: enabled ? 1.0 : 0.52,
-          child: Container(
-            key: const ValueKey<String>('appearance-live-activity-preview'),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? scheme.surfaceContainerHigh.withValues(alpha: 0.85)
-                  : scheme.surfaceContainerHighest.withValues(alpha: 0.72),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: enabled
-                    ? scheme.primary.withValues(alpha: 0.40)
-                    : theme.dividerColor.withValues(alpha: 0.45),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 26,
-                      height: 26,
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withValues(alpha: 0.18),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(
-                        Icons.edit_rounded,
-                        size: 15,
-                        color: scheme.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            uwuLabel('3. Matematika', enabled: uwuOn),
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13,
-                            ),
-                          ),
-                          Text(
-                            uwuLabel(
-                              '214-es terem • 18p',
-                              enabled: uwuOn,
-                            ),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: scheme.onSurface.withValues(alpha: 0.70),
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '18p',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: OledTheme.semanticForeground(
-                            scheme.primary,
-                            theme.brightness,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 9),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: LinearProgressIndicator(
-                    value: 0.62,
-                    minHeight: 4.5,
-                    backgroundColor: scheme.onSurface.withValues(alpha: 0.12),
-                    valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ),
         if (isAndroidPlatform && enabled && !_canPromote) ...[
           const SizedBox(height: 10),

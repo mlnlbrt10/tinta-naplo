@@ -22,6 +22,16 @@
 		A1B2C3D42EC4000500112233 /* NativeIosGlassSegmentedBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC4000600112233 /* NativeIosGlassSegmentedBar.swift */; };
 		A1B2C3D42EC4000700112233 /* NativeIosGlassControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC4000800112233 /* NativeIosGlassControls.swift */; };
 		A1B2C3D42EC4000900112233 /* NativeGlassTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC4000A00112233 /* NativeGlassTabBar.swift */; };
+		A1B2C3D42EC5000100112233 /* icon_classic@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC5000200112233 /* icon_classic@2x.png */; };
+		A1B2C3D42EC5000300112233 /* icon_classic@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC5000400112233 /* icon_classic@3x.png */; };
+		A1B2C3D42EC5000500112233 /* icon_christmas_cookies_oled@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC5000600112233 /* icon_christmas_cookies_oled@2x.png */; };
+		A1B2C3D42EC5000700112233 /* icon_christmas_cookies_oled@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC5000800112233 /* icon_christmas_cookies_oled@3x.png */; };
+		A1B2C3D42EC5000900112233 /* icon_christmas_cookies_red@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC5000A00112233 /* icon_christmas_cookies_red@2x.png */; };
+		A1B2C3D42EC5000B00112233 /* icon_christmas_cookies_red@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC5000C00112233 /* icon_christmas_cookies_red@3x.png */; };
+		A1B2C3D42EC5002100112233 /* xmas_oled@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC5002200112233 /* xmas_oled@2x.png */; };
+		A1B2C3D42EC5002300112233 /* xmas_oled@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC5002400112233 /* xmas_oled@3x.png */; };
+		A1B2C3D42EC5002500112233 /* xmas_red@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC5002600112233 /* xmas_red@2x.png */; };
+		A1B2C3D42EC5002700112233 /* xmas_red@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42EC5002800112233 /* xmas_red@3x.png */; };
 		A42B3FD8A2A6CF80DF2DF5BE /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FD51ED2DB273D6CE9165D831 /* Pods_Runner.framework */; };
 /* End PBXBuildFile section */
 
@@ -77,6 +87,16 @@
 		A1B2C3D42EC4000600112233 /* NativeIosGlassSegmentedBar.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NativeIosGlassSegmentedBar.swift; sourceTree = "<group>"; };
 		A1B2C3D42EC4000800112233 /* NativeIosGlassControls.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NativeIosGlassControls.swift; sourceTree = "<group>"; };
 		A1B2C3D42EC4000A00112233 /* NativeGlassTabBar.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = NativeGlassTabBar.swift; sourceTree = "<group>"; };
+		A1B2C3D42EC5000200112233 /* icon_classic@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "icon_classic@2x.png"; sourceTree = "<group>"; };
+		A1B2C3D42EC5000400112233 /* icon_classic@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "icon_classic@3x.png"; sourceTree = "<group>"; };
+		A1B2C3D42EC5000600112233 /* icon_christmas_cookies_oled@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "icon_christmas_cookies_oled@2x.png"; sourceTree = "<group>"; };
+		A1B2C3D42EC5000800112233 /* icon_christmas_cookies_oled@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "icon_christmas_cookies_oled@3x.png"; sourceTree = "<group>"; };
+		A1B2C3D42EC5000A00112233 /* icon_christmas_cookies_red@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "icon_christmas_cookies_red@2x.png"; sourceTree = "<group>"; };
+		A1B2C3D42EC5000C00112233 /* icon_christmas_cookies_red@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "icon_christmas_cookies_red@3x.png"; sourceTree = "<group>"; };
+		A1B2C3D42EC5002200112233 /* xmas_oled@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "xmas_oled@2x.png"; sourceTree = "<group>"; };
+		A1B2C3D42EC5002400112233 /* xmas_oled@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "xmas_oled@3x.png"; sourceTree = "<group>"; };
+		A1B2C3D42EC5002600112233 /* xmas_red@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "xmas_red@2x.png"; sourceTree = "<group>"; };
+		A1B2C3D42EC5002800112233 /* xmas_red@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "xmas_red@3x.png"; sourceTree = "<group>"; };
 		D15F7DAF15CF2EFB1B45A536 /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
 		FD51ED2DB273D6CE9165D831 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -157,6 +177,7 @@
 			children = (
 				97C146FA1CF9000F007C117D /* Main.storyboard */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
+				A1B2C3D42EC5000D00112233 /* AlternateIcons */,
 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
 				97C147021CF9000F007C117D /* Info.plist */,
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
@@ -171,6 +192,23 @@
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
+			sourceTree = "<group>";
+		};
+		A1B2C3D42EC5000D00112233 /* AlternateIcons */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D42EC5000200112233 /* icon_classic@2x.png */,
+				A1B2C3D42EC5000400112233 /* icon_classic@3x.png */,
+				A1B2C3D42EC5000600112233 /* icon_christmas_cookies_oled@2x.png */,
+				A1B2C3D42EC5000800112233 /* icon_christmas_cookies_oled@3x.png */,
+				A1B2C3D42EC5000A00112233 /* icon_christmas_cookies_red@2x.png */,
+				A1B2C3D42EC5000C00112233 /* icon_christmas_cookies_red@3x.png */,
+				A1B2C3D42EC5002200112233 /* xmas_oled@2x.png */,
+				A1B2C3D42EC5002400112233 /* xmas_oled@3x.png */,
+				A1B2C3D42EC5002600112233 /* xmas_red@2x.png */,
+				A1B2C3D42EC5002800112233 /* xmas_red@3x.png */,
+			);
+			path = AlternateIcons;
 			sourceTree = "<group>";
 		};
 		C7E76FBB3B8AB4EFA1F7DBC5 /* Pods */ = {
@@ -291,6 +329,16 @@
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+				A1B2C3D42EC5000100112233 /* icon_classic@2x.png in Resources */,
+				A1B2C3D42EC5000300112233 /* icon_classic@3x.png in Resources */,
+				A1B2C3D42EC5000500112233 /* icon_christmas_cookies_oled@2x.png in Resources */,
+				A1B2C3D42EC5000700112233 /* icon_christmas_cookies_oled@3x.png in Resources */,
+				A1B2C3D42EC5000900112233 /* icon_christmas_cookies_red@2x.png in Resources */,
+				A1B2C3D42EC5000B00112233 /* icon_christmas_cookies_red@3x.png in Resources */,
+				A1B2C3D42EC5002100112233 /* xmas_oled@2x.png in Resources */,
+				A1B2C3D42EC5002300112233 /* xmas_oled@3x.png in Resources */,
+				A1B2C3D42EC5002500112233 /* xmas_red@2x.png in Resources */,
+				A1B2C3D42EC5002700112233 /* xmas_red@3x.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

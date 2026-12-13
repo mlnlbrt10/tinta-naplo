@@ -270,10 +270,12 @@ import UserNotifications
       let rawName = (args?["iconName"] as? String ?? "default").trimmingCharacters(in: .whitespacesAndNewlines)
       let targetIconName: String?
       switch rawName {
-      case "icon_christmas_cookies_oled", "christmas_cookies_oled", "icon_christmas_oled", "christmas_oled":
-        targetIconName = "icon_christmas_cookies_oled"
-      case "icon_christmas_cookies_red", "christmas_cookies_red", "icon_christmas", "christmas":
-        targetIconName = "icon_christmas_cookies_red"
+      case "classic", "icon_classic", ".MainActivityClassic", "MainActivityClassic":
+        targetIconName = "icon_classic"
+      case "xmas_oled", "icon_christmas_cookies_oled", "christmas_cookies_oled", "icon_christmas_oled", "christmas_oled":
+        targetIconName = "xmas_oled"
+      case "xmas_red", "icon_christmas_cookies_red", "christmas_cookies_red", "icon_christmas", "christmas":
+        targetIconName = "xmas_red"
       default:
         targetIconName = nil
       }

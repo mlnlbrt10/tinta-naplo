@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../services/token_storage_service.dart';
+import '../utils/platform_support.dart';
 
 /// Tracks visible [SnowAccumulatingCard] surfaces inside a [ChristmasSnowOverlay]
 /// and drives dual-layer parallax snowfall, passive touch-repulsion wind,
@@ -1005,6 +1006,24 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final foregroundSnowLayer = Positioned.fill(
+      child: IgnorePointer(
+        child: RepaintBoundary(
+          child: CustomPaint(
+            key: const ValueKey<String>(
+              'christmas-snow-foreground-layer',
+            ),
+            painter: _ChristmasSnowfallPainter(
+              controller: _controller,
+              isDark: isDark,
+              layer: _SnowDepthLayer.foreground,
+            ),
+            size: Size.infinite,
+          ),
+        ),
+      ),
+    );
+
     return _SnowAccumulationScope(
       controller: _controller,
       child: Listener(
@@ -1035,45 +1054,68 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
           fit: StackFit.expand,
           children: [
             if (widget.backdrop != null) Positioned.fill(child: widget.backdrop!),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    key: const ValueKey<String>(
-                      'christmas-snow-background-layer',
+            if (isIOSPlatform)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        CustomPaint(
+                          key: const ValueKey<String>(
+                            'christmas-snow-background-layer',
+                          ),
+                          painter: _ChristmasSnowfallPainter(
+                            controller: _controller,
+                            isDark: isDark,
+                            layer: _SnowDepthLayer.background,
+                          ),
+                          size: Size.infinite,
+                        ),
+                        CustomPaint(
+                          key: const ValueKey<String>(
+                            'christmas-snow-foreground-layer',
+                          ),
+                          painter: _ChristmasSnowfallPainter(
+                            controller: _controller,
+                            isDark: isDark,
+                            layer: _SnowDepthLayer.foreground,
+                          ),
+                          size: Size.infinite,
+                        ),
+                      ],
                     ),
-                    painter: _ChristmasSnowfallPainter(
-                      controller: _controller,
-                      isDark: isDark,
-                      layer: _SnowDepthLayer.background,
-                    ),
-                    size: Size.infinite,
                   ),
                 ),
               ),
-            ),
+            if (!isIOSPlatform)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      key: const ValueKey<String>(
+                        'christmas-snow-background-layer',
+                      ),
+                      painter: _ChristmasSnowfallPainter(
+                        controller: _controller,
+                        isDark: isDark,
+                        layer: _SnowDepthLayer.background,
+                      ),
+                      size: Size.infinite,
+                    ),
+                  ),
+                ),
+              ),
+            // On iOS, keep ALL snowfall CustomPaint layers strictly BELOW
+            // widget.child (which contains native UiKitView glass bars) so
+            // Flutter never allocates per-frame FlutterOverlayView Metal
+            // compositing surfaces over native platform views.
             NotificationListener<ScrollNotification>(
               key: const ValueKey<String>('christmas-snow-scroll-listener'),
               onNotification: _handleScrollNotification,
               child: widget.child,
             ),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    key: const ValueKey<String>(
-                      'christmas-snow-foreground-layer',
-                    ),
-                    painter: _ChristmasSnowfallPainter(
-                      controller: _controller,
-                      isDark: isDark,
-                      layer: _SnowDepthLayer.foreground,
-                    ),
-                    size: Size.infinite,
-                  ),
-                ),
-              ),
-            ),
+            if (!isIOSPlatform) foregroundSnowLayer,
           ],
         ),
       ),

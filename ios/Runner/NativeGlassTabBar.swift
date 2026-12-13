@@ -1,200 +1,8 @@
 import Flutter
-import SwiftUI
 import UIKit
 
-private struct NativeGlassTabSpec: Identifiable, Equatable {
-  let id: Int
-  let title: String
-  let sfSymbol: String
-}
-
-private final class NativeGlassTabBarState: ObservableObject {
-  @Published var selectedIndex: Int = 0
-  @Published var accentColor: Color = .blue
-  @Published var isDark: Bool = true
-  @Published var hasAbsencesBadge: Bool = false
-  @Published var absencesBadgeColor: Color = .red
-  @Published var tabs: [NativeGlassTabSpec] = [
-    NativeGlassTabSpec(id: 0, title: "Főoldal", sfSymbol: "house.fill"),
-    NativeGlassTabSpec(id: 1, title: "Jegyek", sfSymbol: "star.fill"),
-    NativeGlassTabSpec(id: 2, title: "Órarend", sfSymbol: "calendar"),
-    NativeGlassTabSpec(id: 3, title: "Hiányzások", sfSymbol: "clock.fill"),
-  ]
-}
-
-private struct NativeGlassTabBarSwiftUIView: View {
-  @ObservedObject var state: NativeGlassTabBarState
-  let onTabSelected: (Int) -> Void
-
-  @Namespace private var selectionNamespace
-  @State private var dragIndex: Int?
-  @State private var barWidth: CGFloat = 1
-
-  private var activeIndex: Int {
-    let count = max(1, state.tabs.count)
-    return min(max(0, dragIndex ?? state.selectedIndex), count - 1)
-  }
-
-  var body: some View {
-    barContainer
-      .frame(maxWidth: .infinity)
-      .frame(height: 64)
-      .fixedSize(horizontal: false, vertical: true)
-      .background(
-        GeometryReader { geo in
-          Color.clear
-            .onAppear {
-              barWidth = max(1, geo.size.width)
-            }
-            .onChange(of: geo.size.width) { newWidth in
-              barWidth = max(1, newWidth)
-            }
-        }
-      )
-      .contentShape(Capsule())
-      .gesture(
-        DragGesture(minimumDistance: 0)
-          .onChanged { value in
-            let idx = tabIndex(forX: value.location.x)
-            if dragIndex != idx {
-              withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
-                dragIndex = idx
-              }
-              UISelectionFeedbackGenerator().selectionChanged()
-            }
-          }
-          .onEnded { value in
-            let idx = tabIndex(forX: value.location.x)
-            withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
-              dragIndex = nil
-              if state.selectedIndex != idx {
-                state.selectedIndex = idx
-              }
-            }
-            onTabSelected(idx)
-          }
-      )
-      .background(Color.clear)
-      .preferredColorScheme(state.isDark ? .dark : .light)
-  }
-
-  private func tabIndex(forX x: CGFloat) -> Int {
-    let count = max(1, state.tabs.count)
-    let slotWidth = max(1, barWidth / CGFloat(count))
-    return min(max(0, Int(x / slotWidth)), count - 1)
-  }
-
-  @ViewBuilder
-  private var barContainer: some View {
-    #if compiler(>=6.2)
-    if #available(iOS 26.0, *) {
-      GlassEffectContainer(spacing: 6) {
-        ZStack {
-          Capsule()
-            .fill(Color.clear)
-            .glassEffect(.regular.interactive(), in: .capsule)
-          tabStack(isLiquidGlass: true)
-            .padding(4)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 64)
-        .fixedSize(horizontal: false, vertical: true)
-      }
-      .frame(height: 64)
-      .fixedSize(horizontal: false, vertical: true)
-    } else {
-      fallbackBar
-    }
-    #else
-    fallbackBar
-    #endif
-  }
-
-  private var fallbackBar: some View {
-    tabStack(isLiquidGlass: false)
-      .padding(4)
-      .frame(maxWidth: .infinity)
-      .frame(height: 64)
-      .fixedSize(horizontal: false, vertical: true)
-      .background(.ultraThinMaterial, in: Capsule())
-      .overlay(
-        Capsule()
-          .strokeBorder(
-            Color.white.opacity(state.isDark ? 0.22 : 0.45),
-            lineWidth: 0.75
-          )
-      )
-  }
-
-  @ViewBuilder
-  private func tabStack(isLiquidGlass: Bool) -> some View {
-    HStack(spacing: 2) {
-      ForEach(state.tabs) { tab in
-        let isSelected = tab.id == activeIndex
-        VStack(spacing: 3) {
-          ZStack(alignment: .topTrailing) {
-            Image(systemName: tab.sfSymbol)
-              .font(.system(size: 19, weight: isSelected ? .semibold : .regular))
-              .symbolRenderingMode(.hierarchical)
-            if tab.id == 3 && state.hasAbsencesBadge {
-              Circle()
-                .fill(state.absencesBadgeColor)
-                .frame(width: 8, height: 8)
-                .overlay(
-                  Circle().stroke(
-                    state.isDark ? Color.black.opacity(0.85) : Color.white.opacity(0.92),
-                    lineWidth: 1.2
-                  )
-                )
-                .offset(x: 4, y: -2)
-            }
-          }
-          Text(tab.title)
-            .font(.system(size: 10, weight: isSelected ? .bold : .medium))
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
-        }
-        .foregroundStyle(
-          isSelected
-            ? state.accentColor
-            : (state.isDark ? Color.white.opacity(0.76) : Color.black.opacity(0.72))
-        )
-        .frame(maxWidth: .infinity)
-        .frame(height: 56)
-        .background {
-          if isSelected {
-            selectedIndicator(isLiquidGlass: isLiquidGlass)
-          }
-        }
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func selectedIndicator(isLiquidGlass: Bool) -> some View {
-    #if compiler(>=6.2)
-    if isLiquidGlass, #available(iOS 26.0, *) {
-      Color.clear
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .glassEffectID("selected_pill", in: selectionNamespace)
-        .matchedGeometryEffect(id: "selected_pill_geo", in: selectionNamespace)
-    } else {
-      fallbackIndicator
-    }
-    #else
-    fallbackIndicator
-    #endif
-  }
-
-  private var fallbackIndicator: some View {
-    Capsule()
-      .fill(Color.white.opacity(state.isDark ? 0.14 : 0.42))
-      .matchedGeometryEffect(id: "selected_pill_geo", in: selectionNamespace)
-  }
-}
-
-/// Native iOS SwiftUI Liquid Glass floating bottom tab bar factory registered
-/// under `"native_ios_glass_tab_bar"`.
+/// Native iOS UIKit `UITabBar` Liquid Glass floating bottom tab bar factory
+/// registered under `"native_ios_glass_tab_bar"`.
 final class NativeGlassTabBarFactory: NSObject, FlutterPlatformViewFactory {
   private let messenger: FlutterBinaryMessenger
 
@@ -221,11 +29,71 @@ final class NativeGlassTabBarFactory: NSObject, FlutterPlatformViewFactory {
   }
 }
 
-final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView {
-  private let containerView: UIView
-  private let state: NativeGlassTabBarState
-  private let hostingController: UIHostingController<NativeGlassTabBarSwiftUIView>
+private final class LegacyNativeTabBarContainerView: UIView {
+  let tabBar: UITabBar
+  var onWindowAttach: (() -> Void)?
+  private var didRefreshForCurrentWindow = false
+
+  init(frame: CGRect, tabBar: UITabBar) {
+    self.tabBar = tabBar
+    super.init(frame: frame)
+    backgroundColor = .clear
+    isOpaque = false
+    clipsToBounds = false
+    layer.backgroundColor = UIColor.clear.cgColor
+    layer.shadowOpacity = 0
+
+    tabBar.translatesAutoresizingMaskIntoConstraints = true
+    tabBar.backgroundColor = .clear
+    tabBar.isOpaque = false
+    tabBar.isTranslucent = true
+    tabBar.clipsToBounds = false
+    addSubview(tabBar)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil {
+      didRefreshForCurrentWindow = false
+      return
+    }
+    guard !didRefreshForCurrentWindow else { return }
+    didRefreshForCurrentWindow = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self, self.window != nil else { return }
+      self.onWindowAttach?()
+      self.setNeedsLayout()
+      self.layoutIfNeeded()
+    }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard bounds.width > 0, bounds.height > 0 else { return }
+    let fitted = tabBar.sizeThatFits(
+      CGSize(width: bounds.width, height: bounds.height)
+    )
+    let targetHeight = min(bounds.height, max(fitted.height, 49.0 + safeAreaInsets.bottom))
+    let y = max(0.0, bounds.height - targetHeight)
+    tabBar.frame = CGRect(x: 0.0, y: y, width: bounds.width, height: targetHeight)
+  }
+}
+
+final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView, UITabBarDelegate {
+  private let containerView: LegacyNativeTabBarContainerView
+  private let tabBar: UITabBar
   private let channel: FlutterMethodChannel
+
+  private var titles: [String] = ["Főoldal", "Jegyek", "Órarend", "Hiányzások"]
+  private var selectedIndex: Int = 0
+  private var accentColor: UIColor = .systemBlue
+  private var isDark: Bool = true
+  private var hasAbsencesBadge: Bool = false
+  private var absencesBadgeColor: UIColor = .systemRed
 
   init(
     frame: CGRect,
@@ -237,39 +105,21 @@ final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView {
       name: "native_ios_glass_tab_bar_\(viewId)",
       binaryMessenger: messenger
     )
-    let state = NativeGlassTabBarState()
+    let tabBar = UITabBar(frame: frame)
     self.channel = channel
-    self.state = state
-    self.containerView = UIView(frame: frame)
-    self.hostingController = UIHostingController(
-      rootView: NativeGlassTabBarSwiftUIView(
-        state: state,
-        onTabSelected: { idx in
-          channel.invokeMethod("onTabSelected", arguments: idx)
-        }
-      )
-    )
+    self.tabBar = tabBar
+    self.containerView = LegacyNativeTabBarContainerView(frame: frame, tabBar: tabBar)
     super.init()
 
-    containerView.backgroundColor = .clear
-    containerView.isOpaque = false
-    containerView.clipsToBounds = false
+    tabBar.delegate = self
+    tabBar.barTintColor = nil
+    tabBar.backgroundImage = nil
+    tabBar.shadowImage = nil
+    tabBar.isTranslucent = true
 
-    hostingController.view.backgroundColor = .clear
-    hostingController.view.isOpaque = false
-    hostingController.view.clipsToBounds = false
-    if #available(iOS 16.4, *) {
-      hostingController.safeAreaRegions = []
+    containerView.onWindowAttach = { [weak self] in
+      self?.refreshAppearanceAndSelection()
     }
-    hostingController.view.translatesAutoresizingMaskIntoConstraints = false
-
-    containerView.addSubview(hostingController.view)
-    NSLayoutConstraint.activate([
-      hostingController.view.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-      hostingController.view.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-      hostingController.view.centerYAnchor.constraint(equalTo: containerView.centerYAnchor),
-      hostingController.view.heightAnchor.constraint(equalToConstant: 64),
-    ])
 
     applyParams(args as? [String: Any], animated: false)
 
@@ -278,14 +128,11 @@ final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView {
       case "setSelectedIndex":
         if let idx = call.arguments as? NSNumber {
           self?.applySelectedIndex(idx.intValue)
-          result(nil)
         } else if let params = call.arguments as? [String: Any],
                   let idx = params["selectedIndex"] as? NSNumber {
           self?.applySelectedIndex(idx.intValue)
-          result(nil)
-        } else {
-          result(nil)
         }
+        result(nil)
       case "update":
         self?.applyParams(call.arguments as? [String: Any], animated: true)
         result(nil)
@@ -299,15 +146,18 @@ final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView {
     return containerView
   }
 
+  func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+    selectedIndex = item.tag
+    UISelectionFeedbackGenerator().selectionChanged()
+    channel.invokeMethod("onTabSelected", arguments: item.tag)
+  }
+
   private func applySelectedIndex(_ index: Int) {
     let apply = { [weak self] in
       guard let self = self else { return }
-      let clamped = min(max(0, index), max(0, self.state.tabs.count - 1))
-      if self.state.selectedIndex != clamped {
-        withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
-          self.state.selectedIndex = clamped
-        }
-      }
+      let clamped = min(max(0, index), max(0, self.titles.count - 1))
+      self.selectedIndex = clamped
+      self.refreshAppearanceAndSelection()
     }
     if Thread.isMainThread {
       apply()
@@ -317,43 +167,42 @@ final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView {
   }
 
   private func applyParams(_ params: [String: Any]?, animated: Bool) {
-    guard let params = params else { return }
+    guard let params = params else {
+      rebuildItems(animated: false)
+      refreshAppearanceAndSelection()
+      return
+    }
     let apply = { [weak self] in
       guard let self = self else { return }
-      if let titles = params["titles"] as? [String], titles.count == 4 {
-        let symbols = ["house.fill", "star.fill", "calendar", "clock.fill"]
-        let nextTabs = (0..<4).map { idx in
-          NativeGlassTabSpec(id: idx, title: titles[idx], sfSymbol: symbols[idx])
-        }
-        if self.state.tabs != nextTabs {
-          self.state.tabs = nextTabs
-        }
+      var needsRebuild = self.tabBar.items?.isEmpty ?? true
+
+      if let nextTitles = params["titles"] as? [String], !nextTitles.isEmpty, self.titles != nextTitles {
+        self.titles = nextTitles
+        needsRebuild = true
       }
       if let sel = params["selectedIndex"] as? NSNumber {
-        let clamped = min(max(0, sel.intValue), max(0, self.state.tabs.count - 1))
-        if self.state.selectedIndex != clamped {
-          if animated {
-            withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
-              self.state.selectedIndex = clamped
-            }
-          } else {
-            self.state.selectedIndex = clamped
-          }
-        }
+        let clamped = min(max(0, sel.intValue), max(0, self.titles.count - 1))
+        self.selectedIndex = clamped
       }
       if let accent = params["accentColor"] as? NSNumber {
-        self.state.accentColor = Color(tintaArgb: accent.intValue)
+        self.accentColor = UIColor(tintaArgb: accent.intValue)
       }
       if let dark = params["isDark"] as? Bool {
-        self.state.isDark = dark
-        self.containerView.overrideUserInterfaceStyle = dark ? .dark : .light
+        self.isDark = dark
       }
-      if let hasBadge = params["hasAbsencesBadge"] as? Bool {
-        self.state.hasAbsencesBadge = hasBadge
+      if let hasBadge = params["hasAbsencesBadge"] as? Bool, self.hasAbsencesBadge != hasBadge {
+        self.hasAbsencesBadge = hasBadge
+        needsRebuild = true
       }
       if let badgeColor = params["absencesBadgeColor"] as? NSNumber {
-        self.state.absencesBadgeColor = Color(tintaArgb: badgeColor.intValue)
+        self.absencesBadgeColor = UIColor(tintaArgb: badgeColor.intValue)
+        needsRebuild = true
       }
+
+      if needsRebuild {
+        self.rebuildItems(animated: animated && !(self.tabBar.items?.isEmpty ?? true))
+      }
+      self.refreshAppearanceAndSelection()
     }
     if Thread.isMainThread {
       apply()
@@ -362,7 +211,48 @@ final class NativeGlassTabBarPlatformView: NSObject, FlutterPlatformView {
     }
   }
 
+  private func rebuildItems(animated: Bool) {
+    let symbols = ["house.fill", "star.fill", "calendar", "clock.fill", "envelope.fill"]
+    let config = UIImage.SymbolConfiguration(pointSize: 18.0, weight: .semibold)
+    let items: [UITabBarItem] = titles.enumerated().map { idx, title in
+      let symbol = idx < symbols.count ? symbols[idx] : "circle.fill"
+      let img = UIImage(systemName: symbol, withConfiguration: config)
+      let item = UITabBarItem(title: title, image: img, selectedImage: img)
+      item.tag = idx
+      if idx == 3 && hasAbsencesBadge {
+        item.badgeValue = ""
+        item.badgeColor = absencesBadgeColor
+        item.setBadgeTextAttributes(
+          [.font: UIFont.systemFont(ofSize: 8.0, weight: .bold)],
+          for: .normal
+        )
+      }
+      return item
+    }
+    tabBar.setItems(items, animated: animated)
+  }
+
+  private func refreshAppearanceAndSelection() {
+    let style: UIUserInterfaceStyle = isDark ? .dark : .light
+    containerView.overrideUserInterfaceStyle = style
+    tabBar.overrideUserInterfaceStyle = style
+    tabBar.tintColor = accentColor
+    tabBar.unselectedItemTintColor = isDark
+      ? UIColor.white.withAlphaComponent(0.68)
+      : UIColor.black.withAlphaComponent(0.58)
+
+    if let items = tabBar.items, !items.isEmpty {
+      let clamped = min(max(0, selectedIndex), items.count - 1)
+      let target = items[clamped]
+      if tabBar.selectedItem !== target {
+        tabBar.selectedItem = target
+      }
+    }
+    containerView.setNeedsLayout()
+  }
+
   deinit {
+    tabBar.delegate = nil
     channel.setMethodCallHandler(nil)
   }
 }

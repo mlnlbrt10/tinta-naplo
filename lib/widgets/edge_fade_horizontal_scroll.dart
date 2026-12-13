@@ -66,6 +66,7 @@ class _EdgeFadeHorizontalScrollState extends State<EdgeFadeHorizontalScroll> {
   late ScrollController _controller;
   late bool _ownsController;
   bool _didResetInitialScroll = false;
+  final GlobalKey _scrollKey = GlobalKey();
   final ValueNotifier<_FadeEdges> _edges = ValueNotifier<_FadeEdges>(
     const _FadeEdges(fadeLeft: false, fadeRight: false),
   );
@@ -208,6 +209,7 @@ class _EdgeFadeHorizontalScrollState extends State<EdgeFadeHorizontalScroll> {
   @override
   Widget build(BuildContext context) {
     final scrollChild = NotificationListener<ScrollMetricsNotification>(
+      key: _scrollKey,
       onNotification: (notification) {
         if (notification.metrics.axis == Axis.horizontal) {
           _updateEdges(notification.metrics);
@@ -230,6 +232,9 @@ class _EdgeFadeHorizontalScrollState extends State<EdgeFadeHorizontalScroll> {
       valueListenable: _edges,
       child: scrollChild,
       builder: (context, edges, staticChild) {
+        if (!edges.fadeLeft && !edges.fadeRight) {
+          return staticChild!;
+        }
         return ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) => _buildMaskGradient(edges).createShader(rect),

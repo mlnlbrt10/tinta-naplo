@@ -704,7 +704,7 @@ class RealGlassDialog extends StatelessWidget {
           children: [
             Positioned.fill(
               child: IgnorePointer(
-                child: useNativeIosDialog || isIOSPlatform
+                child: useNativeIosDialog
                     ? NativeIosLiquidGlassSurface(
                         key: const ValueKey<String>(
                           'native-ios-dialog-surface',
