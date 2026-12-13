@@ -545,7 +545,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('Összesített súlyozott átlag'));
+        await tester.tap(find.text('Összesített átlag'));
         await tester.pumpAndSettle();
 
         final scholarshipList =

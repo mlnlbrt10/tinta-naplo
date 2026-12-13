@@ -529,7 +529,30 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
                               runSpacing: 6,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                _buildStatusPill(theme, ticket.status),
+                                _buildStatusPill(theme, ticket),
+                                if (ticket.priority != null &&
+                                    ticket.priority!.trim().isNotEmpty)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: scheme.surfaceContainerHigh,
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    child: Text(
+                                      uwu(ticket.priority!.trim()),
+                                      style:
+                                          theme.textTheme.labelSmall?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: OledTheme.mutedMetadataColor(
+                                          scheme,
+                                          theme.brightness,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
@@ -826,8 +849,6 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-
     final maskedReporter = BugReportService.maskReporterName(
       widget.student?.name,
     );
@@ -839,19 +860,15 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
 
     return PopScope(
       canPop: !_isSubmitting,
-      child: Padding(
-        padding: EdgeInsets.only(bottom: bottomInset),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 560,
-            maxHeight: (MediaQuery.sizeOf(context).height - bottomInset) * 0.90,
-          ),
-          child: FrostedBottomSheetSurface(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: FrostedBottomSheetSurface(
           prefs: widget.prefs,
           topRadius: 26,
           showDragHandle: false,
           includeSafeAreaBottom: true,
           child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.fromLTRB(22, 14, 22, 22),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -938,7 +955,6 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
               ],
             ),
           ),
-        ),
         ),
       ),
     );
@@ -1138,6 +1154,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
         const SizedBox(height: 14),
         TextField(
           controller: _descriptionController,
+          scrollPadding: const EdgeInsets.only(bottom: 96.0),
           enabled: !_isSubmitting,
           autocorrect: true,
           enableSuggestions: true,
@@ -1782,6 +1799,45 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
                         ),
                     ],
                   ),
+                  if (ticket.hasAdminReply) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.28),
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.support_agent_rounded,
+                            size: 14,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Válasz: ${ticket.adminReply!}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                height: 1.32,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1789,7 +1845,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                _buildStatusPill(theme, ticket.status),
+                _buildStatusPill(theme, ticket),
                 const SizedBox(height: 6),
                 Icon(
                   Icons.chevron_right_rounded,
@@ -1804,7 +1860,8 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
     );
   }
 
-  Widget _buildStatusPill(ThemeData theme, BugTicketStatus status) {
+  Widget _buildStatusPill(ThemeData theme, BugTicket ticket) {
+    final status = ticket.status;
     final color = status.badgeColor(theme.brightness);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
@@ -1820,7 +1877,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
           Icon(status.icon, size: 12, color: color),
           const SizedBox(width: 4),
           Text(
-            uwu(status.label),
+            uwu(ticket.displayStatusLabel),
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,

@@ -10,6 +10,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import '../providers/app_providers.dart';
 import 'more_screen.dart' show AbsenceWeeklyFrequencyCache;
+import '../services/commute_plan_service.dart';
 import '../services/demo_data_service.dart';
 import '../services/home_widget_sync_service.dart';
 import '../services/kreta_client.dart';
@@ -20,6 +21,7 @@ import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
+import '../widgets/commute_plan_widgets.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/native_ios_glass.dart';
@@ -623,6 +625,8 @@ class _TimetableScreenState extends State<TimetableScreen>
     _currentPageNotifier = ValueNotifier<int>(_currentPage);
     _pageController = PageController(initialPage: _currentPage);
     DemoDataService.instance.revision.addListener(_onDemoDataRevised);
+    CommutePlanService.instance.addListener(_onCommutePlanChanged);
+    unawaited(CommutePlanService.instance.load(_commuteAccountKey));
     _hydrateFallbackCompletedHomeworkIds();
     _ensureWeekLoaded(0, isInitialLoad: true, prefetchNeighbors: true);
     // Updates only today's scoped lesson/break clock notifier without rebuilding
@@ -702,7 +706,9 @@ class _TimetableScreenState extends State<TimetableScreen>
   void didUpdateWidget(covariant TimetableScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.prefs.demoModeEnabled != widget.prefs.demoModeEnabled ||
-        oldWidget.session.instituteCode != widget.session.instituteCode) {
+        oldWidget.session.instituteCode != widget.session.instituteCode ||
+        oldWidget.session.userName != widget.session.userName) {
+      unawaited(CommutePlanService.instance.load(_commuteAccountKey));
       _reloadAfterSessionOrDemoSwitch(
         snapToTodayIfWeekday: widget.prefs.demoModeEnabled,
         fromDidUpdateWidget: true,
@@ -749,12 +755,22 @@ class _TimetableScreenState extends State<TimetableScreen>
     }
   }
 
+  String get _commuteAccountKey =>
+      TokenStorageService.accountKeyForSession(widget.session);
+
+  void _onCommutePlanChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
     _setHorizontalSwipeActive(false);
     TintaLiquidGlassManager.appForeground.removeListener(_onAppForegroundChanged);
     WidgetsBinding.instance.removeObserver(this);
     DemoDataService.instance.revision.removeListener(_onDemoDataRevised);
+    CommutePlanService.instance.removeListener(_onCommutePlanChanged);
     _minuteTicker?.cancel();
     _clockNotifier.dispose();
     _currentPageNotifier.dispose();
@@ -2435,41 +2451,76 @@ class _TimetableScreenState extends State<TimetableScreen>
             value: effectivePrefs.showTimetableHomework,
             onChanged: (_) => _toggleShowTimetableHomework(),
           ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: ActionChip(
-                  avatar: const Icon(Icons.today_rounded, size: 16),
-                  label: Text(
-                    uwuLabel(
-                      'Mai nap (Ma)',
-                      enabled: effectivePrefs.uwuModeEnabled,
-                    ),
-                  ),
-                  onPressed: () {
-                    setState(() => _showFilterPanel = false);
-                    _jumpToToday();
-                  },
+          const SizedBox(height: 8),
+          Container(
+            height: 1,
+            color: Colors.white.withValues(alpha: 0.08),
+          ),
+          const SizedBox(height: 8),
+          TactileBounce(
+            onTap: () => showCommutePlanEditorModal(
+              context,
+              accountKey: _commuteAccountKey,
+              initialDate: _currentDate,
+              prefs: effectivePrefs,
+            ),
+            child: Container(
+              key: const ValueKey<String>('timetable-open-commute-plan-btn'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: scheme.primary.withValues(alpha: 0.34),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ActionChip(
-                  avatar: const Icon(Icons.calendar_month_rounded, size: 16),
-                  label: Text(
-                    uwuLabel(
-                      'Naptár...',
-                      enabled: effectivePrefs.uwuModeEnabled,
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.18),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.directions_transit_filled_rounded,
+                      size: 18,
+                      color: scheme.primary,
                     ),
                   ),
-                  onPressed: () {
-                    setState(() => _showFilterPanel = false);
-                    _openDatePicker();
-                  },
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Utazási terv beállítása',
+                          style: TextStyle(
+                            fontSize: min.enabled ? 12.5 : 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          'Járatok, felszállóhelyek, átszállás és B-terv',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurface.withValues(alpha: 0.62),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: scheme.primary,
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ],
       ),
@@ -2535,8 +2586,8 @@ class _TimetableScreenState extends State<TimetableScreen>
           child: LiquidBubbleTabBar(
             key: const ValueKey<String>('timetable-weekday-selector-bar'),
             padding: EdgeInsets.zero,
-            height: isIOSPlatform ? 54.0 : (min.enabled ? 31 : 42),
-            fontSize: isIOSPlatform ? 14.0 : (min.enabled ? 10.5 : 12),
+            height: isIOSPlatform ? 62.0 : (min.enabled ? 31 : 42),
+            fontSize: isIOSPlatform ? 14.5 : (min.enabled ? 10.5 : 12),
             itemPadding: isIOSPlatform
                 ? const EdgeInsets.symmetric(horizontal: 4, vertical: 6.0)
                 : (min.enabled
@@ -2591,6 +2642,10 @@ class _TimetableScreenState extends State<TimetableScreen>
         _inFlightWeekLoads.containsKey(weekOffset);
 
     final dayName = _weekdayFullNames[(day.weekday - 1).clamp(0, 6)];
+    final resolvedCommute =
+        CommutePlanService.instance.getCached(_commuteAccountKey).resolveForDate(day);
+    final morningCommuteLegs = resolvedCommute.schedule.morningLegs;
+    final afternoonCommuteLegs = resolvedCommute.schedule.afternoonAndCustomLegs;
 
     return [
       Padding(
@@ -2617,6 +2672,57 @@ class _TimetableScreenState extends State<TimetableScreen>
                 ),
               ),
             ),
+            TactileBounce(
+              onTap: () => showCommutePlanEditorModal(
+                context,
+                accountKey: _commuteAccountKey,
+                initialDate: day,
+                prefs: effectivePrefs,
+              ),
+              child: Container(
+                key: ValueKey<String>(
+                  'timetable-commute-header-btn-${day.year}-${day.month}-${day.day}',
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                margin: const EdgeInsets.only(right: 8),
+                decoration: BoxDecoration(
+                  color: resolvedCommute.schedule.legs.isNotEmpty
+                      ? scheme.primary.withValues(alpha: 0.14)
+                      : Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: resolvedCommute.schedule.legs.isNotEmpty
+                        ? scheme.primary.withValues(alpha: 0.34)
+                        : Colors.white.withValues(alpha: 0.12),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.directions_bus_rounded,
+                      size: 13,
+                      color: resolvedCommute.schedule.legs.isNotEmpty
+                          ? scheme.primary
+                          : scheme.onSurface.withValues(alpha: 0.68),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      resolvedCommute.schedule.legs.isNotEmpty
+                          ? 'Utazás (${resolvedCommute.schedule.legs.length})'
+                          : 'Utazás',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: resolvedCommute.schedule.legs.isNotEmpty
+                            ? scheme.primary
+                            : scheme.onSurface.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
             Text(
               uwuLabel(
                 '${dayLessons.length} óra',
@@ -2632,6 +2738,35 @@ class _TimetableScreenState extends State<TimetableScreen>
           ],
         ),
       ),
+      if (!isWeekFetching && morningCommuteLegs.isNotEmpty)
+        ...morningCommuteLegs.map(
+          (leg) => TimetableCommuteLegCard(
+            key: ValueKey<String>(
+              'commute-leg-${day.year}-${day.month}-${day.day}-${leg.id}',
+            ),
+            leg: leg,
+            fallbackBoardingStop: resolvedCommute.schedule.defaultBoardingStop,
+            isDateOverride: resolvedCommute.isDateOverride,
+            onTap: () => showCommuteLegDetailModal(
+              context,
+              accountKey: _commuteAccountKey,
+              day: day,
+              activeLeg: leg,
+              resolvedDay: resolvedCommute,
+              prefs: effectivePrefs,
+            ),
+            onBPlanTap: leg.alternatives.isNotEmpty
+                ? () => showCommuteLegDetailModal(
+                      context,
+                      accountKey: _commuteAccountKey,
+                      day: day,
+                      activeLeg: leg,
+                      resolvedDay: resolvedCommute,
+                      prefs: effectivePrefs,
+                    )
+                : null,
+          ),
+        ),
       if (dayLessons.isEmpty)
         isWeekFetching
             ? TimetableSkeletonList(
@@ -2688,6 +2823,35 @@ class _TimetableScreenState extends State<TimetableScreen>
                 : null,
           );
         }),
+      if (!isWeekFetching && afternoonCommuteLegs.isNotEmpty)
+        ...afternoonCommuteLegs.map(
+          (leg) => TimetableCommuteLegCard(
+            key: ValueKey<String>(
+              'commute-leg-${day.year}-${day.month}-${day.day}-${leg.id}',
+            ),
+            leg: leg,
+            fallbackBoardingStop: resolvedCommute.schedule.defaultBoardingStop,
+            isDateOverride: resolvedCommute.isDateOverride,
+            onTap: () => showCommuteLegDetailModal(
+              context,
+              accountKey: _commuteAccountKey,
+              day: day,
+              activeLeg: leg,
+              resolvedDay: resolvedCommute,
+              prefs: effectivePrefs,
+            ),
+            onBPlanTap: leg.alternatives.isNotEmpty
+                ? () => showCommuteLegDetailModal(
+                      context,
+                      accountKey: _commuteAccountKey,
+                      day: day,
+                      activeLeg: leg,
+                      resolvedDay: resolvedCommute,
+                      prefs: effectivePrefs,
+                    )
+                : null,
+          ),
+        ),
     ];
   }
 

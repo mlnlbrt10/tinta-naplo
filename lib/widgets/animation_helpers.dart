@@ -2232,7 +2232,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
           widget.realGlassStyle == RealGlassBarStyle.frostedCapsuleTrack ||
               widget.items.length > 6;
       final resolvedHeight = widget.items.length >= 3
-          ? math.max(widget.height, 54.0)
+          ? math.max(widget.height, 62.0)
           : math.max(widget.height, useCapsuleTrack ? 44.0 : 40.0);
       return Padding(
         padding: widget.padding,
@@ -3121,8 +3121,8 @@ class IosLiquidRubberBounce extends StatefulWidget {
 }
 
 class _IosLiquidRubberBounceState extends State<IosLiquidRubberBounce> {
-  static const Cubic _touchDownSpring = Cubic(0.18, 1.38, 0.34, 1.0);
-  static const Cubic _releaseSpring = Cubic(0.22, 1.48, 0.36, 1.0);
+  static const Cubic _touchDownSpring = Cubic(0.22, 1.04, 0.36, 1.0);
+  static const Cubic _releaseSpring = Cubic(0.22, 1.06, 0.36, 1.0);
 
   Offset? _downPos;
   bool _pressed = false;
@@ -3135,8 +3135,8 @@ class _IosLiquidRubberBounceState extends State<IosLiquidRubberBounce> {
     _downPos = e.position;
     setState(() {
       _pressed = true;
-      _scaleX = 1.16;
-      _scaleY = 1.11;
+      _scaleX = 1.07;
+      _scaleY = 1.07;
       _translation = Offset.zero;
     });
   }
@@ -3144,27 +3144,12 @@ class _IosLiquidRubberBounceState extends State<IosLiquidRubberBounce> {
   void _onMove(PointerMoveEvent e) {
     if (!_pressed || _downPos == null) return;
     final d = e.position - _downPos!;
-    final shiftX = d.dx * 0.25;
-    final shiftY = d.dy * 0.25;
-    final clampedShift = Offset(
-      shiftX.clamp(-8.0, 8.0),
-      shiftY.clamp(-8.0, 8.0),
-    );
-    final double sx;
-    final double sy;
-    if (d.dx.abs() >= d.dy.abs()) {
-      final pull = (d.dx.abs() / 56.0).clamp(0.0, 1.0);
-      sx = 1.16 + pull * (1.26 - 1.16);
-      sy = 1.11 - pull * (1.11 - 0.92);
-    } else {
-      final pull = (d.dy.abs() / 48.0).clamp(0.0, 1.0);
-      sy = 1.11 + pull * (1.26 - 1.11);
-      sx = 1.16 - pull * (1.16 - 0.92);
-    }
+    final shiftX = 3.5 * (d.dx / (d.dx.abs() + 32.0));
+    final shiftY = 3.5 * (d.dy / (d.dy.abs() + 32.0));
     setState(() {
-      _scaleX = sx;
-      _scaleY = sy;
-      _translation = clampedShift;
+      _scaleX = 1.07;
+      _scaleY = 1.07;
+      _translation = Offset(shiftX, shiftY);
     });
   }
 
@@ -3202,7 +3187,7 @@ class _IosLiquidRubberBounceState extends State<IosLiquidRubberBounce> {
               0.0,
             )..multiply(Matrix4.diagonal3Values(_scaleX, _scaleY, 1.0)),
           ),
-          duration: Duration(milliseconds: _pressed ? 180 : 380),
+          duration: Duration(milliseconds: _pressed ? 160 : 280),
           curve: _pressed ? _touchDownSpring : _releaseSpring,
           child: widget.child,
           builder: (_, transform, child) => Transform(

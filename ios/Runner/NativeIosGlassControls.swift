@@ -462,39 +462,28 @@ private final class NativeGlassCapsuleControl: UIControl, UIGestureRecognizerDel
       isRubberStretched = true
     }
     UIView.animate(
-      withDuration: 0.24,
+      withDuration: 0.22,
       delay: 0,
-      usingSpringWithDamping: 0.48,
-      initialSpringVelocity: 0.95,
+      usingSpringWithDamping: 0.72,
+      initialSpringVelocity: 0.6,
       options: [.allowUserInteraction, .beginFromCurrentState]
     ) {
-      self.transform = CGAffineTransform(scaleX: 1.16, y: 1.11)
+      self.transform = CGAffineTransform(scaleX: 1.07, y: 1.07)
     }
   }
 
   private func animateDragDeformation(dx: CGFloat, dy: CGFloat) {
-    let shiftX = max(-8.0, min(8.0, dx * 0.25))
-    let shiftY = max(-8.0, min(8.0, dy * 0.25))
-    let scaleX: CGFloat
-    let scaleY: CGFloat
-    if abs(dx) >= abs(dy) {
-      let pull = min(1.0, abs(dx) / 56.0)
-      scaleX = 1.16 + pull * (1.26 - 1.16)
-      scaleY = 1.11 - pull * (1.11 - 0.92)
-    } else {
-      let pull = min(1.0, abs(dy) / 48.0)
-      scaleY = 1.11 + pull * (1.26 - 1.11)
-      scaleX = 1.16 - pull * (1.16 - 0.92)
-    }
+    let shiftX = 3.5 * (dx / (abs(dx) + 32.0))
+    let shiftY = 3.5 * (dy / (abs(dy) + 32.0))
     UIView.animate(
       withDuration: 0.16,
       delay: 0,
-      usingSpringWithDamping: 0.56,
-      initialSpringVelocity: 0.7,
+      usingSpringWithDamping: 0.72,
+      initialSpringVelocity: 0.6,
       options: [.allowUserInteraction, .beginFromCurrentState]
     ) {
       self.transform = CGAffineTransform(translationX: shiftX, y: shiftY)
-        .scaledBy(x: scaleX, y: scaleY)
+        .scaledBy(x: 1.07, y: 1.07)
     }
   }
 
@@ -506,10 +495,10 @@ private final class NativeGlassCapsuleControl: UIControl, UIGestureRecognizerDel
       UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
     UIView.animate(
-      withDuration: 0.40,
+      withDuration: 0.32,
       delay: 0,
-      usingSpringWithDamping: 0.42,
-      initialSpringVelocity: 1.30,
+      usingSpringWithDamping: 0.72,
+      initialSpringVelocity: 0.6,
       options: [.allowUserInteraction, .beginFromCurrentState]
     ) {
       self.transform = .identity

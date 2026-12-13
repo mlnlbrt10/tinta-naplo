@@ -25,7 +25,6 @@ import '../services/kreta_notification_service.dart';
 import '../services/menetrend_service.dart';
 import '../services/school_year_schedule_service.dart';
 import '../services/subject_lesson_counter.dart';
-import '../services/tinta_wrapped_service.dart';
 import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
 import '../theme/minimalist_tokens.dart';
@@ -50,7 +49,6 @@ import '../widgets/tinta_toast.dart';
 import 'about_app_screen.dart';
 import 'developer_options_screen.dart';
 import 'notifications_settings_screen.dart';
-import 'tinta_wrapped_screen.dart';
 
 enum _AttendanceFilter {
   all('Összes'),
@@ -3907,28 +3905,20 @@ class _MoreScreenState extends State<MoreScreen>
       builder: (dialogContext) {
         final theme = Theme.of(dialogContext);
         final closeMode = _currentPrefs.modalCloseMode;
-        final bottomInset = MediaQuery.viewInsetsOf(dialogContext).bottom;
         return SheetDisposableScope(
           disposables: [controller],
-          builder: (_) => AnimatedPadding(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            padding: EdgeInsets.only(bottom: bottomInset),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 440,
-                maxHeight:
-                    (MediaQuery.sizeOf(dialogContext).height - bottomInset) *
-                        0.86,
-              ),
-              child: FrostedBottomSheetSurface(
-                prefs: _currentPrefs,
-                showDragHandle: true,
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                child: SingleChildScrollView(
-                  physics: const FloatingSheetScrollPhysics(
-                    parent: AlwaysScrollableScrollPhysics(),
-                  ),
+          builder: (_) => ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: FrostedBottomSheetSurface(
+              prefs: _currentPrefs,
+              showDragHandle: true,
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                physics: const FloatingSheetScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3968,6 +3958,7 @@ class _MoreScreenState extends State<MoreScreen>
                       const SizedBox(height: 14),
                       TextField(
                         controller: controller,
+                        scrollPadding: const EdgeInsets.only(bottom: 96.0),
                         autocorrect: false,
                         enableSuggestions: false,
                         decoration: const InputDecoration(
@@ -4063,7 +4054,6 @@ class _MoreScreenState extends State<MoreScreen>
                 ),
               ),
             ),
-          ),
         );
       },
     );
@@ -4283,26 +4273,18 @@ class _MoreScreenState extends State<MoreScreen>
               final theme = Theme.of(context);
               final scheme = theme.colorScheme;
               final closeMode = _currentPrefs.modalCloseMode;
-              final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-              return AnimatedPadding(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                padding: EdgeInsets.only(bottom: bottomInset),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: 520,
-                    maxHeight:
-                        (MediaQuery.sizeOf(context).height - bottomInset) *
-                            0.88,
-                  ),
-                  child: FrostedBottomSheetSurface(
-                    prefs: _currentPrefs,
-                    showDragHandle: true,
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                    child: SingleChildScrollView(
-                      physics: const FloatingSheetScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
-                      ),
+              return ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: FrostedBottomSheetSurface(
+                  prefs: _currentPrefs,
+                  showDragHandle: true,
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const FloatingSheetScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4426,6 +4408,7 @@ class _MoreScreenState extends State<MoreScreen>
                           ],
                           TextField(
                             controller: pathController,
+                            scrollPadding: const EdgeInsets.only(bottom: 96.0),
                             autocorrect: false,
                             enableSuggestions: false,
                             decoration: InputDecoration(
@@ -4455,6 +4438,7 @@ class _MoreScreenState extends State<MoreScreen>
                           const SizedBox(height: 12),
                           TextField(
                             controller: jsonController,
+                            scrollPadding: const EdgeInsets.only(bottom: 96.0),
                             autocorrect: false,
                             enableSuggestions: false,
                             maxLines: 5,
@@ -4588,7 +4572,6 @@ class _MoreScreenState extends State<MoreScreen>
                       ),
                     ),
                   ),
-                ),
               );
             },
           ),
@@ -5432,7 +5415,6 @@ class _MoreScreenState extends State<MoreScreen>
               final theme = Theme.of(context);
               final scheme = theme.colorScheme;
               final closeMode = _currentPrefs.modalCloseMode;
-              final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
               final query = recipientController.text.trim().toLowerCase();
               final matchingContacts = allContacts.where((c) {
                 if (query.isEmpty) return true;
@@ -5440,25 +5422,18 @@ class _MoreScreenState extends State<MoreScreen>
                     c.toLowerCase() != query;
               }).take(6).toList();
 
-              return AnimatedPadding(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                padding: EdgeInsets.only(bottom: bottomInset),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: 540,
-                    maxHeight:
-                        (MediaQuery.sizeOf(context).height - bottomInset) *
-                            0.88,
-                  ),
-                  child: FrostedBottomSheetSurface(
-                    prefs: _currentPrefs,
-                    showDragHandle: true,
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                    child: SingleChildScrollView(
-                      physics: const FloatingSheetScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
-                      ),
+              return ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 540),
+                child: FrostedBottomSheetSurface(
+                  prefs: _currentPrefs,
+                  showDragHandle: true,
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const FloatingSheetScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5505,6 +5480,7 @@ class _MoreScreenState extends State<MoreScreen>
                           const SizedBox(height: 14),
                           TextField(
                             controller: recipientController,
+                            scrollPadding: const EdgeInsets.only(bottom: 96.0),
                             autocorrect: true,
                             enableSuggestions: true,
                             onChanged: (_) => setModalState(() {}),
@@ -5609,6 +5585,7 @@ class _MoreScreenState extends State<MoreScreen>
                           const SizedBox(height: 12),
                           TextField(
                             controller: subjectController,
+                            scrollPadding: const EdgeInsets.only(bottom: 96.0),
                             autocorrect: true,
                             enableSuggestions: true,
                             decoration: InputDecoration(
@@ -5626,6 +5603,7 @@ class _MoreScreenState extends State<MoreScreen>
                           const SizedBox(height: 12),
                           TextField(
                             controller: bodyController,
+                            scrollPadding: const EdgeInsets.only(bottom: 96.0),
                             autocorrect: true,
                             enableSuggestions: true,
                             maxLines: 5,
@@ -5785,7 +5763,6 @@ class _MoreScreenState extends State<MoreScreen>
                       ),
                     ),
                   ),
-                ),
               );
             },
           ),
@@ -6589,13 +6566,6 @@ class _MoreScreenState extends State<MoreScreen>
                     _buildTimetableSettingsChildren,
                   ),
                 ),
-                buildSettingsRow(
-                  rowKey: const ValueKey<String>('settings-wrapped-recap-row'),
-                  icon: Icons.auto_awesome_rounded,
-                  title: 'Tinta Napló Wrapped & Havi visszatekintő',
-                  subtitle: 'Előző hónap összefoglalója, Félévi és Év végi Wrapped',
-                  onTap: () => _openWrappedAndMonthlyRecapSheet(context),
-                ),
               ],
             ),
             buildCategoryGroup(
@@ -6626,197 +6596,6 @@ class _MoreScreenState extends State<MoreScreen>
           ];
         }(),
       ],
-    );
-  }
-
-  Future<void> _openWrappedAndMonthlyRecapSheet(BuildContext ctx) async {
-    HapticFeedback.selectionClick();
-    final activePrefs = _livePrefs(ctx);
-    final uwuOn = activePrefs.uwuModeEnabled;
-    final prevMonth = TintaWrappedService.previousCalendarMonthWindow(
-      DateTime.now(),
-    );
-
-    void launchPeriod(TintaWrappedPeriod period) {
-      final acctKey = TokenStorageService.accountKeyForSession(widget.session);
-      final completedHwIds = AppProvidersScope.maybeOf(ctx)
-              ?.settings
-              .completedHomeworkIds ??
-          const <String>{};
-      final stats = TintaWrappedService.computeStats(
-        period: period,
-        data: widget.dashboardData,
-        prefs: activePrefs,
-        accountKey: acctKey,
-        allowFallbackMockIfEmpty: activePrefs.demoModeEnabled ||
-            (period == TintaWrappedPeriod.monthly &&
-                activePrefs.devMonthlyRecapSimulated),
-        completedHomeworkIds: completedHwIds,
-      );
-      Navigator.of(ctx).push(
-        MaterialPageRoute<void>(
-          fullscreenDialog: true,
-          builder: (_) => TintaWrappedScreen(
-            stats: stats,
-            prefs: activePrefs,
-          ),
-        ),
-      );
-    }
-
-    await showFloatingGlassSheet<void>(
-      context: ctx,
-      prefs: activePrefs,
-      builder: (sheetCtx) {
-        final theme = Theme.of(sheetCtx);
-        final scheme = theme.colorScheme;
-        final isDark = theme.brightness == Brightness.dark;
-        final options = <({
-          TintaWrappedPeriod period,
-          IconData icon,
-          Color accent,
-          String title,
-          String subtitle,
-          Key key,
-        })>[
-          (
-            period: TintaWrappedPeriod.monthly,
-            icon: Icons.play_circle_filled_rounded,
-            accent: scheme.primary,
-            title: 'Havi Összefoglaló',
-            subtitle: 'Előző hónap: ${prevMonth.displayLabel}',
-            key: const ValueKey<String>('settings-recap-monthly-btn'),
-          ),
-          (
-            period: TintaWrappedPeriod.semester,
-            icon: Icons.auto_awesome_rounded,
-            accent: const Color(0xFF10B981),
-            title: 'Félévi Tinta Napló Wrapped',
-            subtitle: 'Az első félév statisztikái és személyiségtípusod',
-            key: const ValueKey<String>('settings-recap-semester-btn'),
-          ),
-          (
-            period: TintaWrappedPeriod.endOfYear,
-            icon: Icons.celebration_rounded,
-            accent: const Color(0xFFA855F7),
-            title: 'Év végi Tinta Napló Wrapped',
-            subtitle: 'A teljes tanév legnagyobb pillanatai',
-            key: const ValueKey<String>('settings-recap-year-btn'),
-          ),
-        ];
-
-        return Align(
-          alignment: Alignment.bottomCenter,
-          heightFactor: 1.0,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: FrostedBottomSheetSurface(
-              key: const ValueKey<String>('settings-wrapped-recap-sheet'),
-              prefs: activePrefs,
-              showDragHandle: true,
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          uwuLabel(
-                            'Tinta Napló Wrapped & Havi visszatekintő',
-                            enabled: uwuOn,
-                          ),
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 17.5,
-                          ),
-                        ),
-                      ),
-                      PopupTopCloseButton(
-                        onTap: () => Navigator.of(sheetCtx).pop(),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  for (int i = 0; i < options.length; i++) ...[
-                    if (i > 0) const SizedBox(height: 10),
-                    TactileBounce(
-                      key: options[i].key,
-                      pressedScale: 0.98,
-                      onTap: () {
-                        Navigator.of(sheetCtx).pop();
-                        launchPeriod(options[i].period);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
-                        decoration: BoxDecoration(
-                          color: options[i].accent.withValues(
-                            alpha: isDark ? 0.14 : 0.08,
-                          ),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: options[i].accent.withValues(alpha: 0.36),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: options[i].accent.withValues(alpha: 0.20),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(
-                                options[i].icon,
-                                color: options[i].accent,
-                                size: 22,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    uwuLabel(options[i].title, enabled: uwuOn),
-                                    style: theme.textTheme.titleSmall?.copyWith(
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    uwuLabel(
-                                      options[i].subtitle,
-                                      enabled: uwuOn,
-                                    ),
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: scheme.onSurface
-                                          .withValues(alpha: 0.70),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              color: scheme.onSurface.withValues(alpha: 0.55),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 
@@ -7113,21 +6892,6 @@ class _MoreScreenState extends State<MoreScreen>
           'Órarend',
           _buildTimetableSettingsChildren,
         ),
-      ),
-      _SettingsSearchEntry(
-        icon: Icons.auto_awesome_rounded,
-        title: 'Tinta Napló Wrapped & Havi visszatekintő',
-        category: 'Iskola & Tanulmányok',
-        description: 'Havi összefoglaló, Félévi és Év végi Wrapped visszanézése',
-        keywords: const [
-          'wrapped',
-          'havi',
-          'osszefoglalo',
-          'visszatekinto',
-          'ev',
-          'felevi',
-        ],
-        onTap: () => _openWrappedAndMonthlyRecapSheet(context),
       ),
       _SettingsSearchEntry(
         icon: Icons.color_lens_rounded,
@@ -10877,25 +10641,7 @@ class _MoreScreenState extends State<MoreScreen>
       ),
       const _StandaloneSettingsChild(child: SizedBox(height: 14)),
 
-      // Card 4: Daily Commute Editor
-      buildSectionGroup(
-        icon: Icons.calendar_today_rounded,
-        title: uwuLabel(
-          'Napi ingázási beállítások',
-          enabled: activePrefs.uwuModeEnabled,
-        ),
-        cardChildren: [
-          _FullBleedChild(
-            child: _DayCommuteEditor(
-              prefs: activePrefs,
-              onChanged: _updatePrefs,
-            ),
-          ),
-        ],
-      ),
-      const _StandaloneSettingsChild(child: SizedBox(height: 14)),
-
-      // Card 5: Reworked Notifications Card
+      // Card 4: Reworked Notifications Card
       buildSectionGroup(
         icon: Icons.notifications_active_rounded,
         title: uwuLabel(
@@ -13487,520 +13233,6 @@ class _SettingsSubScreenState extends State<_SettingsSubScreen> {
 /// - Direction selector: "Odafele (Reggeli bejárás)" vs "Hazafele (Délutáni hazaút)"
 /// - Scheduled departure picker fetched from the real timetable
 /// - Per-direction/day toggle between "Helyi járat használata" vs "Gyaloglás"
-class _DayCommuteEditor extends StatefulWidget {
-  final UserProfilePrefs prefs;
-  final ValueChanged<UserProfilePrefs> onChanged;
-
-  const _DayCommuteEditor({required this.prefs, required this.onChanged});
-
-  @override
-  State<_DayCommuteEditor> createState() => _DayCommuteEditorState();
-}
-
-class _DayCommuteEditorState extends State<_DayCommuteEditor> {
-  static const _shortDays = ['H', 'K', 'Sze', 'Cs', 'P'];
-  static const _fullDays = ['Hétfő', 'Kedd', 'Szerda', 'Csütörtök', 'Péntek'];
-  final MenetrendService _service = MenetrendService();
-  int _selected = (DateTime.now().weekday - 1).clamp(0, 4);
-  bool _isMorning = true;
-  late final TextEditingController _lineController;
-  List<({String value, String label})> _scheduledOptions = const [];
-  bool _loadingOptions = false;
-
-  Map<String, dynamic> get _plan =>
-      widget.prefs.commutePlanForWeekday(_selected + 1);
-
-  int _optionsFetchEpoch = 0;
-
-  String get _currentLine {
-    final key = _isMorning ? 'morningLine' : 'afternoonLine';
-    final specific = _plan[key]?.toString().trim() ?? '';
-    if (specific.isNotEmpty) return specific;
-    return _isMorning ? (_plan['line']?.toString().trim() ?? '') : '';
-  }
-
-  bool get _currentUseLocalBus {
-    final key = _isMorning ? 'morningUseLocalBus' : 'afternoonUseLocalBus';
-    if (_plan.containsKey(key)) {
-      return _plan[key] != false;
-    }
-    return _plan['useLocalBus'] != false;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _lineController = TextEditingController(text: _currentLine);
-    _fetchOptions(fromLifecycle: true);
-  }
-
-  @override
-  void didUpdateWidget(covariant _DayCommuteEditor oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.prefs.primaryHomeStop != widget.prefs.primaryHomeStop ||
-        oldWidget.prefs.primarySchoolStop != widget.prefs.primarySchoolStop ||
-        oldWidget.prefs.homeAddress != widget.prefs.homeAddress ||
-        oldWidget.prefs.schoolAddress != widget.prefs.schoolAddress) {
-      _fetchOptions(fromLifecycle: true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _lineController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _fetchOptions({bool fromLifecycle = false}) async {
-    final epoch = ++_optionsFetchEpoch;
-    if (!widget.prefs.transitConfigured) {
-      if (fromLifecycle) {
-        _scheduledOptions = const [];
-        _loadingOptions = false;
-      } else if (mounted) {
-        setState(() {
-          _scheduledOptions = const [];
-          _loadingOptions = false;
-        });
-      }
-      return;
-    }
-    if (fromLifecycle) {
-      _loadingOptions = true;
-    } else if (mounted) {
-      setState(() => _loadingOptions = true);
-    }
-    try {
-      final opts = await _service.fetchScheduledDepartureOptions(
-        prefs: widget.prefs,
-        isMorning: _isMorning,
-        weekday: _selected + 1,
-        useLocalBus: _currentUseLocalBus,
-      );
-      if (!mounted || epoch != _optionsFetchEpoch) return;
-      setState(() {
-        _scheduledOptions = opts;
-        _loadingOptions = false;
-      });
-    } catch (_) {
-      if (!mounted || epoch != _optionsFetchEpoch) return;
-      setState(() {
-        _scheduledOptions = const [];
-        _loadingOptions = false;
-      });
-    }
-  }
-
-  void _syncTextController() {
-    final text = _currentLine;
-    if (_lineController.text != text) {
-      _lineController.text = text;
-    }
-  }
-
-  void _save({String? line, bool? useLocalBus}) {
-    final plan = Map<String, dynamic>.from(_plan);
-    if (line != null) {
-      if (_isMorning) {
-        plan['morningLine'] = line;
-        plan['line'] = line;
-      } else {
-        plan['afternoonLine'] = line;
-      }
-    }
-    if (useLocalBus != null) {
-      if (_isMorning) {
-        plan['morningUseLocalBus'] = useLocalBus;
-        plan['useLocalBus'] = useLocalBus;
-      } else {
-        plan['afternoonUseLocalBus'] = useLocalBus;
-      }
-    }
-    widget.onChanged(widget.prefs.withCommutePlan(_selected + 1, plan));
-  }
-
-  Widget _buildBinarySegmentedToggle({
-    required ThemeData theme,
-    required ColorScheme scheme,
-    required bool isFirstSelected,
-    required String firstLabel,
-    required IconData firstIcon,
-    required String secondLabel,
-    required IconData secondIcon,
-    required ValueChanged<bool> onChanged,
-  }) {
-    final isDark = theme.brightness == Brightness.dark;
-    final liquidGlass = resolveLiquidGlassEnabled(widget.prefs);
-
-    Widget buildLabel(
-      String label,
-      IconData icon,
-      bool selected,
-      VoidCallback onTap,
-    ) {
-      final color = selected
-          ? (isDark ? scheme.primary : scheme.onSurface)
-          : scheme.onSurface.withValues(alpha: 0.62);
-      return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            HapticFeedback.selectionClick();
-            onTap();
-          },
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 15, color: color),
-                    const SizedBox(width: 5),
-                    Text(
-                      label,
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 12.5,
-                        fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                        color: color,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      height: 40,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: scheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.06),
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(
-          color: scheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.06),
-        ),
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          AnimatedAlign(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment(isFirstSelected ? -1.0 : 1.0, 0.0),
-            child: FractionallySizedBox(
-              widthFactor: 0.5,
-              heightFactor: 1.0,
-              child: liquidGlass
-                  ? LiquidGlassPillSurface(
-                      pressProgress: 0.0,
-                      borderRadius: BorderRadius.circular(10),
-                      accentColor: scheme.primary,
-                      mode: widget.prefs.liquidGlassMode,
-                    )
-                  : Container(
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? scheme.primary.withValues(alpha: 0.24)
-                            : scheme.surface,
-                        borderRadius: BorderRadius.circular(10),
-                        border: isDark
-                            ? Border.all(
-                                color: scheme.primary.withValues(alpha: 0.42),
-                              )
-                            : null,
-                        boxShadow: isDark
-                            ? null
-                            : [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.06),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 1),
-                                ),
-                              ],
-                      ),
-                    ),
-            ),
-          ),
-          Row(
-            children: [
-              buildLabel(firstLabel, firstIcon, isFirstSelected, () => onChanged(true)),
-              buildLabel(secondLabel, secondIcon, !isFirstSelected, () => onChanged(false)),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final useLocalBus = _currentUseLocalBus;
-    final selectedLine = _currentLine;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Compact 5-column weekday pills (H, K, Sze, Cs, P)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            children: [
-              for (var i = 0; i < _shortDays.length; i++) ...[
-                if (i > 0) const SizedBox(width: 6),
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      setState(() => _selected = i);
-                      _syncTextController();
-                      _fetchOptions();
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      height: 36,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: _selected == i
-                            ? scheme.primary.withValues(alpha: isDark ? 0.24 : 0.14)
-                            : scheme.onSurface.withValues(alpha: isDark ? 0.06 : 0.045),
-                        borderRadius: BorderRadius.circular(11),
-                        border: Border.all(
-                          color: _selected == i
-                              ? scheme.primary.withValues(alpha: 0.65)
-                              : scheme.onSurface.withValues(alpha: 0.08),
-                        ),
-                      ),
-                      child: Text(
-                        uwuLabel(
-                          _shortDays[i],
-                          enabled: widget.prefs.uwuModeEnabled,
-                        ),
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: _selected == i ? FontWeight.w800 : FontWeight.w600,
-                          color: _selected == i
-                              ? scheme.primary
-                              : scheme.onSurface.withValues(alpha: 0.72),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        // Clean 2-option sliding direction toggle: Odafele / Hazafele
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _buildBinarySegmentedToggle(
-            theme: theme,
-            scheme: scheme,
-            isFirstSelected: _isMorning,
-            firstLabel: uwuLabel(
-              'Odafele',
-              enabled: widget.prefs.uwuModeEnabled,
-            ),
-            firstIcon: Icons.wb_sunny_rounded,
-            secondLabel: uwuLabel(
-              'Hazafele',
-              enabled: widget.prefs.uwuModeEnabled,
-            ),
-            secondIcon: Icons.home_rounded,
-            onChanged: (toMorning) {
-              if (_isMorning == toMorning) return;
-              setState(() => _isMorning = toMorning);
-              _syncTextController();
-              _fetchOptions();
-            },
-          ),
-        ),
-        const SizedBox(height: 12),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            child: Column(
-              key: ValueKey<String>('day-commute-$_selected-$_isMorning'),
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _buildBinarySegmentedToggle(
-                    theme: theme,
-                    scheme: scheme,
-                    isFirstSelected: !useLocalBus,
-                    firstLabel: uwuLabel(
-                      'Gyaloglás',
-                      enabled: widget.prefs.uwuModeEnabled,
-                    ),
-                    firstIcon: Icons.directions_walk_rounded,
-                    secondLabel: uwuLabel(
-                      'Helyi járat',
-                      enabled: widget.prefs.uwuModeEnabled,
-                    ),
-                    secondIcon: Icons.directions_bus_rounded,
-                    onChanged: (walk) {
-                      _save(useLocalBus: !walk);
-                      setState(() {});
-                      _fetchOptions();
-                    },
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          uwuLabel(
-                            'Preferált indulás (${_fullDays[_selected]} • ${_isMorning ? "Odafele" : "Hazafele"})',
-                            enabled: widget.prefs.uwuModeEnabled,
-                          ),
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurface.withValues(alpha: 0.78),
-                          ),
-                        ),
-                      ),
-                      if (_loadingOptions)
-                        const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      else
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          tooltip: uwuLabel(
-                            'Járatok frissítése',
-                            enabled: widget.prefs.uwuModeEnabled,
-                          ),
-                          onPressed: _fetchOptions,
-                          icon: const Icon(Icons.refresh_rounded, size: 18),
-                        ),
-                    ],
-                  ),
-                ),
-                if (_scheduledOptions.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  EdgeFadeHorizontalScroll(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    spacing: 6,
-                    children: [
-                      ChoiceChip(
-                        showCheckmark: false,
-                        label: Text(
-                          uwuLabel(
-                            'Automatikus (legjobb)',
-                            enabled: widget.prefs.uwuModeEnabled,
-                          ),
-                        ),
-                        selected: selectedLine.isEmpty,
-                        onSelected: (_) {
-                          _lineController.clear();
-                          _save(line: '');
-                          setState(() {});
-                        },
-                      ),
-                      for (final opt in _scheduledOptions)
-                        ChoiceChip(
-                          showCheckmark: false,
-                          label: Text(
-                            uwuLabel(
-                              opt.label,
-                              enabled: widget.prefs.uwuModeEnabled,
-                            ),
-                          ),
-                          selected: selectedLine == opt.value ||
-                              (selectedLine.isNotEmpty &&
-                                  opt.value.contains(selectedLine)),
-                          onSelected: (_) {
-                            _lineController.text = opt.value;
-                            _save(line: opt.value);
-                            setState(() {});
-                          },
-                        ),
-                    ],
-                  ),
-                ] else if (!_loadingOptions) ...[
-                  Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    child: Text(
-                      uwuLabel(
-                        widget.prefs.transitConfigured
-                            ? 'Nincs lekérdezhető menetrendi indulás, vagy add meg kézzel alább.'
-                            : 'Állítsd be fent az otthoni és iskolai címet a járatok betöltéséhez.',
-                        enabled: widget.prefs.uwuModeEnabled,
-                      ),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurface.withValues(alpha: 0.6),
-                        fontSize: 11.5,
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: TextField(
-                    controller: _lineController,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: InputDecoration(
-                      labelText: uwuLabel(
-                        '${_fullDays[_selected]} (${_isMorning ? "Odafele" : "Hazafele"}): kiválasztott járat',
-                        enabled: widget.prefs.uwuModeEnabled,
-                      ),
-                      hintText: uwuLabel(
-                        'pl. 07:09 S150',
-                        enabled: widget.prefs.uwuModeEnabled,
-                      ),
-                      prefixIcon: const Icon(Icons.schedule_rounded, size: 18),
-                      suffixIcon: _lineController.text.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear_rounded, size: 18),
-                              onPressed: () {
-                                _lineController.clear();
-                                _save(line: '');
-                                setState(() {});
-                              },
-                            )
-                          : null,
-                    ),
-                    onChanged: (v) {
-                      _save(line: v.trim());
-                      setState(() {});
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 /// Text field with live stop/station or street address search.
 class _TransitStopSearchField extends StatefulWidget {
   final TextEditingController controller;

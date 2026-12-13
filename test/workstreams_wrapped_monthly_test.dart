@@ -7,11 +7,13 @@ import 'package:tinta_naplo/screens/developer_options_screen.dart';
 import 'package:tinta_naplo/screens/grades_screen.dart';
 import 'package:tinta_naplo/screens/home_screen.dart';
 import 'package:tinta_naplo/screens/tinta_wrapped_screen.dart';
+import 'package:tinta_naplo/services/commute_plan_service.dart';
 import 'package:tinta_naplo/services/kreta_client.dart';
 import 'package:tinta_naplo/services/school_year_schedule_service.dart';
 import 'package:tinta_naplo/services/tinta_wrapped_service.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
+import 'package:tinta_naplo/widgets/expandable_profile_card.dart';
 import 'package:tinta_naplo/widgets/grade_streak_widgets.dart';
 
 StoredSession _testSession() => StoredSession(
@@ -280,8 +282,41 @@ void main() {
   });
 
   testWidgets(
-      'HomeScreen shows Monthly Recap Play button left of Streak pill when simulated',
+      'HomeScreen header omits Play button and Profile modal shows permanent Play + seasonal Wrapped pills',
       (tester) async {
+    expect(
+      TintaWrappedService.activeProfileMenuWrappedPeriod(DateTime(2026, 1, 14)),
+      isNull,
+    );
+    expect(
+      TintaWrappedService.activeProfileMenuWrappedPeriod(DateTime(2026, 1, 15)),
+      TintaWrappedPeriod.semester,
+    );
+    expect(
+      TintaWrappedService.activeProfileMenuWrappedPeriod(DateTime(2026, 1, 25)),
+      TintaWrappedPeriod.semester,
+    );
+    expect(
+      TintaWrappedService.activeProfileMenuWrappedPeriod(DateTime(2026, 1, 26)),
+      isNull,
+    );
+    expect(
+      TintaWrappedService.activeProfileMenuWrappedPeriod(DateTime(2026, 6, 9)),
+      isNull,
+    );
+    expect(
+      TintaWrappedService.activeProfileMenuWrappedPeriod(DateTime(2026, 6, 10)),
+      TintaWrappedPeriod.endOfYear,
+    );
+    expect(
+      TintaWrappedService.activeProfileMenuWrappedPeriod(DateTime(2026, 8, 31)),
+      TintaWrappedPeriod.endOfYear,
+    );
+    expect(
+      TintaWrappedService.activeProfileMenuWrappedPeriod(DateTime(2026, 9, 1)),
+      isNull,
+    );
+
     final prefs = const UserProfilePrefs()
         .withExtra('demoModeEnabled', true)
         .withDevMonthlyRecapSimulated(true);
@@ -309,15 +344,67 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    final playFinder =
-        find.byKey(const ValueKey<String>('home-monthly-recap-play-btn'));
-    final streakFinder = find.byType(GradeStreakHeaderPill);
-    expect(playFinder, findsOneWidget);
-    expect(streakFinder, findsOneWidget);
     expect(
-      tester.getRect(playFinder).right,
-      lessThanOrEqualTo(tester.getRect(streakFinder).left + 1.0),
+      find.byKey(const ValueKey<String>('home-monthly-recap-play-btn')),
+      findsNothing,
     );
+    expect(find.byType(GradeStreakHeaderPill), findsOneWidget);
+
+    // Verify Profile modal header placement in Jan 15-25 window ("Félévi Wrapped")
+    TintaWrappedPeriod? openedPeriod;
+    await tester.pumpWidget(
+      AppProvidersScope(
+        settings: settings,
+        theme: theme,
+        commute: commute,
+        child: MaterialApp(
+          theme: OledTheme.buildTheme(prefs: prefs),
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    showStreamlinedProfileSheet(
+                      context: ctx,
+                      student: null,
+                      session: _testSession(),
+                      prefs: prefs,
+                      onPrefsChanged: (_) {},
+                      onOpenFullSettings: () {},
+                      onOpenWrapped: (p) => openedPeriod = p,
+                      clock: () => DateTime(2026, 1, 20),
+                    );
+                  },
+                  child: const Text('OpenProfile'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('OpenProfile'));
+    await tester.pumpAndSettle();
+
+    final playFinder =
+        find.byKey(const ValueKey<String>('profile-header-monthly-play-btn'));
+    final seasonalFinder =
+        find.byKey(const ValueKey<String>('profile-header-seasonal-wrapped-btn'));
+    final bugFinder =
+        find.byKey(const ValueKey<String>('profile-header-bug-report-btn'));
+
+    expect(playFinder, findsOneWidget);
+    expect(seasonalFinder, findsOneWidget);
+    expect(bugFinder, findsOneWidget);
+    expect(find.text('Félévi Wrapped'), findsOneWidget);
+    expect(
+      tester.getRect(seasonalFinder).left,
+      greaterThanOrEqualTo(tester.getRect(bugFinder).right - 1.0),
+    );
+
+    await tester.tap(playFinder);
+    await tester.pumpAndSettle();
+    expect(openedPeriod, TintaWrappedPeriod.monthly);
   });
 
   test('Monthly Recap calculates peak streak strictly from in-month grades', () {
@@ -471,5 +558,79 @@ void main() {
     expect(diagnosticsFinder, findsOneWidget);
     final rect = tester.getRect(diagnosticsFinder);
     expect(rect.left, greaterThanOrEqualTo(16.0));
+  });
+
+  test('CommutePlanService persists per-day schedules, date overrides, feeders, and B-plans',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    const acctKey = 'test_inst::test_student';
+
+    const morningLeg = CommuteTransitLeg(
+      id: 'leg_morning',
+      direction: CommuteLegDirection.outboundMorning,
+      mode: CommuteTransitMode.train,
+      line: 'S30',
+      boardingStop: 'Nyugati pu.',
+      destinationStop: 'Vác',
+      departureTime: '07:10',
+      arrivalTime: '07:38',
+      feederLegs: [
+        CommuteFeederLeg(
+          id: 'f1',
+          line: '9-es busz',
+          fromStop: 'Otthon',
+          toStop: 'Nyugati pu.',
+          departureTime: '06:50',
+        ),
+      ],
+      alternatives: [
+        CommuteAlternativeOption(
+          id: 'alt1',
+          line: 'Z70',
+          stop: 'Nyugati pu.',
+          departureTime: '07:20',
+          note: 'Gyorsvonat pótlás',
+        ),
+      ],
+    );
+
+    const config = CommutePlanConfig(
+      weekdaySchedules: {
+        DateTime.monday: DailyCommuteSchedule(
+          defaultBoardingStop: 'Otthon',
+          legs: [morningLeg],
+        ),
+      },
+      dateOverrides: {
+        '2026-11-18': DailyCommuteSchedule(
+          defaultBoardingStop: 'Edzés után',
+          legs: [
+            CommuteTransitLeg(
+              id: 'leg_ovr',
+              direction: CommuteLegDirection.returnAfternoon,
+              mode: CommuteTransitMode.bus,
+              line: '8020',
+              boardingStop: 'Sportcsarnok',
+              destinationStop: 'Otthon',
+              departureTime: '17:15',
+            ),
+          ],
+        ),
+      },
+    );
+
+    await CommutePlanService.instance.savePlan(acctKey, config);
+    final reloaded = await CommutePlanService.instance.load(acctKey);
+
+    final monday = reloaded.resolveForDate(DateTime(2026, 11, 16));
+    expect(monday.isDateOverride, isFalse);
+    expect(monday.schedule.morningLegs.length, 1);
+    expect(monday.schedule.morningLegs.first.feederLegs.length, 1);
+    expect(monday.schedule.morningLegs.first.alternatives.length, 1);
+
+    final overrideDay = reloaded.resolveForDate(DateTime(2026, 11, 18));
+    expect(overrideDay.isDateOverride, isTrue);
+    expect(overrideDay.schedule.defaultBoardingStop, 'Edzés után');
+    expect(overrideDay.schedule.afternoonAndCustomLegs.first.line, '8020');
   });
 }

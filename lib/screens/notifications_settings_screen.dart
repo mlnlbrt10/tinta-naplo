@@ -872,32 +872,25 @@ class _NotificationsSettingsScreenState
           builder: (_, __) {
             final theme = Theme.of(sheetCtx);
             final scheme = theme.colorScheme;
-            final bottomInset = MediaQuery.viewInsetsOf(sheetCtx).bottom;
-            return Padding(
-              padding: EdgeInsets.only(bottom: bottomInset),
-              child: FrostedBottomSheetSurface(
-                prefs: activePrefs,
-                topRadius: 28.0,
-                showDragHandle: true,
-                includeSafeAreaBottom: true,
-                padding: EdgeInsets.zero,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,
-                  ),
-                  child: SingleChildScrollView(
-                    physics: const FloatingSheetScrollPhysics(
-                      parent: AlwaysScrollableScrollPhysics(),
-                    ),
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                    child: _buildCategoryEditorBody(
-                      sheetCtx,
-                      theme,
-                      scheme,
-                      activePrefs,
-                      category,
-                    ),
-                  ),
+            return FrostedBottomSheetSurface(
+              prefs: activePrefs,
+              topRadius: 28.0,
+              showDragHandle: true,
+              includeSafeAreaBottom: true,
+              padding: EdgeInsets.zero,
+              child: SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                physics: const FloatingSheetScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                child: _buildCategoryEditorBody(
+                  sheetCtx,
+                  theme,
+                  scheme,
+                  activePrefs,
+                  category,
                 ),
               ),
             );
@@ -1387,6 +1380,7 @@ class _NotificationsSettingsScreenState
             key: ValueKey<String>('notification-title-${category.keyName}'),
             controller: _titleControllers[category],
             focusNode: _titleFocusNodes[category],
+            scrollPadding: const EdgeInsets.only(bottom: 96.0),
             autocorrect: true,
             enableSuggestions: true,
             decoration: InputDecoration(
@@ -1412,6 +1406,7 @@ class _NotificationsSettingsScreenState
             key: ValueKey<String>('notification-body-${category.keyName}'),
             controller: _bodyControllers[category],
             focusNode: _bodyFocusNodes[category],
+            scrollPadding: const EdgeInsets.only(bottom: 96.0),
             autocorrect: true,
             enableSuggestions: true,
             maxLines: 2,

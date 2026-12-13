@@ -519,8 +519,14 @@ Future<T?> showSoftBlurDialog<T>({
           reverseCurve: Curves.easeInCubic,
         );
         final bottomInset = MediaQuery.viewInsetsOf(dialogContext).bottom;
+        final safeTop = MediaQuery.paddingOf(dialogContext).top;
+        final availableMaxHeight = (MediaQuery.sizeOf(dialogContext).height -
+                bottomInset -
+                safeTop -
+                24.0)
+            .clamp(180.0, double.infinity);
         return AnimatedPadding(
-          duration: const Duration(milliseconds: 180),
+          duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
           padding: EdgeInsets.only(bottom: bottomInset),
           child: ScaleTransition(
@@ -540,9 +546,7 @@ Future<T?> showSoftBlurDialog<T>({
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
                     maxWidth: maxWidth,
-                    maxHeight:
-                        (MediaQuery.sizeOf(dialogContext).height - bottomInset) *
-                            0.88,
+                    maxHeight: availableMaxHeight,
                   ),
                   child: LiquidGlassSurface(
                     prefs: prefs,

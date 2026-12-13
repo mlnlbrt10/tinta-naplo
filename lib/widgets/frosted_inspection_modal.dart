@@ -219,7 +219,7 @@ class BoomerangBadgeHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final trimmed = tag?.trim();
-    if (trimmed == null || trimmed.isEmpty) return child;
+    if (isIOSPlatform || trimmed == null || trimmed.isEmpty) return child;
     return Hero(
       tag: trimmed,
       createRectTween: (begin, end) =>
@@ -1024,8 +1024,8 @@ Future<T?> showFloatingGlassSheet<T>({
         barrierDismissible: barrierDismissible,
         barrierColor: resolvedBarrierColor,
         barrierLabel: resolvedBarrierLabel,
-        transitionDuration: const Duration(milliseconds: 300),
-        reverseTransitionDuration: const Duration(milliseconds: 240),
+        transitionDuration: const Duration(milliseconds: 240),
+        reverseTransitionDuration: const Duration(milliseconds: 200),
         pageBuilder: (sheetCtx, animation, secondaryAnimation) {
           final Widget constrained = Align(
             alignment: Alignment.bottomCenter,
@@ -1075,17 +1075,23 @@ Future<T?> showFloatingGlassSheet<T>({
           return page;
         },
         transitionsBuilder: (_, animation, __, child) {
-          final fade = CurvedAnimation(
+          final curved = CurvedAnimation(
             parent: animation,
             curve: Curves.easeOutCubic,
             reverseCurve: Curves.easeInCubic,
           );
           return FadeTransition(
-            opacity: fade,
-            child: RepaintBoundary(
-              child: Material(
-                type: MaterialType.transparency,
-                child: child,
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0.0, 0.045),
+                end: Offset.zero,
+              ).animate(curved),
+              child: RepaintBoundary(
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: child,
+                ),
               ),
             ),
           );
@@ -1193,6 +1199,16 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final media = MediaQuery.of(context);
     final safeBottom = math.max(media.padding.bottom, media.viewPadding.bottom);
+    final safeTop = math.max(media.padding.top, media.viewPadding.top);
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomMargin = math.max(
+      includeSafeAreaBottom ? (safeBottom + 10.0) : 10.0,
+      viewInsetsBottom + 12.0,
+    );
+    final availableMaxHeight = math.max(
+      180.0,
+      media.size.height - viewInsetsBottom - safeTop - 24.0,
+    );
     final double cardRadiusValue = math.max(topRadius, 28.0);
     final radius = BorderRadius.circular(cardRadiusValue);
     final resolvedPadding = padding ?? EdgeInsets.zero;
@@ -1224,13 +1240,17 @@ class FrostedBottomSheetSurface extends StatelessWidget {
         ],
       ),
     );
-    final inner = includeSafeAreaBottom
-        ? MediaQuery.removePadding(
-            context: context,
-            removeBottom: true,
-            child: rawInner,
-          )
-        : rawInner;
+    final inner = MediaQuery.removeViewInsets(
+      context: context,
+      removeBottom: true,
+      child: includeSafeAreaBottom
+          ? MediaQuery.removePadding(
+              context: context,
+              removeBottom: true,
+              child: rawInner,
+            )
+          : rawInner,
+    );
 
     final darkFloatingFill = const Color(0xFF141816);
     final darkFloatingBorder = const Color(0xFF222825);
@@ -1372,14 +1392,19 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     final Widget result = SafeArea(
       top: false,
       bottom: false,
-      child: Padding(
+      child: AnimatedPadding(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
         padding: EdgeInsets.fromLTRB(
           12.0,
           0.0,
           12.0,
-          includeSafeAreaBottom ? (safeBottom + 10.0) : 10.0,
+          bottomMargin,
         ),
-        child: card,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: availableMaxHeight),
+          child: card,
+        ),
       ),
     );
 
@@ -3314,31 +3339,25 @@ Future<DateTime?> showTintaDatePickerSheet({
     context: context,
     prefs: effectivePrefs,
     builder: (sheetCtx) {
-      final bottomInset = MediaQuery.viewInsetsOf(sheetCtx).bottom;
-      return AnimatedPadding(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        padding: EdgeInsets.only(bottom: bottomInset),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 440,
-            maxHeight: (MediaQuery.sizeOf(sheetCtx).height - bottomInset) * 0.86,
-          ),
-          child: FrostedBottomSheetSurface(
-            prefs: effectivePrefs,
-            showDragHandle: true,
-            padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
-            child: SingleChildScrollView(
-              physics: const FloatingSheetScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
-              ),
-              child: _TintaDatePickerContent(
-                initialDate: initialDate,
-                today: effectiveToday,
-                firstDate: firstDate,
-                lastDate: lastDate,
-                prefs: effectivePrefs,
-              ),
+      return ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: 440,
+        ),
+        child: FrostedBottomSheetSurface(
+          prefs: effectivePrefs,
+          showDragHandle: true,
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+          child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            physics: const FloatingSheetScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            child: _TintaDatePickerContent(
+              initialDate: initialDate,
+              today: effectiveToday,
+              firstDate: firstDate,
+              lastDate: lastDate,
+              prefs: effectivePrefs,
             ),
           ),
         ),

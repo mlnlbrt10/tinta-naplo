@@ -1247,6 +1247,7 @@ class _SpecialModePinDialogState extends State<_SpecialModePinDialog> {
         TextField(
           key: const ValueKey<String>('dev-special-mode-pin-input'),
           controller: _pinController,
+          scrollPadding: const EdgeInsets.only(bottom: 96.0),
           obscureText: true,
           autofocus: true,
           keyboardType: TextInputType.number,
@@ -2276,6 +2277,7 @@ class _DeveloperAppearanceSubPageState
                     TextField(
                       key: const ValueKey<String>('dev-custom-skin-editor'),
                       controller: _cssSkinController,
+                      scrollPadding: const EdgeInsets.only(bottom: 96.0),
                       autocorrect: false,
                       enableSuggestions: false,
                       minLines: 7,
@@ -4587,6 +4589,7 @@ class _DeveloperSystemCacheSubPageState
                   TextField(
                     key: const ValueKey<String>('dev-test-tools-password-input'),
                     controller: _passwordController,
+                    scrollPadding: const EdgeInsets.only(bottom: 96.0),
                     obscureText: true,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _attemptUnlockTestTools(activePrefs),

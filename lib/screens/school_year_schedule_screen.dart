@@ -2668,25 +2668,18 @@ class _CustomUrlSheetContentState extends State<_CustomUrlSheetContent> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final closeMode = widget.prefs.modalCloseMode;
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return AnimatedPadding(
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 520,
-          maxHeight: (MediaQuery.sizeOf(context).height - bottomInset) * 0.86,
-        ),
-        child: FrostedBottomSheetSurface(
-          topRadius: 26,
-          prefs: widget.prefs,
-          showDragHandle: true,
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-          child: SingleChildScrollView(
-            physics: const FloatingSheetScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: FrostedBottomSheetSurface(
+        topRadius: 26,
+        prefs: widget.prefs,
+        showDragHandle: true,
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          physics: const FloatingSheetScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2734,6 +2727,7 @@ class _CustomUrlSheetContentState extends State<_CustomUrlSheetContent> {
                 TextField(
                   key: const ValueKey<String>('school-year-custom-url-input'),
                   controller: _ctrl,
+                  scrollPadding: const EdgeInsets.only(bottom: 96.0),
                   autofocus: true,
                   keyboardType: TextInputType.url,
                   decoration: InputDecoration(
@@ -2829,7 +2823,6 @@ class _CustomUrlSheetContentState extends State<_CustomUrlSheetContent> {
             ),
           ),
         ),
-      ),
     );
   }
 }
@@ -2868,25 +2861,18 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final closeMode = widget.prefs.modalCloseMode;
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return AnimatedPadding(
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 520,
-          maxHeight: (MediaQuery.sizeOf(context).height - bottomInset) * 0.88,
-        ),
-        child: FrostedBottomSheetSurface(
-          topRadius: 26,
-          prefs: widget.prefs,
-          showDragHandle: true,
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-          child: SingleChildScrollView(
-            physics: const FloatingSheetScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: FrostedBottomSheetSurface(
+        topRadius: 26,
+        prefs: widget.prefs,
+        showDragHandle: true,
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          physics: const FloatingSheetScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2910,6 +2896,7 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _titleCtrl,
+                  scrollPadding: const EdgeInsets.only(bottom: 96.0),
                   decoration: InputDecoration(
                     labelText: uwu('Megnevezés (pl. Diáknap)'),
                     border: OutlineInputBorder(
@@ -3057,6 +3044,7 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: _descCtrl,
+                  scrollPadding: const EdgeInsets.only(bottom: 96.0),
                   decoration: InputDecoration(
                     labelText: uwu('Megjegyzés (opcionális)'),
                     border: OutlineInputBorder(
@@ -3157,7 +3145,6 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
             ),
           ),
         ),
-      ),
     );
   }
 }

@@ -243,6 +243,23 @@ class TintaWrappedService {
     return null;
   }
 
+  /// Seasonal Wrapped pill period in the Profile modal:
+  /// - Jan 15..25 (inclusive): "Félévi Wrapped" -> [TintaWrappedPeriod.semester]
+  /// - Jun 10..Aug 31 (inclusive): "Év végi Wrapped" -> [TintaWrappedPeriod.endOfYear]
+  /// - Outside these windows: `null` (hidden)
+  static TintaWrappedPeriod? activeProfileMenuWrappedPeriod(DateTime now) {
+    final local = now.toLocal();
+    if (local.month == 1 && local.day >= 15 && local.day <= 25) {
+      return TintaWrappedPeriod.semester;
+    }
+    if ((local.month == 6 && local.day >= 10) ||
+        local.month == 7 ||
+        local.month == 8) {
+      return TintaWrappedPeriod.endOfYear;
+    }
+    return null;
+  }
+
   /// Whether the compact Monthly Recap Play button should appear in the Home
   /// top-right header (every 1st day of the month OR when simulated in Dev Options).
   static bool shouldShowMonthlyPlayButton(

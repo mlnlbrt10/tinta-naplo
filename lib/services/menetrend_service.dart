@@ -57,6 +57,21 @@ class TransitStopResult {
   });
 }
 
+/// A real transit route/line suggestion returned by MÁVPlusz OTP2 search.
+class TransitRouteSuggestion {
+  final String shortName;
+  final String longName;
+  final MenetrendTransportMode mode;
+
+  const TransitRouteSuggestion({
+    required this.shortName,
+    required this.longName,
+    required this.mode,
+  });
+
+  String get displayLine => shortName.isNotEmpty ? shortName : longName;
+}
+
 class MenetrendStop {
   final String name;
   final String? platformCode;
@@ -1177,6 +1192,63 @@ class MenetrendService {
         _coordCache[name] = coord;
         _coordCache[name.trim().toLowerCase()] = coord;
         out.add(TransitStopResult(name: name, lat: lat, lon: lon));
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Searches real transit lines/routes by number or name in the MÁVPlusz OTP2
+  /// GraphQL index for live autocomplete in commute planning.
+  Future<List<TransitRouteSuggestion>> searchRoutes(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    try {
+      final escaped = jsonEncode(q);
+      final response = await _http
+          .post(
+            Uri.parse('$mavPluszBaseUrl/index/graphql'),
+            headers: mavHeaders,
+            body: jsonEncode({
+              'query':
+                  '{ routes(name: $escaped) { gtfsId shortName longName mode } }',
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (response.statusCode != 200) return const [];
+      final decoded = _decodeJsonResponse(response);
+      if (decoded is! Map) return const [];
+      final routes = decoded['data']?['routes'];
+      if (routes is! List) return const [];
+      final seen = <String>{};
+      final out = <TransitRouteSuggestion>[];
+      for (final raw in routes) {
+        if (raw is! Map) continue;
+        final rawShort = (raw['shortName'] ?? '').toString().trim();
+        final rawLong = (raw['longName'] ?? '').toString().trim();
+        final modeStr = (raw['mode'] ?? '').toString().toUpperCase();
+        final mode = modeStr == 'RAIL' || modeStr == 'TRAMTRAIN'
+            ? MenetrendTransportMode.rail
+            : MenetrendTransportMode.coach;
+        final cleanShort = sanitizeTransitLineName(
+          rawShortName: rawShort,
+          rawLongName: rawLong,
+          mode: mode,
+        );
+        final cleanLong = sanitizeRouteLongName(rawLong);
+        final display = cleanShort.isNotEmpty ? cleanShort : cleanLong;
+        if (display.isEmpty) continue;
+        final dedupKey = '${display.toLowerCase()}|${cleanLong.toLowerCase()}';
+        if (!seen.add(dedupKey)) continue;
+        out.add(
+          TransitRouteSuggestion(
+            shortName: cleanShort,
+            longName: cleanLong,
+            mode: mode,
+          ),
+        );
+        if (out.length >= 12) break;
       }
       return out;
     } catch (_) {

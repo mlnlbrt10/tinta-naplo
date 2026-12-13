@@ -109,28 +109,19 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
       let totalWidth = max(1.0, geo.size.width)
       let barHeight = geo.size.height > 0 ? min(targetHeight, geo.size.height) : targetHeight
       let isWideBar = totalWidth >= 180.0
-      let baseSX: CGFloat = isWideBar ? 1.055 : 1.16
-      let maxSX: CGFloat = isWideBar ? 1.10 : 1.26
-      let pullX = min(1.0, abs(dragTranslation.width) / 56.0)
-      let pullY = min(1.0, abs(dragTranslation.height) / 48.0)
-      let verticalDominant = abs(dragTranslation.height) > abs(dragTranslation.width) && abs(dragTranslation.height) > 6.0
-      let outerStretchX: CGFloat = isScrubbing
-        ? (verticalDominant
-            ? (isWideBar ? 1.03 : max(0.92, baseSX - pullY * (baseSX - 0.92)))
-            : (baseSX + pullX * (maxSX - baseSX)))
-        : 1.0
-      let outerStretchY: CGFloat = isScrubbing
-        ? (verticalDominant
-            ? (1.11 + pullY * (1.26 - 1.11))
-            : max(0.92, 1.11 - pullX * (1.11 - 0.92)))
-        : 1.0
-      let shiftX: CGFloat = isScrubbing ? max(-8.0, min(8.0, dragTranslation.width * 0.16)) : 0.0
-      let shiftY: CGFloat = isScrubbing ? max(-8.0, min(8.0, dragTranslation.height * 0.22)) : 0.0
+      let outerStretchX: CGFloat = isScrubbing ? (isWideBar ? 1.025 : 1.07) : 1.0
+      let outerStretchY: CGFloat = isScrubbing ? (isWideBar ? 1.04 : 1.07) : 1.0
+      let shiftX: CGFloat = isScrubbing
+        ? (3.5 * (dragTranslation.width / (abs(dragTranslation.width) + 32.0)))
+        : 0.0
+      let shiftY: CGFloat = isScrubbing
+        ? (3.5 * (dragTranslation.height / (abs(dragTranslation.height) + 32.0)))
+        : 0.0
       containerBody(totalWidth: totalWidth, barHeight: barHeight)
         .frame(width: totalWidth, height: barHeight, alignment: .center)
         .scaleEffect(x: outerStretchX, y: outerStretchY)
         .offset(x: shiftX, y: shiftY)
-        .animation(.interactiveSpring(response: 0.30, dampingFraction: 0.45), value: isScrubbing)
+        .animation(.interactiveSpring(response: 0.30, dampingFraction: 0.72), value: isScrubbing)
         .contentShape(Capsule())
         .simultaneousGesture(
           DragGesture(minimumDistance: 0, coordinateSpace: .local)
@@ -459,8 +450,8 @@ private final class InlineSubTabBar: UITabBar {
 
   override func sizeThatFits(_ size: CGSize) -> CGSize {
     var fitted = super.sizeThatFits(size)
-    let targetH = bounds.height > 10.0 ? bounds.height : 54.0
-    fitted.height = max(54.0, targetH)
+    let targetH = bounds.height > 10.0 ? bounds.height : 62.0
+    fitted.height = max(62.0, min(64.0, targetH))
     return fitted
   }
 }
@@ -594,6 +585,13 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
       bar.isOpaque = false
       bar.clipsToBounds = false
       bar.itemPositioning = .fill
+      bar.itemSpacing = 0.0
+      bar.directionalLayoutMargins = NSDirectionalEdgeInsets(
+        top: 0,
+        leading: 2,
+        bottom: 0,
+        trailing: 2,
+      )
       bar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       containerView.addSubview(bar)
       inlineTabBar = bar
@@ -677,45 +675,31 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
   ) {
     guard let targetView: UIView = inlineTabBar ?? uiSegmentedControl else { return }
     if active {
+      let isWideBar = targetView.bounds.width >= 180.0
+      let sx: CGFloat = isWideBar ? 1.025 : 1.07
+      let sy: CGFloat = isWideBar ? 1.04 : 1.07
       if !isBubbleStretched {
         isBubbleStretched = true
         UIView.animate(
-          withDuration: 0.24,
+          withDuration: 0.22,
           delay: 0,
-          usingSpringWithDamping: 0.48,
-          initialSpringVelocity: 0.95,
+          usingSpringWithDamping: 0.72,
+          initialSpringVelocity: 0.6,
           options: [.allowUserInteraction, .beginFromCurrentState]
         ) {
-          let isWideBar = targetView.bounds.width >= 180.0
-          let sx: CGFloat = isWideBar ? 1.055 : 1.16
-          let sy: CGFloat = 1.11
           targetView.transform = CGAffineTransform(scaleX: sx, y: sy)
         }
         return
       }
-      let isWideBar = targetView.bounds.width >= 180.0
-      let maxSX: CGFloat = isWideBar ? 1.10 : 1.26
-      let minSX: CGFloat = isWideBar ? 1.03 : 1.16
-      let shiftX = max(-8.0, min(8.0, dragDeltaX * 0.14))
-      let shiftY = max(-8.0, min(8.0, dragDeltaY * 0.20))
-      let pullX = min(1.0, (abs(dragDeltaX) + abs(velocityX) * 0.02) / 72.0)
-      let pullY = min(1.0, abs(dragDeltaY) / 48.0)
-      let scaleX: CGFloat
-      let scaleY: CGFloat
-      if abs(dragDeltaY) > abs(dragDeltaX) && abs(dragDeltaY) > 6.0 {
-        scaleY = 1.11 + pullY * (1.26 - 1.11)
-        scaleX = isWideBar ? 1.03 : (1.16 - pullY * (1.16 - 0.92))
-      } else {
-        scaleX = minSX + pullX * (maxSX - minSX)
-        scaleY = max(0.92, 1.11 - pullX * (1.11 - 0.92))
-      }
+      let shiftX = 3.5 * (dragDeltaX / (abs(dragDeltaX) + 32.0))
+      let shiftY = 3.5 * (dragDeltaY / (abs(dragDeltaY) + 32.0))
       let targetTransform = CGAffineTransform(translationX: shiftX, y: shiftY)
-        .scaledBy(x: scaleX, y: scaleY)
+        .scaledBy(x: sx, y: sy)
       UIView.animate(
-        withDuration: 0.18,
+        withDuration: 0.16,
         delay: 0,
-        usingSpringWithDamping: 0.54,
-        initialSpringVelocity: 0.72,
+        usingSpringWithDamping: 0.72,
+        initialSpringVelocity: 0.6,
         options: [.allowUserInteraction, .beginFromCurrentState]
       ) {
         targetView.transform = targetTransform
@@ -727,10 +711,10 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
       }
       UIView.animate(
-        withDuration: 0.40,
+        withDuration: 0.30,
         delay: 0,
-        usingSpringWithDamping: 0.42,
-        initialSpringVelocity: 1.30,
+        usingSpringWithDamping: 0.72,
+        initialSpringVelocity: 0.6,
         options: [.allowUserInteraction, .beginFromCurrentState]
       ) {
         targetView.transform = .identity
@@ -947,7 +931,7 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     maxSlotWidth: CGFloat,
     fontSize: CGFloat
   ) -> UIImage {
-    let targetW = max(28.0, maxSlotWidth - 6.0)
+    let targetW = max(28.0, maxSlotWidth - 3.0)
     var resolvedFontSize = max(13.5, min(fontSize, 14.5))
     var font = UIFont.systemFont(ofSize: resolvedFontSize, weight: .semibold)
     let str = NSString(string: label)
@@ -965,7 +949,7 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     let drawScale = textSize.width > targetW ? (targetW / max(1.0, textSize.width)) : 1.0
     let drawnW = ceil(textSize.width * drawScale)
     let imgWidth = max(24.0, drawnW + 4.0)
-    let imgHeight = max(32.0, ceil(textSize.height) + 12.0)
+    let imgHeight = max(36.0, ceil(textSize.height) + 14.0)
     let size = CGSize(width: imgWidth, height: imgHeight)
     let renderer = UIGraphicsImageRenderer(size: size)
     let img = renderer.image { ctx in
@@ -1002,7 +986,7 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     let subSize = subStr.size(withAttributes: subAttrs)
     let width = ceil(max(topSize.width, subSize.width)) + 6.0
     let contentH = ceil(topSize.height + subSize.height + 1.0)
-    let size = CGSize(width: max(28.0, width), height: max(36.0, contentH + 12.0))
+    let size = CGSize(width: max(28.0, width), height: max(40.0, contentH + 14.0))
     let renderer = UIGraphicsImageRenderer(size: size)
     let img = renderer.image { _ in
       let topX = (size.width - topSize.width) * 0.5
@@ -1017,7 +1001,7 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
   private func syncInlineTabBarItemsAndSelection(animated: Bool) {
     guard let bar = inlineTabBar, !model.items.isEmpty else { return }
     let availableW = containerView.bounds.width > 10.0 ? containerView.bounds.width : 350.0
-    let slotW = (availableW - 8.0) / CGFloat(max(1, model.items.count))
+    let slotW = availableW / CGFloat(max(1, model.items.count))
     let widthChanged = abs(availableW - lastBuiltWidth) > 2.0
 
     if lastRebuiltItems != model.items || (bar.items?.count ?? 0) != model.items.count || widthChanged {

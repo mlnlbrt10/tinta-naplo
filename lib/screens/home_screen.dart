@@ -2414,68 +2414,6 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
-  Widget _buildTopBarMonthlyPlayButton(
-    ThemeData theme,
-    ColorScheme scheme,
-    UserProfilePrefs activePrefs,
-  ) {
-    if (!TintaWrappedService.shouldShowMonthlyPlayButton(_now(), activePrefs)) {
-      return const SizedBox.shrink();
-    }
-    final min = MinimalistTokens.of(activePrefs);
-    final isDark = theme.brightness == Brightness.dark;
-    final size = min.enabled ? 28.0 : 32.0;
-
-    return Padding(
-      padding: EdgeInsets.only(right: min.enabled ? 5 : 6),
-      child: Center(
-        child: Tooltip(
-          message: uwuLabel(
-            'Havi Összefoglaló',
-            enabled: activePrefs.uwuModeEnabled,
-          ),
-          child: isIOSPlatform
-              ? NativeIosGlassButton(
-                  key: const ValueKey<String>('home-monthly-recap-play-btn'),
-                  onTap: () => _openTintaWrapped(TintaWrappedPeriod.monthly),
-                  icon: Icons.play_arrow_rounded,
-                  sfSymbol: 'play.fill',
-                  shape: NativeIosGlassButtonShape.circle,
-                  width: size,
-                  height: size,
-                  iconSize: min.enabled ? 14 : 16,
-                  tintColor: scheme.primary,
-                  foregroundColor: isDark ? Colors.white : scheme.primary,
-                )
-              : TactileBounce(
-                  key: const ValueKey<String>('home-monthly-recap-play-btn'),
-                  pressedScale: 0.92,
-                  onTap: () => _openTintaWrapped(TintaWrappedPeriod.monthly),
-                  child: Container(
-                    width: size,
-                    height: size,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: scheme.primary.withValues(
-                        alpha: isDark ? 0.20 : 0.14,
-                      ),
-                      border: Border.all(
-                        color: scheme.primary.withValues(alpha: 0.45),
-                      ),
-                    ),
-                    child: Icon(
-                      Icons.play_arrow_rounded,
-                      size: min.enabled ? 16 : 18,
-                      color: isDark ? Colors.white : scheme.primary,
-                    ),
-                  ),
-                ),
-        ),
-      ),
-    );
-  }
-
   String get _activeTabHeroPrefix => switch (_activeDestination) {
         BottomNavDestination.home => 'home',
         BottomNavDestination.grades => 'grades',
@@ -2520,6 +2458,7 @@ class _HomeScreenState extends State<HomeScreen>
       onPrefsChanged: widget.onPrefsChanged,
       unreadMessagesCount: _unreadMessagesCount,
       onOpenMessages: _openMessagesScreen,
+      onOpenWrapped: _openTintaWrapped,
       onOpenFullSettings: () {
         Navigator.of(context).push(
           SmoothSharedAxisRoute(
@@ -2798,11 +2737,6 @@ class _HomeScreenState extends State<HomeScreen>
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    _buildTopBarMonthlyPlayButton(
-                                      theme,
-                                      scheme,
-                                      activePrefs,
-                                    ),
                                     _buildTopBarStreakBadge(
                                       theme,
                                       scheme,
@@ -2828,11 +2762,6 @@ class _HomeScreenState extends State<HomeScreen>
                           ),
                         ]
                       : [
-                          _buildTopBarMonthlyPlayButton(
-                            theme,
-                            scheme,
-                            activePrefs,
-                          ),
                           _buildTopBarStreakBadge(
                             theme,
                             scheme,
@@ -4273,7 +4202,6 @@ class _HomeScreenState extends State<HomeScreen>
                 ),
               ),
               const SizedBox(width: 8),
-              _buildTopBarMonthlyPlayButton(theme, scheme, _activePrefs),
               _buildTopBarStreakBadge(theme, scheme, headerInfo.activeAcctKey),
               ProfileTopBarAvatar(
                 prefs: _activePrefs,
@@ -5862,18 +5790,18 @@ class _HomeScreenState extends State<HomeScreen>
     final min = MinimalistTokens.of(_activePrefs);
     final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(_activePrefs);
     final hideIcons = isRealGlass || isIOSPlatform;
-    final barHeight = isIOSPlatform ? 54.0 : min.tabBarHeight;
+    final barHeight = isIOSPlatform ? 62.0 : min.tabBarHeight;
     return SizedBox(
       width: double.infinity,
       height: barHeight,
       child: LiquidBubbleTabBar(
         height: barHeight,
         fontSize: isIOSPlatform
-            ? 14.0
+            ? 14.5
             : (isRealGlass ? (min.enabled ? 11.0 : 11.5) : min.tabFontSize),
         padding: padding ??
             EdgeInsets.symmetric(
-              horizontal: isIOSPlatform ? 14.0 : min.horizontalPagePadding,
+              horizontal: isIOSPlatform ? 12.0 : min.horizontalPagePadding,
             ),
         itemPadding: isIOSPlatform
             ? const EdgeInsets.symmetric(horizontal: 5, vertical: 6.0)
