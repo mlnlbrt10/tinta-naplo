@@ -1950,30 +1950,34 @@ Widget _buildSubjectAbsenceItemsList(
           prefs: prefs,
           dateFormat: dateFormat,
           omission: o,
+          heroTag: 'absences_omission_${o.uid}',
           referenceLessons: referenceLessons,
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 11),
           child: Row(
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: statusColor.withValues(alpha: 0.35),
+              BoomerangBadgeHero(
+                tag: 'absences_omission_${o.uid}',
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: statusColor.withValues(alpha: 0.35),
+                    ),
                   ),
-                ),
-                child: Text(
-                  periodLabel,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: statusColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  child: Text(
+                    periodLabel,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: statusColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ),
@@ -2735,6 +2739,8 @@ class _DayTimetableOmissionsSheetState
                                         prefs: widget.prefs,
                                         dateFormat: widget.dateFormat,
                                         omission: omission,
+                                        heroTag:
+                                            'absences_slot_omission_${omission.uid}',
                                       )
                                   : null,
                               child: Container(
@@ -2755,28 +2761,33 @@ class _DayTimetableOmissionsSheetState
                                 ),
                                 child: Row(
                                   children: [
-                                    Container(
-                                      width: 34,
-                                      height: 34,
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        color: slotColor ??
-                                            scheme.onSurface
-                                                .withValues(alpha: 0.08),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: Text(
-                                        periodLabel,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w800,
-                                          color: isMissed
-                                              ? Colors.white
-                                              : scheme.onSurface
-                                                  .withValues(alpha: 0.65),
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
+                                    BoomerangBadgeHero(
+                                      tag: omission != null
+                                          ? 'absences_slot_omission_${omission.uid}'
+                                          : null,
+                                      child: Container(
+                                        width: 34,
+                                        height: 34,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: slotColor ??
+                                              scheme.onSurface
+                                                  .withValues(alpha: 0.08),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Text(
+                                          periodLabel,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                            color: isMissed
+                                                ? Colors.white
+                                                : scheme.onSurface
+                                                    .withValues(alpha: 0.65),
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),

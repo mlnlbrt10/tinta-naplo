@@ -9,6 +9,7 @@ import '../services/grade_streak_service.dart';
 import '../services/token_storage_service.dart';
 import '../theme/minimalist_tokens.dart';
 import '../theme/oled_theme.dart';
+import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import 'animation_helpers.dart';
 import 'frosted_inspection_modal.dart';
@@ -25,6 +26,7 @@ class GradeStreakHeaderPill extends StatefulWidget {
   final UserProfilePrefs prefs;
   final bool compact;
   final bool headerMode;
+  final String heroTag;
 
   const GradeStreakHeaderPill({
     super.key,
@@ -34,6 +36,7 @@ class GradeStreakHeaderPill extends StatefulWidget {
     required this.prefs,
     this.compact = false,
     this.headerMode = false,
+    this.heroTag = 'home_grade_streak_badge_hero',
   });
 
   @override
@@ -97,6 +100,7 @@ class _GradeStreakHeaderPillState extends State<GradeStreakHeaderPill> {
             omissions: widget.omissions,
             accountKey: widget.accountKey,
             prefs: widget.prefs,
+            heroTag: widget.heroTag,
           );
         }
 
@@ -115,7 +119,7 @@ class _GradeStreakHeaderPillState extends State<GradeStreakHeaderPill> {
           children: [
             widget.headerMode
                 ? BoomerangBadgeHero(
-                    tag: 'grade_streak_badge_hero',
+                    tag: widget.heroTag,
                     child: flameIcon,
                   )
                 : flameIcon,
@@ -228,28 +232,50 @@ class _GradeStreakHeaderPillState extends State<GradeStreakHeaderPill> {
                     child: rowContent,
                   ),
                 )
-              : TactileBounce(
-                  key: const ValueKey<String>('grade-streak-header-pill'),
-                  pressedScale: 0.95,
-                  onTap: openModal,
-                  child: Container(
-                    height: headerHeight,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: min.enabled ? 10 : 12,
-                    ),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(999),
-                      color:
-                          scheme.surfaceContainerHigh.withValues(alpha: 0.72),
-                      border: Border.all(
-                        color: borderColor,
-                        width: borderWidth,
+              : (isIOSPlatform
+                  ? IosLiquidRubberBounce(
+                      key: const ValueKey<String>('grade-streak-header-pill'),
+                      onTap: openModal,
+                      child: Container(
+                        height: headerHeight,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: min.enabled ? 10 : 12,
+                        ),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: borderColor,
+                            width: borderWidth,
+                          ),
+                          color: scheme.surfaceContainerHigh
+                              .withValues(alpha: 0.72),
+                        ),
+                        child: rowContent,
                       ),
-                    ),
-                    child: rowContent,
-                  ),
-                );
+                    )
+                  : TactileBounce(
+                      key: const ValueKey<String>('grade-streak-header-pill'),
+                      pressedScale: 0.95,
+                      onTap: openModal,
+                      child: Container(
+                        height: headerHeight,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: min.enabled ? 10 : 12,
+                        ),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          color: scheme.surfaceContainerHigh
+                              .withValues(alpha: 0.72),
+                          border: Border.all(
+                            color: borderColor,
+                            width: borderWidth,
+                          ),
+                        ),
+                        child: rowContent,
+                      ),
+                    ));
           return Tooltip(
             message: uwuLabel('Jegy Széria & Szériamentő', enabled: uwuOn),
             child: pill,
@@ -483,6 +509,7 @@ Future<void> showGradeStreakBreakdownModal(
   required String accountKey,
   required UserProfilePrefs prefs,
   Rect? sourceRect,
+  String heroTag = 'home_grade_streak_badge_hero',
 }) async {
   final capturedRect = sourceRect ?? captureSourceRect(context);
   await GradeStreakService.instance.loadConfig(accountKey);
@@ -497,6 +524,7 @@ Future<void> showGradeStreakBreakdownModal(
       omissions: omissions,
       accountKey: accountKey,
       prefs: prefs,
+      heroTag: heroTag,
     ),
   );
 }
@@ -506,12 +534,14 @@ class _GradeStreakBreakdownSheet extends StatefulWidget {
   final List<Omission> omissions;
   final String accountKey;
   final UserProfilePrefs prefs;
+  final String heroTag;
 
   const _GradeStreakBreakdownSheet({
     required this.allGrades,
     required this.omissions,
     required this.accountKey,
     required this.prefs,
+    this.heroTag = 'home_grade_streak_badge_hero',
   });
 
   @override
@@ -763,7 +793,7 @@ class _GradeStreakBreakdownSheetState extends State<_GradeStreakBreakdownSheet> 
           (ctx) => Row(
                 children: [
                   BoomerangBadgeHero(
-                    tag: 'grade_streak_badge_hero',
+                    tag: widget.heroTag,
                     child: Container(
                       width: 40,
                       height: 40,

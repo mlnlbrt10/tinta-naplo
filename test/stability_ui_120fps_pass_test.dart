@@ -818,49 +818,52 @@ void main() {
         expect(find.textContaining('Első feladat'), findsOneWidget);
         expect(find.textContaining('Második feladat'), findsOneWidget);
 
-        // Zero-gap concentric 6px nav pill padding & matching slot pill geometry
+        // Zero-gap concentric 7px nav pill padding & matching scaled slot pill geometry on Android
         final navGlass = tester.widget<LiquidGlassSurface>(
           find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
         );
-        expect(navGlass.padding, equals(const EdgeInsets.all(6.0)));
-        expect(navGlass.borderRadius, equals(BorderRadius.circular(29.0)));
+        expect(navGlass.padding, equals(const EdgeInsets.all(7.0)));
+        expect(navGlass.borderRadius, equals(BorderRadius.circular(34.0)));
         final pillTrack = tester.widget<LiquidSpringPillTrack>(
           find.descendant(
             of: find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
             matching: find.byType(LiquidSpringPillTrack),
           ),
         );
-        expect(pillTrack.height, closeTo(46.0, 0.01));
-        expect(pillTrack.pillWidth, closeTo(64.0, 0.01));
-        expect(pillTrack.pillHeight, closeTo(46.0, 0.01));
+        expect(pillTrack.height, closeTo(54.0, 0.01));
+        expect(pillTrack.pillHeight, closeTo(54.0, 0.01));
         final navRect = tester.getRect(
           find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
         );
-        expect(navRect.height, closeTo(58.0, 0.01));
-        // With fewer than 5 items, nav bar scales dynamically instead of stretching full width
-        expect(navRect.width, lessThan(tester.view.physicalSize.width));
+        expect(navRect.height, closeTo(68.0, 0.01));
+        expect(navRect.left, closeTo(24.0, 0.01));
+        expect(
+          tester.view.physicalSize.width / tester.view.devicePixelRatio -
+              navRect.right,
+          closeTo(24.0, 0.01),
+        );
         final activePillRect = tester.getRect(
           find.descendant(
             of: find.byKey(const ValueKey<String>('floating-bottom-nav-glass')),
             matching: find.byType(Material3TonalPillSurface),
           ),
         );
-        expect(activePillRect.left - navRect.left, closeTo(6.0, 0.01));
-        expect(activePillRect.top - navRect.top, closeTo(6.0, 0.01));
-        expect(navRect.bottom - activePillRect.bottom, closeTo(6.0, 0.01));
+        expect(activePillRect.left - navRect.left, closeTo(7.0, 0.01));
+        expect(activePillRect.top - navRect.top, closeTo(7.0, 0.01));
+        expect(navRect.bottom - activePillRect.bottom, closeTo(7.0, 0.01));
 
         // Upcoming exams section header uses clean typography (no orange icon)
         expect(find.text('Közelgő számonkérések'), findsOneWidget);
         expect(find.byIcon(Icons.event_note_rounded), findsNothing);
 
-        // Exam rows use exact 40dp monochrome circular badges matching grade size parity
+        // Exam rows use unified 44dp circular badges matching Android Hero modal parity
         final examBadgeFinder = find.byKey(
           const ValueKey<String>('exam-card-subject-badge-t-2'),
         );
         expect(examBadgeFinder, findsOneWidget);
         final examBadgeSize = tester.getSize(examBadgeFinder);
-        expect(examBadgeSize.width, closeTo(40.0, 0.01));
-        expect(examBadgeSize.height, closeTo(40.0, 0.01));
+        expect(examBadgeSize.width, closeTo(44.0, 0.01));
+        expect(examBadgeSize.height, closeTo(44.0, 0.01));
         final examBadgeBox = tester.widget<Container>(
           find.descendant(
             of: examBadgeFinder,

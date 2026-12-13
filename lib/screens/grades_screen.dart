@@ -270,6 +270,7 @@ class TranslucentGradeBadge extends StatelessWidget {
     this.size = 42,
     this.fontSize,
     this.borderRadius,
+    this.unifiedStyle = false,
   });
 
   final String text;
@@ -277,9 +278,19 @@ class TranslucentGradeBadge extends StatelessWidget {
   final double size;
   final double? fontSize;
   final BorderRadius? borderRadius;
+  final bool unifiedStyle;
 
   @override
   Widget build(BuildContext context) {
+    if (unifiedStyle && borderRadius == null) {
+      return buildUnifiedBadge(
+        context,
+        text: text,
+        color: color,
+        size: size,
+        fontSize: fontSize,
+      );
+    }
     final brightness = Theme.of(context).brightness;
     final fg = OledTheme.semanticForeground(color, brightness);
     final bg = OledTheme.tonalBadgeBackground(color, brightness);
@@ -1865,36 +1876,41 @@ class _GradesScreenState extends State<GradesScreen>
     final effectivePrefs =
         AppProvidersScope.maybeOf(context)?.settings.prefs ?? widget.prefs;
     final min = MinimalistTokens.of(effectivePrefs);
-    return LiquidBubbleTabBar(
-      height: isIOSPlatform ? 45.0 : (min.enabled ? 31 : 40),
-      fontSize: isIOSPlatform ? 13.5 : (min.enabled ? 10.5 : 12),
-      padding: EdgeInsets.symmetric(horizontal: min.horizontalPagePadding),
-      itemPadding: isIOSPlatform
-          ? const EdgeInsets.symmetric(horizontal: 5, vertical: 4.5)
-          : (min.enabled
-              ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
-              : const EdgeInsets.symmetric(horizontal: 5, vertical: 5)),
-      liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
-      realGlassStyle: RealGlassBarStyle.borderlessLens,
-      realGlassSegmentHorizontalPadding: 8.0,
-      selectedIndex: selectedIdx < 0 ? 0 : selectedIdx,
-      items: [
-        for (final mode in SubjectSortMode.values)
-          LiquidBubbleTabItem(
-            label: uwuLabel(
-              isIOSPlatform
-                  ? switch (mode) {
-                      SubjectSortMode.alphabetical => 'A-Z',
-                      SubjectSortMode.averageAsc => 'Átlag ↑',
-                      SubjectSortMode.averageDesc => 'Átlag ↓',
-                    }
-                  : mode.label,
-              enabled: effectivePrefs.uwuModeEnabled,
+    return SizedBox(
+      width: double.infinity,
+      child: LiquidBubbleTabBar(
+        height: isIOSPlatform ? 54.0 : (min.enabled ? 31 : 40),
+        fontSize: isIOSPlatform ? 14.0 : (min.enabled ? 10.5 : 12),
+        padding: EdgeInsets.symmetric(
+          horizontal: isIOSPlatform ? 14.0 : min.horizontalPagePadding,
+        ),
+        itemPadding: isIOSPlatform
+            ? const EdgeInsets.symmetric(horizontal: 5, vertical: 6.0)
+            : (min.enabled
+                ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
+                : const EdgeInsets.symmetric(horizontal: 5, vertical: 5)),
+        liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
+        realGlassStyle: RealGlassBarStyle.borderlessLens,
+        realGlassSegmentHorizontalPadding: 8.0,
+        selectedIndex: selectedIdx < 0 ? 0 : selectedIdx,
+        items: [
+          for (final mode in SubjectSortMode.values)
+            LiquidBubbleTabItem(
+              label: uwuLabel(
+                isIOSPlatform
+                    ? switch (mode) {
+                        SubjectSortMode.alphabetical => 'A-Z',
+                        SubjectSortMode.averageAsc => 'Átlag ↑',
+                        SubjectSortMode.averageDesc => 'Átlag ↓',
+                      }
+                    : mode.label,
+                enabled: effectivePrefs.uwuModeEnabled,
+              ),
+              icon: isIOSPlatform ? null : mode.icon,
             ),
-            icon: isIOSPlatform ? null : mode.icon,
-          ),
-      ],
-      onSelected: (idx) => _selectSortMode(SubjectSortMode.values[idx]),
+        ],
+        onSelected: (idx) => _selectSortMode(SubjectSortMode.values[idx]),
+      ),
     );
   }
 
@@ -6438,7 +6454,7 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
     final cleanMode = OledTheme.capitalizeFirst(grade.mode?.description ?? '');
     final cleanType = OledTheme.capitalizeFirst(grade.type.description);
     final teacherDisplay = _prefs.resolveTeacherName(grade.teacher);
-    final heroTag = 'subj_grade_${grade.uid}';
+    final heroTag = 'grades_grade_${grade.uid}';
     final settings = AppProvidersScope.maybeOf(context)?.settings;
     final isMinimalist = (settings?.prefs ?? _prefs).minimalistModeEnabled;
     final evalTypeText = cleanMode.isNotEmpty ? cleanMode : cleanType;
@@ -6482,8 +6498,9 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
             child: TranslucentGradeBadge(
               text: badgeText,
               color: badgeColor,
-              size: min.enabled ? 28 : 40,
-              fontSize: min.enabled ? 13 : 16,
+              size: min.enabled ? 28 : (isAndroidPlatform ? 44 : 40),
+              fontSize: min.enabled ? 13 : (isAndroidPlatform ? 18 : 16),
+              unifiedStyle: isAndroidPlatform && !min.enabled,
             ),
           ),
           SizedBox(width: min.enabled ? 9 : 12),

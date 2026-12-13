@@ -77,7 +77,9 @@ private final class InteractiveControlHostingContainerView: UIView {
 
     layer.cornerRadius = radius
     layer.cornerCurve = curve
-    clipsToBounds = true
+    // Allow interactive subviews to expand smoothly beyond resting bounds on
+    // touch-down & drag stretch without clipping the outer glass bubble.
+    clipsToBounds = false
     for subview in subviews {
       subview.backgroundColor = .clear
       subview.isOpaque = false
@@ -87,7 +89,7 @@ private final class InteractiveControlHostingContainerView: UIView {
       subview.layer.borderColor = nil
       subview.layer.cornerRadius = radius
       subview.layer.cornerCurve = curve
-      subview.clipsToBounds = true
+      subview.clipsToBounds = false
     }
   }
 
@@ -376,12 +378,15 @@ private final class NativeGlassCapsuleControl: UIControl, UIGestureRecognizerDel
   var titleText: String = ""
   var onTapAction: (() -> Void)?
   private var panStretchRecognizer: UIPanGestureRecognizer?
+  private var longPressStretchRecognizer: UILongPressGestureRecognizer?
+  private var isRubberStretched: Bool = false
+  private var dragAnchorInSuperview: CGPoint?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     backgroundColor = .clear
     isOpaque = false
-    clipsToBounds = true
+    clipsToBounds = false
     layer.backgroundColor = UIColor.clear.cgColor
     layer.shadowOpacity = 0
     layer.borderWidth = 0
@@ -425,9 +430,14 @@ private final class NativeGlassCapsuleControl: UIControl, UIGestureRecognizerDel
     badgeLabel.isHidden = true
     addSubview(badgeLabel)
 
-    addTarget(self, action: #selector(handleTouchDown), for: [.touchDown, .touchDragEnter])
     addTarget(self, action: #selector(handleTouchUpInside), for: .touchUpInside)
-    addTarget(self, action: #selector(handleTouchCancel), for: [.touchCancel, .touchDragExit, .touchUpOutside])
+
+    let press = UILongPressGestureRecognizer(target: self, action: #selector(handleCapsuleTouchPress(_:)))
+    press.minimumPressDuration = 0.0
+    press.cancelsTouchesInView = false
+    press.delegate = self
+    addGestureRecognizer(press)
+    longPressStretchRecognizer = press
 
     let pan = UIPanGestureRecognizer(target: self, action: #selector(handleCapsulePan(_:)))
     pan.cancelsTouchesInView = false
@@ -447,79 +457,130 @@ private final class NativeGlassCapsuleControl: UIControl, UIGestureRecognizerDel
     return true
   }
 
-  @objc private func handleCapsulePan(_ recognizer: UIPanGestureRecognizer) {
+  private func animateTouchDownStretch() {
+    if !isRubberStretched {
+      isRubberStretched = true
+    }
+    UIView.animate(
+      withDuration: 0.24,
+      delay: 0,
+      usingSpringWithDamping: 0.48,
+      initialSpringVelocity: 0.95,
+      options: [.allowUserInteraction, .beginFromCurrentState]
+    ) {
+      self.transform = CGAffineTransform(scaleX: 1.16, y: 1.11)
+    }
+  }
+
+  private func animateDragDeformation(dx: CGFloat, dy: CGFloat) {
+    let shiftX = max(-8.0, min(8.0, dx * 0.25))
+    let shiftY = max(-8.0, min(8.0, dy * 0.25))
+    let scaleX: CGFloat
+    let scaleY: CGFloat
+    if abs(dx) >= abs(dy) {
+      let pull = min(1.0, abs(dx) / 56.0)
+      scaleX = 1.16 + pull * (1.26 - 1.16)
+      scaleY = 1.11 - pull * (1.11 - 0.92)
+    } else {
+      let pull = min(1.0, abs(dy) / 48.0)
+      scaleY = 1.11 + pull * (1.26 - 1.11)
+      scaleX = 1.16 - pull * (1.16 - 0.92)
+    }
+    UIView.animate(
+      withDuration: 0.16,
+      delay: 0,
+      usingSpringWithDamping: 0.56,
+      initialSpringVelocity: 0.7,
+      options: [.allowUserInteraction, .beginFromCurrentState]
+    ) {
+      self.transform = CGAffineTransform(translationX: shiftX, y: shiftY)
+        .scaledBy(x: scaleX, y: scaleY)
+    }
+  }
+
+  private func animateElasticRelease(emitHaptic: Bool) {
+    let wasStretched = isRubberStretched
+    isRubberStretched = false
+    dragAnchorInSuperview = nil
+    if emitHaptic && wasStretched {
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+    UIView.animate(
+      withDuration: 0.40,
+      delay: 0,
+      usingSpringWithDamping: 0.42,
+      initialSpringVelocity: 1.30,
+      options: [.allowUserInteraction, .beginFromCurrentState]
+    ) {
+      self.transform = .identity
+    }
+  }
+
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    super.touchesBegan(touches, with: event)
+    if let touch = touches.first {
+      dragAnchorInSuperview = touch.location(in: superview ?? self)
+    }
+    animateTouchDownStretch()
+  }
+
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+    super.touchesMoved(touches, with: event)
+    guard let touch = touches.first, let anchor = dragAnchorInSuperview else { return }
+    let current = touch.location(in: superview ?? self)
+    animateDragDeformation(dx: current.x - anchor.x, dy: current.y - anchor.y)
+  }
+
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+    super.touchesEnded(touches, with: event)
+    animateElasticRelease(emitHaptic: true)
+  }
+
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+    super.touchesCancelled(touches, with: event)
+    animateElasticRelease(emitHaptic: false)
+  }
+
+  @objc private func handleCapsuleTouchPress(_ recognizer: UILongPressGestureRecognizer) {
+    let host = superview ?? self
     switch recognizer.state {
     case .began:
-      UIImpactFeedbackGenerator(style: .light).impactOccurred()
-      fallthrough
+      dragAnchorInSuperview = recognizer.location(in: host)
+      animateTouchDownStretch()
     case .changed:
-      let tr = recognizer.translation(in: self)
-      let clampedX = max(-24.0, min(24.0, tr.x))
-      let clampedY = max(-12.0, min(12.0, tr.y))
-      let extraX = min(0.08, abs(clampedX) * 0.003)
-      let shiftX = clampedX * 0.14
-      let shiftY = clampedY * 0.10
-      UIView.animate(
-        withDuration: 0.20,
-        delay: 0,
-        usingSpringWithDamping: 0.72,
-        initialSpringVelocity: 0.4,
-        options: [.allowUserInteraction, .beginFromCurrentState]
-      ) {
-        self.transform = CGAffineTransform(translationX: shiftX, y: shiftY)
-          .scaledBy(x: 1.08 + extraX, y: 1.06)
-      }
-    case .ended, .cancelled, .failed:
-      UIView.animate(
-        withDuration: 0.34,
-        delay: 0,
-        usingSpringWithDamping: 0.62,
-        initialSpringVelocity: 0.55,
-        options: [.allowUserInteraction, .beginFromCurrentState]
-      ) {
-        self.transform = .identity
-      }
+      guard let anchor = dragAnchorInSuperview else { return }
+      let pt = recognizer.location(in: host)
+      animateDragDeformation(dx: pt.x - anchor.x, dy: pt.y - anchor.y)
+    case .ended:
+      animateElasticRelease(emitHaptic: true)
+    case .cancelled, .failed:
+      animateElasticRelease(emitHaptic: false)
     default:
       break
     }
   }
 
-  @objc private func handleTouchDown() {
-    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    UIView.animate(
-      withDuration: 0.22,
-      delay: 0,
-      usingSpringWithDamping: 0.68,
-      initialSpringVelocity: 0.4,
-      options: [.allowUserInteraction, .beginFromCurrentState]
-    ) {
-      self.transform = CGAffineTransform(scaleX: 1.09, y: 1.06)
+  @objc private func handleCapsulePan(_ recognizer: UIPanGestureRecognizer) {
+    let host = superview ?? self
+    switch recognizer.state {
+    case .began, .changed:
+      let tr = recognizer.translation(in: host)
+      if !isRubberStretched {
+        animateTouchDownStretch()
+      }
+      animateDragDeformation(dx: tr.x, dy: tr.y)
+    case .ended:
+      animateElasticRelease(emitHaptic: true)
+    case .cancelled, .failed:
+      animateElasticRelease(emitHaptic: false)
+    default:
+      break
     }
   }
 
   @objc private func handleTouchUpInside() {
-    UIView.animate(
-      withDuration: 0.30,
-      delay: 0,
-      usingSpringWithDamping: 0.62,
-      initialSpringVelocity: 0.6,
-      options: [.allowUserInteraction, .beginFromCurrentState]
-    ) {
-      self.transform = .identity
-    }
+    animateElasticRelease(emitHaptic: true)
     onTapAction?()
-  }
-
-  @objc private func handleTouchCancel() {
-    UIView.animate(
-      withDuration: 0.26,
-      delay: 0,
-      usingSpringWithDamping: 0.68,
-      initialSpringVelocity: 0.2,
-      options: [.allowUserInteraction, .beginFromCurrentState]
-    ) {
-      self.transform = .identity
-    }
   }
 
   func refreshAppearance(forceRebind: Bool = false) {
@@ -616,7 +677,7 @@ private final class NativeGlassCapsuleControl: UIControl, UIGestureRecognizerDel
 
     layer.cornerRadius = r
     layer.cornerCurve = curve
-    clipsToBounds = true
+    clipsToBounds = false
 
     effectView.frame = b
     effectView.layer.cornerRadius = r

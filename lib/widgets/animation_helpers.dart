@@ -2227,16 +2227,13 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
     if (isIOSPlatform && widget.items.length >= 2) {
       final safeSelected =
           widget.selectedIndex.clamp(0, widget.items.length - 1);
-      final compactFontSize = widget.fontSize.clamp(13.5, 14.0);
+      final compactFontSize = widget.fontSize.clamp(13.5, 14.5);
       final useCapsuleTrack =
           widget.realGlassStyle == RealGlassBarStyle.frostedCapsuleTrack ||
               widget.items.length > 6;
       final resolvedHeight = widget.items.length >= 3
-          ? widget.height.clamp(44.0, 46.0)
-          : math.max(widget.height, useCapsuleTrack ? 44.0 : 40.0).clamp(
-                40.0,
-                46.0,
-              );
+          ? math.max(widget.height, 54.0)
+          : math.max(widget.height, useCapsuleTrack ? 44.0 : 40.0);
       return Padding(
         padding: widget.padding,
         child: SizedBox(
@@ -3100,6 +3097,120 @@ class _TactileBounceState extends State<TactileBounce> {
         ),
         curve: _isPressed ? Curves.easeOutCubic : kSubtleBoomerangCurve,
         child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Expressive iOS rubber-stretch wrapper matching native `NativeGlassCapsuleControl`
+/// physics: expands `(scaleX: 1.16, scaleY: 1.11)` on touch down, elongates up
+/// to `1.26x` along drag direction (`0.92x` cross-axis, up to `8dp` elastic pull),
+/// and snaps back elastically on release with `HapticFeedback.lightImpact()`.
+class IosLiquidRubberBounce extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+
+  const IosLiquidRubberBounce({
+    super.key,
+    required this.child,
+    this.onTap,
+  });
+
+  @override
+  State<IosLiquidRubberBounce> createState() => _IosLiquidRubberBounceState();
+}
+
+class _IosLiquidRubberBounceState extends State<IosLiquidRubberBounce> {
+  static const Cubic _touchDownSpring = Cubic(0.18, 1.38, 0.34, 1.0);
+  static const Cubic _releaseSpring = Cubic(0.22, 1.48, 0.36, 1.0);
+
+  Offset? _downPos;
+  bool _pressed = false;
+  double _scaleX = 1.0;
+  double _scaleY = 1.0;
+  Offset _translation = Offset.zero;
+
+  void _onDown(PointerDownEvent e) {
+    if (widget.onTap == null) return;
+    _downPos = e.position;
+    setState(() {
+      _pressed = true;
+      _scaleX = 1.16;
+      _scaleY = 1.11;
+      _translation = Offset.zero;
+    });
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    if (!_pressed || _downPos == null) return;
+    final d = e.position - _downPos!;
+    final shiftX = d.dx * 0.25;
+    final shiftY = d.dy * 0.25;
+    final clampedShift = Offset(
+      shiftX.clamp(-8.0, 8.0),
+      shiftY.clamp(-8.0, 8.0),
+    );
+    final double sx;
+    final double sy;
+    if (d.dx.abs() >= d.dy.abs()) {
+      final pull = (d.dx.abs() / 56.0).clamp(0.0, 1.0);
+      sx = 1.16 + pull * (1.26 - 1.16);
+      sy = 1.11 - pull * (1.11 - 0.92);
+    } else {
+      final pull = (d.dy.abs() / 48.0).clamp(0.0, 1.0);
+      sy = 1.11 + pull * (1.26 - 1.11);
+      sx = 1.16 - pull * (1.16 - 0.92);
+    }
+    setState(() {
+      _scaleX = sx;
+      _scaleY = sy;
+      _translation = clampedShift;
+    });
+  }
+
+  void _release({required bool emitHaptic}) {
+    if (!_pressed) return;
+    _downPos = null;
+    if (emitHaptic) {
+      HapticFeedback.lightImpact();
+    }
+    setState(() {
+      _pressed = false;
+      _scaleX = 1.0;
+      _scaleY = 1.0;
+      _translation = Offset.zero;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _onDown,
+      onPointerMove: _onMove,
+      onPointerUp: (_) => _release(emitHaptic: true),
+      onPointerCancel: (_) => _release(emitHaptic: false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: TweenAnimationBuilder<Matrix4>(
+          tween: Matrix4Tween(
+            begin: Matrix4.identity(),
+            end: Matrix4.translationValues(
+              _translation.dx,
+              _translation.dy,
+              0.0,
+            )..multiply(Matrix4.diagonal3Values(_scaleX, _scaleY, 1.0)),
+          ),
+          duration: Duration(milliseconds: _pressed ? 180 : 380),
+          curve: _pressed ? _touchDownSpring : _releaseSpring,
+          child: widget.child,
+          builder: (_, transform, child) => Transform(
+            alignment: Alignment.center,
+            transform: transform,
+            child: child,
+          ),
+        ),
       ),
     );
   }

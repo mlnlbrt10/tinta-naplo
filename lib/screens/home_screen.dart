@@ -2476,6 +2476,14 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
+  String get _activeTabHeroPrefix => switch (_activeDestination) {
+        BottomNavDestination.home => 'home',
+        BottomNavDestination.grades => 'grades',
+        BottomNavDestination.timetable => 'timetable',
+        BottomNavDestination.absences => 'absences',
+        _ => _activeDestination.id,
+      };
+
   Widget _buildTopBarStreakBadge(
     ThemeData theme,
     ColorScheme scheme,
@@ -2492,6 +2500,7 @@ class _HomeScreenState extends State<HomeScreen>
           prefs: _activePrefs,
           compact: true,
           headerMode: true,
+          heroTag: '${_activeTabHeroPrefix}_grade_streak_badge_hero',
         ),
       ),
     );
@@ -2506,6 +2515,7 @@ class _HomeScreenState extends State<HomeScreen>
       kretaClient: widget.kretaClient,
       dashboardData: _data,
       prefs: currentPrefs,
+      heroTag: '${_activeTabHeroPrefix}_profile_avatar_hero',
       sourceRect: captureSourceRect(anchorContext),
       onPrefsChanged: widget.onPrefsChanged,
       unreadMessagesCount: _unreadMessagesCount,
@@ -2803,6 +2813,8 @@ class _HomeScreenState extends State<HomeScreen>
                                           ProfileTopBarAvatar(
                                         prefs: activePrefs,
                                         accountKey: headerInfo.activeAcctKey,
+                                        heroTag:
+                                            '${_activeTabHeroPrefix}_profile_avatar_hero',
                                         onTap: () =>
                                             _openProfileAndSettingsModal(
                                           avatarCtx,
@@ -2830,6 +2842,8 @@ class _HomeScreenState extends State<HomeScreen>
                             builder: (avatarCtx) => ProfileTopBarAvatar(
                               prefs: activePrefs,
                               accountKey: headerInfo.activeAcctKey,
+                              heroTag:
+                                  '${_activeTabHeroPrefix}_profile_avatar_hero',
                               onTap: () =>
                                   _openProfileAndSettingsModal(avatarCtx),
                             ),
@@ -2847,7 +2861,7 @@ class _HomeScreenState extends State<HomeScreen>
                       isRealGlass ||
                       isIOSPlatform)
                   ? 0.0
-                  : (88.0 + mediaBottom * 0.35);
+                  : ((isAndroidPlatform ? 98.0 : 88.0) + mediaBottom * 0.35);
               final isTimetableTab = _selectedIndex == _timetableTabIndex;
               final topScrimHeight = hideChromeForLandscapeTimetable
                   ? 0.0
@@ -3137,17 +3151,27 @@ class _HomeScreenState extends State<HomeScreen>
         isDark &&
         !_activePrefs.uwuModeEnabled &&
         !_activePrefs.customSkinConfig.enabled;
-    const dockHeight = 58.0;
-    final dockIconSize = isMin ? 20.0 : 21.0;
+    final dockHeight = isAndroidPlatform ? 68.0 : 58.0;
+    final dockIconSize = isAndroidPlatform
+        ? (isMin ? 24.0 : 26.0)
+        : (isMin ? 20.0 : 21.0);
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final maxAllowedDockWidth = math.max(120.0, screenWidth - 24.0);
-    const dockInset = 6.0;
+    final horizontalEdgeMargin = isAndroidPlatform ? 24.0 : 12.0;
+    final maxAllowedDockWidth = math.max(
+      120.0,
+      screenWidth - (horizontalEdgeMargin * 2),
+    );
+    final dockInset = isAndroidPlatform ? 7.0 : 6.0;
     const slotWidth = 64.0;
-    final dockWidth = ((navTabs.length * slotWidth) + (dockInset * 2))
-        .clamp(120.0, maxAllowedDockWidth)
-        .toDouble();
-    final dynamicHorizontalMargin =
-        ((screenWidth - dockWidth) / 2.0).clamp(16.0, screenWidth * 0.35);
+    final dockWidth = isAndroidPlatform
+        ? math.min(maxAllowedDockWidth, 520.0)
+        : ((navTabs.length * slotWidth) + (dockInset * 2))
+            .clamp(120.0, maxAllowedDockWidth)
+            .toDouble();
+    final dynamicHorizontalMargin = ((screenWidth - dockWidth) / 2.0).clamp(
+      isAndroidPlatform ? 24.0 : 16.0,
+      screenWidth * 0.35,
+    );
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final dockBottomPadding = isIOSPlatform
         ? (bottomInset > 0 ? (bottomInset - 14.0).clamp(8.0, 40.0) : 10.0)
@@ -3294,7 +3318,9 @@ class _HomeScreenState extends State<HomeScreen>
                   horizontalPadding: dynamicHorizontalMargin,
                   verticalPadding: dockBottomPadding,
                   barHeight: dockHeight,
-                  barBorderRadius: isMin ? 16 : 32,
+                  barBorderRadius: isMin
+                      ? (isAndroidPlatform ? 19 : 16)
+                      : (isAndroidPlatform ? 34 : 32),
                   iconSize: dockIconSize,
                   selectedIconColor: activeIconColor,
                   unselectedIconColor: inactiveIconColor,
@@ -3334,15 +3360,15 @@ class _HomeScreenState extends State<HomeScreen>
       );
     }
 
-    // Concentric floating capsule (height 58, radius 29, padding 6) so the
-    // active indicator pill fills the exact inner slot dimensions
-    // (innerSlotWidth x 46, radius 23) with identical 6.0dp spacing on all 4 edges.
-    const dockOuterRadius = 29.0;
+    // Concentric floating capsule (height 58/68, radius 29/34, padding 6/7) so
+    // the active indicator pill fills the exact inner slot dimensions with
+    // identical spacing on all 4 edges.
+    final dockOuterRadius = dockHeight / 2.0;
     final trackHeight = dockHeight - dockInset * 2;
     final innerSlotWidth = (dockWidth - dockInset * 2) / navTabs.length;
     final indicatorWidth = innerSlotWidth;
     final indicatorHeight = trackHeight;
-    const pillRadius = 23.0;
+    final pillRadius = trackHeight / 2.0;
     final dockRadius = BorderRadius.circular(dockOuterRadius);
     final dockBorderColor = isDark
         ? (isChristmasDark
@@ -3381,7 +3407,7 @@ class _HomeScreenState extends State<HomeScreen>
                       ? OledTheme.navSurfaceDark.withValues(alpha: 0.78)
                       : Colors.white.withValues(alpha: 0.86),
                   border: const Border.fromBorderSide(BorderSide.none),
-                  padding: const EdgeInsets.all(dockInset),
+                  padding: EdgeInsets.all(dockInset),
                   child: ValueListenableBuilder<int>(
               valueListenable: _selectedIndexNotifier,
               builder: (context, liveIdx, _) {
@@ -3398,16 +3424,16 @@ class _HomeScreenState extends State<HomeScreen>
                   clipBehavior: liquidGlass ? Clip.none : Clip.hardEdge,
                   clipBorderRadius: liquidGlass
                       ? null
-                      : const BorderRadius.all(Radius.circular(pillRadius)),
+                      : BorderRadius.all(Radius.circular(pillRadius)),
                   onSelected: _selectBottomTab,
                   pillBuilder: (context, _) => liquidGlass
-                      ? const LiquidGlassPillSurface(
+                      ? LiquidGlassPillSurface(
                           pressProgress: 0.0,
                           borderRadius: BorderRadius.all(
                             Radius.circular(pillRadius),
                           ),
                         )
-                      : const Material3TonalPillSurface(
+                      : Material3TonalPillSurface(
                           borderRadius: BorderRadius.all(
                             Radius.circular(pillRadius),
                           ),
@@ -3415,7 +3441,7 @@ class _HomeScreenState extends State<HomeScreen>
                   interactivePillBuilder: liquidGlass
                       ? (context, _, pressProgress) => LiquidGlassPillSurface(
                             pressProgress: pressProgress,
-                            borderRadius: const BorderRadius.all(
+                            borderRadius: BorderRadius.all(
                               Radius.circular(pillRadius),
                             ),
                           )
@@ -4252,6 +4278,7 @@ class _HomeScreenState extends State<HomeScreen>
               ProfileTopBarAvatar(
                 prefs: _activePrefs,
                 accountKey: headerInfo.activeAcctKey,
+                heroTag: '${_activeTabHeroPrefix}_profile_avatar_hero',
                 onTap: _openProfileAndSettingsModal,
               ),
             ],
@@ -5152,29 +5179,32 @@ class _HomeScreenState extends State<HomeScreen>
       final accent = scheme.primary;
       final periodLabel =
           lesson.lessonNumber != null ? '${lesson.lessonNumber}.' : '•';
-      return PeriodCountdownBadge(
-        label: periodLabel,
-        backgroundColor: accent.withValues(alpha: 0.14),
-        border: Border.all(
-          color: accent.withValues(alpha: 0.24),
-          width: 1.0,
+      return BoomerangBadgeHero(
+        tag: heroTag,
+        child: PeriodCountdownBadge(
+          label: periodLabel,
+          backgroundColor: accent.withValues(alpha: 0.14),
+          border: Border.all(
+            color: accent.withValues(alpha: 0.24),
+            width: 1.0,
+          ),
+          textStyle: theme.textTheme.titleMedium!.copyWith(
+            color: accent,
+            fontWeight: FontWeight.w700,
+            height: 1.0,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+          ringColor: accent,
+          startTime: isOngoing ? lesson.start.toLocal() : null,
+          endTime: isOngoing ? lesson.end.toLocal() : null,
+          clock: widget.clock,
+          remainingFraction: null,
+          outerSize: 54,
+          innerSize: 40,
+          idleSize: 44,
+          idleShape: BoxShape.circle,
+          strokeWidth: 3.5,
         ),
-        textStyle: theme.textTheme.titleMedium!.copyWith(
-          color: accent,
-          fontWeight: FontWeight.w700,
-          height: 1.0,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-        ringColor: accent,
-        startTime: isOngoing ? lesson.start.toLocal() : null,
-        endTime: isOngoing ? lesson.end.toLocal() : null,
-        clock: widget.clock,
-        remainingFraction: null,
-        outerSize: 54,
-        innerSize: 40,
-        idleSize: 44,
-        idleShape: BoxShape.circle,
-        strokeWidth: 3.5,
       );
     }
 
@@ -5533,7 +5563,7 @@ class _HomeScreenState extends State<HomeScreen>
                   pressedScale: 0.98,
                   onTap: () => openLessonPopup(
                     upcoming,
-                    tag: 'lesson_hero_home_upcoming_${upcoming.uid}',
+                    tag: 'home_lesson_upcoming_${upcoming.uid}',
                   ),
                   child: _buildUpcomingNextLessonRow(theme, scheme, upcoming),
                 )
@@ -5832,19 +5862,21 @@ class _HomeScreenState extends State<HomeScreen>
     final min = MinimalistTokens.of(_activePrefs);
     final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(_activePrefs);
     final hideIcons = isRealGlass || isIOSPlatform;
-    final barHeight = isIOSPlatform ? 46.0 : min.tabBarHeight;
+    final barHeight = isIOSPlatform ? 54.0 : min.tabBarHeight;
     return SizedBox(
       width: double.infinity,
       height: barHeight,
       child: LiquidBubbleTabBar(
         height: barHeight,
         fontSize: isIOSPlatform
-            ? 13.5
+            ? 14.0
             : (isRealGlass ? (min.enabled ? 11.0 : 11.5) : min.tabFontSize),
         padding: padding ??
-            EdgeInsets.symmetric(horizontal: min.horizontalPagePadding),
+            EdgeInsets.symmetric(
+              horizontal: isIOSPlatform ? 14.0 : min.horizontalPagePadding,
+            ),
         itemPadding: isIOSPlatform
-            ? const EdgeInsets.symmetric(horizontal: 5, vertical: 4.5)
+            ? const EdgeInsets.symmetric(horizontal: 5, vertical: 6.0)
             : (min.enabled
                 ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
                 : const EdgeInsets.symmetric(horizontal: 5, vertical: 5)),
@@ -6375,8 +6407,9 @@ class _HomeScreenState extends State<HomeScreen>
             child: TranslucentGradeBadge(
               text: badgeText,
               color: badgeColor,
-              size: min.enabled ? 28 : 40,
-              fontSize: min.enabled ? 13 : 16,
+              size: min.enabled ? 28 : (isAndroidPlatform ? 44 : 40),
+              fontSize: min.enabled ? 13 : (isAndroidPlatform ? 18 : 16),
+              unifiedStyle: isAndroidPlatform && !min.enabled,
             ),
           ),
           SizedBox(width: min.enabled ? 9 : 12),
@@ -6541,7 +6574,7 @@ class _HomeScreenState extends State<HomeScreen>
     final effectiveBadgeGlyph =
         badgeGlyph.withValues(alpha: badgeGlyph.a * completedDimFactor);
 
-    final hwBadgeSize = min.enabled ? 28.0 : 40.0;
+    final hwBadgeSize = min.enabled ? 28.0 : (isAndroidPlatform ? 44.0 : 40.0);
     final isDark = theme.brightness == Brightness.dark;
     final hwTintBg = isCompleted
         ? effectiveBadgeBg
@@ -6752,7 +6785,7 @@ class _HomeScreenState extends State<HomeScreen>
     final min = MinimalistTokens.of(_activePrefs);
 
     final isDark = theme.brightness == Brightness.dark;
-    final examBadgeSize = min.enabled ? 28.0 : 40.0;
+    final examBadgeSize = min.enabled ? 28.0 : (isAndroidPlatform ? 44.0 : 40.0);
     final examBadgeBg = isDark
         ? const Color(0x14FFFFFF)
         : scheme.onSurface.withValues(alpha: 0.06);

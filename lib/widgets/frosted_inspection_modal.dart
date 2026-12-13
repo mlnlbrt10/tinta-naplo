@@ -136,6 +136,69 @@ class _FloatingSheetScrollBehavior extends ScrollBehavior {
   }
 }
 
+/// Shared unified circular badge widget (`44x44dp` by default) with a
+/// `CircleBorder`, translucent tinted fill (`alpha: 0.16`), `1.2px` border
+/// stroke (`alpha: 0.45`), and tabular bold numeral so Hero source, flight
+/// shuttle, and destination modal header badges match with zero snap.
+Widget buildUnifiedBadge(
+  BuildContext context, {
+  required String text,
+  required Color color,
+  Color? textColor,
+  Color? backgroundColor,
+  double size = 44.0,
+  double? fontSize,
+}) {
+  final cleanText = text.trim();
+  final brightness = Theme.of(context).brightness;
+  final semanticFg = OledTheme.semanticForeground(color, brightness);
+  final resolvedFg = textColor ?? semanticFg;
+  final resolvedBg = backgroundColor ?? semanticFg.withValues(alpha: 0.16);
+  final resolvedBorder = semanticFg.withValues(alpha: 0.45);
+  final resolvedFontSize =
+      fontSize ?? (cleanText.length >= 3 ? 14.0 : 18.0);
+  return Container(
+    width: size,
+    height: size,
+    alignment: Alignment.center,
+    decoration: ShapeDecoration(
+      color: resolvedBg,
+      shape: CircleBorder(
+        side: BorderSide(
+          color: resolvedBorder,
+          width: 1.2,
+        ),
+      ),
+    ),
+    child: Material(
+      type: MaterialType.transparency,
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: cleanText.endsWith('.') ? 1.0 : 0.0,
+          ),
+          child: Text(
+            cleanText,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            textHeightBehavior: const TextHeightBehavior(
+              applyHeightToFirstAscent: false,
+              applyHeightToLastDescent: false,
+            ),
+            style: TextStyle(
+              color: resolvedFg,
+              fontSize: resolvedFontSize,
+              fontWeight: FontWeight.w800,
+              height: 1.0,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// Icon/badge-only boomerang Hero wrapper:
 /// - Smoothly arcs only the leading icon/badge via [MaterialRectCenterArcTween].
 /// - Renders a subtle low-opacity ghost in [placeholderBuilder] so lists
@@ -178,6 +241,43 @@ class BoomerangBadgeHero extends StatelessWidget {
       ) {
         final toHero = toHeroContext.widget as Hero;
         final fromHero = fromHeroContext.widget as Hero;
+        if (!isIOSPlatform) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeOutCubic,
+          );
+          return AnimatedBuilder(
+            animation: curved,
+            builder: (_, __) {
+              final t = curved.value.clamp(0.0, 1.0);
+              return Material(
+                type: MaterialType.transparency,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    if (t < 0.999)
+                      Opacity(
+                        opacity: (1.0 - t).clamp(0.0, 1.0),
+                        child: FittedBox(
+                          fit: BoxFit.contain,
+                          child: fromHero.child,
+                        ),
+                      ),
+                    if (t > 0.001)
+                      Opacity(
+                        opacity: t,
+                        child: FittedBox(
+                          fit: BoxFit.contain,
+                          child: toHero.child,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          );
+        }
         final shuttleChild = flightDirection == HeroFlightDirection.push
             ? toHero.child
             : fromHero.child;
@@ -240,10 +340,12 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   bool get maintainState => true;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 240);
+  Duration get transitionDuration =>
+      Duration(milliseconds: isIOSPlatform ? 240 : 280);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 220);
+  Duration get reverseTransitionDuration =>
+      Duration(milliseconds: isIOSPlatform ? 220 : 240);
 
   void _setTransitionActive(bool active) {
     if (_modalTransitionActive == active) return;
@@ -353,9 +455,30 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
     final curved = CurvedAnimation(
       parent: animation,
       curve: Curves.easeOutCubic,
-      reverseCurve:
-          isVelocityFling ? Curves.easeInCubic : Curves.easeOutCubic,
+      reverseCurve: isIOSPlatform
+          ? (isVelocityFling ? Curves.easeInCubic : Curves.easeOutCubic)
+          : Curves.easeOutCubic,
     );
+    if (!isIOSPlatform) {
+      // Android: keep modal anchored during reverse while synchronized opacity
+      // fade (280ms forward / 240ms reverse, Curves.easeOutCubic) completes
+      // in lockstep with the returning Hero badge.
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: isReverse ? Offset.zero : const Offset(0.0, 0.03),
+            end: Offset.zero,
+          ).animate(curved),
+          child: RepaintBoundary(
+            child: Material(
+              type: MaterialType.transparency,
+              child: child,
+            ),
+          ),
+        ),
+      );
+    }
     final slideAnimation = Tween<Offset>(
       begin: isReverse ? const Offset(0.0, 0.90) : const Offset(0.0, 0.08),
       end: Offset.zero,
@@ -844,8 +967,40 @@ class _FloatingSheetDragDismissWrapperState
   }
 }
 
-/// Pushes a floating glass sheet using [FloatingGlassSheetRoute] with custom
-/// spring physics, swipe-down dismiss, and source-rect boomerang morphing.
+class _IosPageRouteLifecycleHost extends StatefulWidget {
+  final Widget child;
+  const _IosPageRouteLifecycleHost({required this.child});
+
+  @override
+  State<_IosPageRouteLifecycleHost> createState() =>
+      _IosPageRouteLifecycleHostState();
+}
+
+class _IosPageRouteLifecycleHostState
+    extends State<_IosPageRouteLifecycleHost> {
+  @override
+  void initState() {
+    super.initState();
+    TintaLiquidGlassManager.pushModalOverlay();
+  }
+
+  @override
+  void dispose() {
+    TintaLiquidGlassManager.popModalOverlay();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Pushes a floating glass sheet:
+/// - On Android (`!isIOSPlatform`), uses [FloatingGlassSheetRoute] with custom
+///   drag-to-dismiss and synchronized 280ms/240ms Hero badge transitions.
+/// - On iOS (`isIOSPlatform`), routes through a transparent [PageRouteBuilder]
+///   (`opaque: false`, `300ms`/`240ms`, `useRootNavigator: true`) so Flutter's
+///   [HeroController] executes true curved [MaterialRectCenterArcTween]
+///   boomerang flights on iOS as well.
 Future<T?> showFloatingGlassSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -858,6 +1013,87 @@ Future<T?> showFloatingGlassSheet<T>({
   UserProfilePrefs? prefs,
 }) {
   final resolvedSourceRect = sourceRect ?? captureSourceRect(context);
+  final resolvedBarrierColor = barrierColor ?? Colors.black54;
+  final resolvedBarrierLabel =
+      MaterialLocalizations.of(context).modalBarrierDismissLabel;
+
+  if (isIOSPlatform) {
+    return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
+      PageRouteBuilder<T>(
+        opaque: false,
+        barrierDismissible: barrierDismissible,
+        barrierColor: resolvedBarrierColor,
+        barrierLabel: resolvedBarrierLabel,
+        transitionDuration: const Duration(milliseconds: 300),
+        reverseTransitionDuration: const Duration(milliseconds: 240),
+        pageBuilder: (sheetCtx, animation, secondaryAnimation) {
+          final Widget constrained = Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: 1.0,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560.0),
+              child: builder(sheetCtx),
+            ),
+          );
+          final Widget dragWrapped = enableDrag
+              ? _FloatingSheetDragDismissWrapper(
+                  onDismiss: (_) async {
+                    final nav = Navigator.of(
+                      sheetCtx,
+                      rootNavigator: useRootNavigator,
+                    );
+                    if (nav.canPop()) {
+                      return nav.maybePop();
+                    }
+                    return false;
+                  },
+                  child: constrained,
+                )
+              : constrained;
+          Widget page = _IosPageRouteLifecycleHost(
+            child: Material(
+              type: MaterialType.transparency,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: dragWrapped,
+              ),
+            ),
+          );
+          if (useSafeArea) {
+            page = SafeArea(
+              left: true,
+              top: true,
+              right: true,
+              bottom: false,
+              child: MediaQuery.removePadding(
+                context: sheetCtx,
+                removeTop: true,
+                child: page,
+              ),
+            );
+          }
+          return page;
+        },
+        transitionsBuilder: (_, animation, __, child) {
+          final fade = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          );
+          return FadeTransition(
+            opacity: fade,
+            child: RepaintBoundary(
+              child: Material(
+                type: MaterialType.transparency,
+                child: child,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
     FloatingGlassSheetRoute<T>(
       builder: (sheetCtx) => Align(
@@ -869,8 +1105,8 @@ Future<T?> showFloatingGlassSheet<T>({
         ),
       ),
       barrierDismissible: barrierDismissible,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: barrierColor ?? Colors.black54,
+      barrierLabel: resolvedBarrierLabel,
+      barrierColor: resolvedBarrierColor,
       useSafeArea: useSafeArea,
       enableDrag: enableDrag,
       sourceRect: resolvedSourceRect,
@@ -1425,63 +1661,77 @@ Future<void> showFrostedModal({
         badgeOrIcon = customBadge;
       } else if (badgeText != null && badgeText.trim().isNotEmpty) {
         final cleanBadge = badgeText.trim();
-        final fontSize = cleanBadge.length >= 3 ? 14.5 : 20.5;
-        badgeOrIcon = Container(
-          width: 48,
-          height: 48,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: effectiveBadgeBg,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: effectiveBadgeBorder,
-              width: 1.2,
+        if (isAndroidPlatform || badgeColor == null) {
+          badgeOrIcon = buildUnifiedBadge(
+            sheetContext,
+            text: cleanBadge,
+            color: badgeColor ?? accentColor,
+            textColor: badgeTextColor,
+            backgroundColor: badgeColor != null
+                ? OledTheme.semanticBadgeBg(badgeColor, theme.brightness)
+                : null,
+            size: 44.0,
+          );
+        } else {
+          final fontSize = cleanBadge.length >= 3 ? 14.5 : 20.5;
+          badgeOrIcon = Container(
+            width: 48,
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: effectiveBadgeBg,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: effectiveBadgeBorder,
+                width: 1.2,
+              ),
             ),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: Center(
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: cleanBadge.endsWith('.') ? 1.5 : 0.0,
-                ),
-                child: Text(
-                  cleanBadge,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  textHeightBehavior: const TextHeightBehavior(
-                    applyHeightToFirstAscent: false,
-                    applyHeightToLastDescent: false,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: cleanBadge.endsWith('.') ? 1.5 : 0.0,
                   ),
-                  style: TextStyle(
-                    color: effectiveBadgeFg,
-                    fontSize: fontSize,
-                    fontWeight: FontWeight.w800,
-                    height: 1.0,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  child: Text(
+                    cleanBadge,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    textHeightBehavior: const TextHeightBehavior(
+                      applyHeightToFirstAscent: false,
+                      applyHeightToLastDescent: false,
+                    ),
+                    style: TextStyle(
+                      color: effectiveBadgeFg,
+                      fontSize: fontSize,
+                      fontWeight: FontWeight.w800,
+                      height: 1.0,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
+          );
+        }
       } else {
         badgeOrIcon = Container(
-          width: 48,
-          height: 48,
+          width: isAndroidPlatform ? 44 : 48,
+          height: isAndroidPlatform ? 44 : 48,
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: effectiveBadgeBg,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: effectiveBadgeBorder,
-              width: 1.2,
+          decoration: ShapeDecoration(
+            color: resolvedAccent.withValues(alpha: 0.16),
+            shape: CircleBorder(
+              side: BorderSide(
+                color: resolvedAccent.withValues(alpha: 0.45),
+                width: 1.2,
+              ),
             ),
           ),
           child: Icon(
             categoryIcon,
             color: effectiveBadgeFg,
-            size: 22,
+            size: 21,
           ),
         );
       }
@@ -1765,8 +2015,8 @@ Future<void> showGradeInspectionModal(
     context: context,
     categoryIcon: Icons.star_rounded,
     accentColor: color,
-    badgeColor: color,
-    badgeTextColor: Colors.white,
+    badgeColor: isAndroidPlatform ? null : color,
+    badgeTextColor: isAndroidPlatform ? null : Colors.white,
     title: title,
     subtitle: subtitle,
     badgeText: badge,
@@ -1844,7 +2094,7 @@ Future<void> showHomeworkInspectionModal(
             key: const ValueKey<String>('homework-modal-subject-badge'),
             subjectName: rawSubject,
             categoryName: homework.subject.category.description,
-            size: 48.0,
+            size: isAndroidPlatform ? 44.0 : 48.0,
           )
         : null,
     heroTag: heroTag,
@@ -1931,7 +2181,7 @@ Future<void> showTestInspectionModal(
       key: const ValueKey<String>('exam-modal-subject-badge'),
       subjectName: rawSubject,
       categoryName: test.subject.category.description,
-      size: 48.0,
+      size: isAndroidPlatform ? 44.0 : 48.0,
     ),
     heroTag: heroTag,
     sourceRect: sourceRect,

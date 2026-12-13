@@ -1299,9 +1299,9 @@ class _TimetableScreenState extends State<TimetableScreen>
           key: const ValueKey<String>('timetable-header-scope'),
           child: Padding(
             padding: EdgeInsets.fromLTRB(
-              min.horizontalPagePadding,
+              isIOSPlatform ? 14.0 : min.horizontalPagePadding,
               min.enabled ? 0 : 2,
-              min.horizontalPagePadding,
+              isIOSPlatform ? 14.0 : min.horizontalPagePadding,
               0,
             ),
             child: Column(
@@ -2530,34 +2530,37 @@ class _TimetableScreenState extends State<TimetableScreen>
         final monday = _mondayOfWeekOffset(pos.weekOffset);
         final visibleDaysCount = _daysForWeekOffset(pos.weekOffset);
         final clampedIdx = pos.dayIndex.clamp(0, visibleDaysCount - 1);
-        return LiquidBubbleTabBar(
-          key: const ValueKey<String>('timetable-weekday-selector-bar'),
-          padding: EdgeInsets.zero,
-          height: isIOSPlatform ? 46.0 : (min.enabled ? 31 : 42),
-          fontSize: isIOSPlatform ? 13.5 : (min.enabled ? 10.5 : 12),
-          itemPadding: isIOSPlatform
-              ? const EdgeInsets.symmetric(horizontal: 4, vertical: 4.5)
-              : (min.enabled
-                  ? const EdgeInsets.symmetric(horizontal: 3, vertical: 2)
-                  : const EdgeInsets.symmetric(horizontal: 4, vertical: 3)),
-          equalFlex: true,
-          liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
-          realGlassStyle: RealGlassBarStyle.frostedCapsuleTrack,
-          realGlassSegmentHorizontalPadding: 3.0,
-          pageController: _pageController,
-          pageOffset: mondayPage.toDouble(),
-          ignorePageController: _isAnimatingPageNotifier.value,
-          selectedIndex: clampedIdx,
-          onSelected: (idx) => _onSelectWeekdayPill(idx, pos.weekOffset),
-          items: List.generate(visibleDaysCount, (idx) {
-            final day = DateTime(monday.year, monday.month, monday.day + idx);
-            return LiquidBubbleTabItem(
-              key: ValueKey<String>('weekday-pill-$idx'),
-              label: _weekdayShortNames[idx],
-              subLabel: '${day.day}.',
-              isHighlighted: _isSameDay(day, _now()),
-            );
-          }),
+        return SizedBox(
+          width: double.infinity,
+          child: LiquidBubbleTabBar(
+            key: const ValueKey<String>('timetable-weekday-selector-bar'),
+            padding: EdgeInsets.zero,
+            height: isIOSPlatform ? 54.0 : (min.enabled ? 31 : 42),
+            fontSize: isIOSPlatform ? 14.0 : (min.enabled ? 10.5 : 12),
+            itemPadding: isIOSPlatform
+                ? const EdgeInsets.symmetric(horizontal: 4, vertical: 6.0)
+                : (min.enabled
+                    ? const EdgeInsets.symmetric(horizontal: 3, vertical: 2)
+                    : const EdgeInsets.symmetric(horizontal: 4, vertical: 3)),
+            equalFlex: true,
+            liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
+            realGlassStyle: RealGlassBarStyle.frostedCapsuleTrack,
+            realGlassSegmentHorizontalPadding: 3.0,
+            pageController: _pageController,
+            pageOffset: mondayPage.toDouble(),
+            ignorePageController: _isAnimatingPageNotifier.value,
+            selectedIndex: clampedIdx,
+            onSelected: (idx) => _onSelectWeekdayPill(idx, pos.weekOffset),
+            items: List.generate(visibleDaysCount, (idx) {
+              final day = DateTime(monday.year, monday.month, monday.day + idx);
+              return LiquidBubbleTabItem(
+                key: ValueKey<String>('weekday-pill-$idx'),
+                label: _weekdayShortNames[idx],
+                subLabel: '${day.day}.',
+                isHighlighted: _isSameDay(day, _now()),
+              );
+            }),
+          ),
         );
       },
     );
@@ -2671,6 +2674,7 @@ class _TimetableScreenState extends State<TimetableScreen>
             lesson,
             _timeFormat,
             prefs: effectivePrefs,
+            heroPrefix: 'timetable_day_${day.year}_${day.month}_${day.day}',
             homework: hw,
             isHomeworkCompleted: hw != null && _isHomeworkCompleted(lesson, hw),
             onToggleHomework: hwKey.isNotEmpty
@@ -2765,6 +2769,8 @@ class _TimetableScreenState extends State<TimetableScreen>
                     lesson,
                     _timeFormat,
                     prefs: activePrefs,
+                    heroPrefix:
+                        'timetable_day_${day.year}_${day.month}_${day.day}',
                     homework: hw,
                     isHomeworkCompleted:
                         hw != null && _isHomeworkCompleted(lesson, hw),
@@ -2954,7 +2960,7 @@ class _TimetableScreenState extends State<TimetableScreen>
       child: Builder(
         builder: (cardCtx) {
           final weeklyHeroTag =
-              'lesson_weekly_${lesson.uid}_${lesson.start.millisecondsSinceEpoch}';
+              'timetable_weekly_${lesson.uid}_${lesson.start.millisecondsSinceEpoch}';
           return TactileBounce(
             pressedScale: 0.97,
             onTap: () => showLessonInspectionModal(
@@ -3379,7 +3385,7 @@ Widget buildOledLessonCard(
 
   final heroTag = heroPrefix != null
       ? '${heroPrefix}_${lesson.uid}'
-      : 'lesson_num_${lesson.uid}';
+      : 'timetable_lesson_${lesson.uid}';
 
   final rawSubject = sanitizeKretaString(lesson.subject?.name ?? lesson.name);
   final subjectDisplay = prefs != null
@@ -3476,8 +3482,8 @@ Widget buildOledLessonCard(
                     : '•',
                 backgroundColor: badgeBg,
                 textStyle: TextStyle(
-                  fontSize: min.enabled ? 11.5 : 13.5,
-                  fontWeight: FontWeight.w700,
+                  fontSize: min.enabled ? 11.5 : (isAndroidPlatform ? 14.0 : 13.5),
+                  fontWeight: FontWeight.w800,
                   color: badgeTextColor,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -3488,9 +3494,9 @@ Widget buildOledLessonCard(
                 now: showsCountdownRing ? nowLocal : null,
                 clock: showsCountdownRing ? clock : null,
                 idleShape: BoxShape.circle,
-                idleSize: min.enabled ? 28 : 34,
-                outerSize: min.enabled ? 32 : 40,
-                innerSize: min.enabled ? 24 : 30,
+                idleSize: min.enabled ? 28 : (isAndroidPlatform ? 44 : 34),
+                outerSize: min.enabled ? 32 : (isAndroidPlatform ? 44 : 40),
+                innerSize: min.enabled ? 24 : (isAndroidPlatform ? 32 : 30),
               ),
             ),
             SizedBox(width: min.enabled ? 9 : 12),
@@ -3561,7 +3567,9 @@ Widget buildOledLessonCard(
                             onTap: () => showTestInspectionModal(
                               cardCtx,
                               tests.first,
-                              heroTag: 'lesson_exam_${tests.first.uid}',
+                              heroTag: heroPrefix != null
+                                  ? '${heroPrefix}_exam_${tests.first.uid}'
+                                  : 'timetable_exam_${tests.first.uid}',
                               prefs: prefs,
                               sourceRect: captureSourceRect(cardCtx),
                             ),

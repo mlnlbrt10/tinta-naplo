@@ -57,12 +57,14 @@ class ProfileTopBarAvatar extends StatelessWidget {
   final UserProfilePrefs prefs;
   final String? accountKey;
   final VoidCallback onTap;
+  final String heroTag;
 
   const ProfileTopBarAvatar({
     super.key,
     required this.prefs,
     this.accountKey,
     required this.onTap,
+    this.heroTag = 'home_profile_avatar_hero',
   });
 
   File? _resolveValidPhotoFile(BuildContext context) {
@@ -125,14 +127,14 @@ class ProfileTopBarAvatar extends StatelessWidget {
     );
 
     final Widget heroWrappedAvatar = BoomerangBadgeHero(
-      tag: 'profile_avatar_hero',
+      tag: heroTag,
       child: avatarCore,
     );
 
     if (isIOSPlatform) {
       return Padding(
         padding: EdgeInsets.only(right: isMinimalist ? 10 : 14),
-        child: TactileBounce(
+        child: IosLiquidRubberBounce(
           onTap: onTap,
           child: Stack(
             clipBehavior: Clip.none,
@@ -262,6 +264,7 @@ Future<void> showStreamlinedProfileSheet({
   VoidCallback? onOpenMessages,
   int unreadMessagesCount = 0,
   Rect? sourceRect,
+  String heroTag = 'home_profile_avatar_hero',
 }) {
   HapticFeedback.lightImpact();
 
@@ -299,6 +302,7 @@ Future<void> showStreamlinedProfileSheet({
                 onOpenMessages();
               },
         unreadMessagesCount: unreadMessagesCount,
+        heroTag: heroTag,
       );
     },
   );
@@ -315,6 +319,7 @@ class _StreamlinedProfileModalSheet extends StatefulWidget {
   final VoidCallback onOpenFullSettings;
   final VoidCallback? onOpenMessages;
   final int unreadMessagesCount;
+  final String heroTag;
 
   const _StreamlinedProfileModalSheet({
     required this.student,
@@ -327,6 +332,7 @@ class _StreamlinedProfileModalSheet extends StatefulWidget {
     required this.onOpenFullSettings,
     this.onOpenMessages,
     this.unreadMessagesCount = 0,
+    this.heroTag = 'home_profile_avatar_hero',
   });
 
   @override
@@ -1121,7 +1127,7 @@ class _StreamlinedProfileModalSheetState
                             child: FittedBox(
                               fit: BoxFit.contain,
                               child: BoomerangBadgeHero(
-                                tag: 'profile_avatar_hero',
+                                tag: widget.heroTag,
                                 child: Container(
                                   padding: const EdgeInsets.all(3),
                                   decoration: BoxDecoration(

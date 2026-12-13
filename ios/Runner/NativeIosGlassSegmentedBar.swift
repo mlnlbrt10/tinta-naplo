@@ -95,6 +95,7 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
   @State private var dragIndex: Int?
   @State private var dragLocationX: CGFloat?
   @State private var dragVelocityStretch: CGFloat = 0.0
+  @State private var dragTranslation: CGSize = .zero
   @State private var isScrubbing: Bool = false
 
   private var highlightedIndex: Int {
@@ -107,25 +108,43 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
     GeometryReader { geo in
       let totalWidth = max(1.0, geo.size.width)
       let barHeight = geo.size.height > 0 ? min(targetHeight, geo.size.height) : targetHeight
-      let outerStretchX: CGFloat = isScrubbing ? min(1.055, 1.02 + dragVelocityStretch * 0.16) : 1.0
-      let outerStretchY: CGFloat = isScrubbing ? 1.055 : 1.0
+      let isWideBar = totalWidth >= 180.0
+      let baseSX: CGFloat = isWideBar ? 1.055 : 1.16
+      let maxSX: CGFloat = isWideBar ? 1.10 : 1.26
+      let pullX = min(1.0, abs(dragTranslation.width) / 56.0)
+      let pullY = min(1.0, abs(dragTranslation.height) / 48.0)
+      let verticalDominant = abs(dragTranslation.height) > abs(dragTranslation.width) && abs(dragTranslation.height) > 6.0
+      let outerStretchX: CGFloat = isScrubbing
+        ? (verticalDominant
+            ? (isWideBar ? 1.03 : max(0.92, baseSX - pullY * (baseSX - 0.92)))
+            : (baseSX + pullX * (maxSX - baseSX)))
+        : 1.0
+      let outerStretchY: CGFloat = isScrubbing
+        ? (verticalDominant
+            ? (1.11 + pullY * (1.26 - 1.11))
+            : max(0.92, 1.11 - pullX * (1.11 - 0.92)))
+        : 1.0
+      let shiftX: CGFloat = isScrubbing ? max(-8.0, min(8.0, dragTranslation.width * 0.16)) : 0.0
+      let shiftY: CGFloat = isScrubbing ? max(-8.0, min(8.0, dragTranslation.height * 0.22)) : 0.0
       containerBody(totalWidth: totalWidth, barHeight: barHeight)
         .frame(width: totalWidth, height: barHeight, alignment: .center)
         .scaleEffect(x: outerStretchX, y: outerStretchY)
-        .animation(.interactiveSpring(response: 0.35, dampingFraction: 0.78), value: isScrubbing)
+        .offset(x: shiftX, y: shiftY)
+        .animation(.interactiveSpring(response: 0.30, dampingFraction: 0.45), value: isScrubbing)
         .contentShape(Capsule())
         .simultaneousGesture(
           DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { value in
               guard !model.items.isEmpty else { return }
               let count = model.items.count
-              let inset: CGFloat = 3.0
+              let inset: CGFloat = barHeight >= 50.0 ? 6.0 : 3.0
               let innerWidth = max(1.0, totalWidth - inset * 2.0)
               let slotWidth = innerWidth / CGFloat(count)
 
+              dragTranslation = value.translation
               if !isScrubbing {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
+                withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.48)) {
                   isScrubbing = true
                 }
               }
@@ -155,21 +174,23 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
                 return
               }
               let count = model.items.count
-              let inset: CGFloat = 3.0
+              let inset: CGFloat = barHeight >= 50.0 ? 6.0 : 3.0
               let innerWidth = max(1.0, totalWidth - inset * 2.0)
               let slotWidth = innerWidth / CGFloat(count)
               let clampedX = min(max(0.0, value.location.x - inset), innerWidth - 0.01)
               let idx = min(max(0, Int(clampedX / max(1.0, slotWidth))), count - 1)
               let shouldCommit = model.selectedIndex != idx
-              withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
+              withAnimation(.interactiveSpring(response: 0.34, dampingFraction: 0.42)) {
                 dragIndex = nil
                 dragLocationX = nil
                 dragVelocityStretch = 0.0
+                dragTranslation = .zero
                 isScrubbing = false
                 if shouldCommit {
                   model.selectedIndex = idx
                 }
               }
+              UIImpactFeedbackGenerator(style: .light).impactOccurred()
               // Strictly fire selection callback when the finger lifts off the screen.
               onSelect(idx)
             }
@@ -195,7 +216,7 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
 
   @ViewBuilder
   private func containerBody(totalWidth: CGFloat, barHeight: CGFloat) -> some View {
-    let inset: CGFloat = 3.0
+    let inset: CGFloat = barHeight >= 50.0 ? 6.0 : 3.0
     let count = max(1, model.items.count)
     let innerWidth = max(1.0, totalWidth - inset * 2.0)
     let innerHeight = max(26.0, barHeight - inset * 2.0)
@@ -438,8 +459,8 @@ private final class InlineSubTabBar: UITabBar {
 
   override func sizeThatFits(_ size: CGSize) -> CGSize {
     var fitted = super.sizeThatFits(size)
-    let targetH = bounds.height > 10.0 ? bounds.height : 46.0
-    fitted.height = max(44.0, min(46.0, targetH))
+    let targetH = bounds.height > 10.0 ? bounds.height : 54.0
+    fitted.height = max(54.0, targetH)
     return fitted
   }
 }
@@ -578,6 +599,24 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
       inlineTabBar = bar
       lastRebuiltItems = []
       lastBuiltWidth = 0.0
+      let press = UILongPressGestureRecognizer(
+        target: self,
+        action: #selector(handleInlineBarTouchStretch(_:))
+      )
+      press.minimumPressDuration = 0.0
+      press.cancelsTouchesInView = false
+      press.delegate = self
+      containerView.addGestureRecognizer(press)
+      pressRecognizer = press
+
+      let pan = UIPanGestureRecognizer(
+        target: self,
+        action: #selector(handleInlineBarPanStretch(_:))
+      )
+      pan.cancelsTouchesInView = false
+      pan.delegate = self
+      containerView.addGestureRecognizer(pan)
+      panRecognizer = pan
     } else if useUISegmentedControl {
       inlineTabBar = nil
       hostingController = nil
@@ -633,38 +672,98 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
   private func updateOuterCapsuleStretch(
     active: Bool,
     dragDeltaX: CGFloat = 0.0,
+    dragDeltaY: CGFloat = 0.0,
     velocityX: CGFloat = 0.0
   ) {
-    guard let control = uiSegmentedControl else { return }
+    guard let targetView: UIView = inlineTabBar ?? uiSegmentedControl else { return }
     if active {
       if !isBubbleStretched {
         isBubbleStretched = true
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIView.animate(
+          withDuration: 0.24,
+          delay: 0,
+          usingSpringWithDamping: 0.48,
+          initialSpringVelocity: 0.95,
+          options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+          let isWideBar = targetView.bounds.width >= 180.0
+          let sx: CGFloat = isWideBar ? 1.055 : 1.16
+          let sy: CGFloat = 1.11
+          targetView.transform = CGAffineTransform(scaleX: sx, y: sy)
+        }
+        return
       }
-      let extraX = min(0.045, abs(velocityX) * 0.00004 + abs(dragDeltaX) * 0.00025)
-      let shiftX = max(-5.0, min(5.0, dragDeltaX * 0.055))
-      let targetTransform = CGAffineTransform(translationX: shiftX, y: 0.0)
-        .scaledBy(x: 1.032 + extraX, y: 1.065)
+      let isWideBar = targetView.bounds.width >= 180.0
+      let maxSX: CGFloat = isWideBar ? 1.10 : 1.26
+      let minSX: CGFloat = isWideBar ? 1.03 : 1.16
+      let shiftX = max(-8.0, min(8.0, dragDeltaX * 0.14))
+      let shiftY = max(-8.0, min(8.0, dragDeltaY * 0.20))
+      let pullX = min(1.0, (abs(dragDeltaX) + abs(velocityX) * 0.02) / 72.0)
+      let pullY = min(1.0, abs(dragDeltaY) / 48.0)
+      let scaleX: CGFloat
+      let scaleY: CGFloat
+      if abs(dragDeltaY) > abs(dragDeltaX) && abs(dragDeltaY) > 6.0 {
+        scaleY = 1.11 + pullY * (1.26 - 1.11)
+        scaleX = isWideBar ? 1.03 : (1.16 - pullY * (1.16 - 0.92))
+      } else {
+        scaleX = minSX + pullX * (maxSX - minSX)
+        scaleY = max(0.92, 1.11 - pullX * (1.11 - 0.92))
+      }
+      let targetTransform = CGAffineTransform(translationX: shiftX, y: shiftY)
+        .scaledBy(x: scaleX, y: scaleY)
       UIView.animate(
-        withDuration: 0.22,
+        withDuration: 0.18,
         delay: 0,
-        usingSpringWithDamping: 0.72,
-        initialSpringVelocity: 0.4,
+        usingSpringWithDamping: 0.54,
+        initialSpringVelocity: 0.72,
         options: [.allowUserInteraction, .beginFromCurrentState]
       ) {
-        control.transform = targetTransform
+        targetView.transform = targetTransform
       }
     } else {
+      let wasStretched = isBubbleStretched
       isBubbleStretched = false
+      if wasStretched {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      }
       UIView.animate(
-        withDuration: 0.34,
+        withDuration: 0.40,
         delay: 0,
-        usingSpringWithDamping: 0.62,
-        initialSpringVelocity: 0.55,
+        usingSpringWithDamping: 0.42,
+        initialSpringVelocity: 1.30,
         options: [.allowUserInteraction, .beginFromCurrentState]
       ) {
-        control.transform = .identity
+        targetView.transform = .identity
       }
+    }
+  }
+
+  @objc private func handleInlineBarTouchStretch(_ recognizer: UILongPressGestureRecognizer) {
+    switch recognizer.state {
+    case .began:
+      updateOuterCapsuleStretch(active: true)
+    case .ended, .cancelled, .failed:
+      updateOuterCapsuleStretch(active: false)
+    default:
+      break
+    }
+  }
+
+  @objc private func handleInlineBarPanStretch(_ recognizer: UIPanGestureRecognizer) {
+    switch recognizer.state {
+    case .began, .changed:
+      let tr = recognizer.translation(in: containerView)
+      let vel = recognizer.velocity(in: containerView)
+      updateOuterCapsuleStretch(
+        active: true,
+        dragDeltaX: tr.x,
+        dragDeltaY: tr.y,
+        velocityX: vel.x
+      )
+    case .ended, .cancelled, .failed:
+      updateOuterCapsuleStretch(active: false)
+    default:
+      break
     }
   }
 
@@ -848,11 +947,11 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     maxSlotWidth: CGFloat,
     fontSize: CGFloat
   ) -> UIImage {
-    let targetW = max(24.0, maxSlotWidth - 8.0)
-    var resolvedFontSize = max(13.5, min(fontSize, 14.0))
+    let targetW = max(28.0, maxSlotWidth - 6.0)
+    var resolvedFontSize = max(13.5, min(fontSize, 14.5))
     var font = UIFont.systemFont(ofSize: resolvedFontSize, weight: .semibold)
     let str = NSString(string: label)
-    while resolvedFontSize > 10.0 {
+    while resolvedFontSize > 9.5 {
       font = UIFont.systemFont(ofSize: resolvedFontSize, weight: .semibold)
       let measured = str.size(withAttributes: [.font: font]).width
       if measured <= targetW { break }
@@ -863,14 +962,26 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
       .foregroundColor: UIColor.black,
     ]
     let textSize = str.size(withAttributes: attrs)
-    let imgWidth = min(targetW, ceil(textSize.width) + 2.0)
-    let imgHeight = max(26.0, ceil(textSize.height) + 9.0)
-    let size = CGSize(width: max(22.0, imgWidth), height: imgHeight)
+    let drawScale = textSize.width > targetW ? (targetW / max(1.0, textSize.width)) : 1.0
+    let drawnW = ceil(textSize.width * drawScale)
+    let imgWidth = max(24.0, drawnW + 4.0)
+    let imgHeight = max(32.0, ceil(textSize.height) + 12.0)
+    let size = CGSize(width: imgWidth, height: imgHeight)
     let renderer = UIGraphicsImageRenderer(size: size)
-    let img = renderer.image { _ in
-      let x = (size.width - textSize.width) * 0.5
-      let y = (size.height - textSize.height) * 0.5
-      str.draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
+    let img = renderer.image { ctx in
+      if drawScale < 0.999 {
+        ctx.cgContext.saveGState()
+        let x = (size.width - textSize.width * drawScale) * 0.5
+        let y = (size.height - textSize.height * drawScale) * 0.5
+        ctx.cgContext.translateBy(x: x, y: y)
+        ctx.cgContext.scaleBy(x: drawScale, y: drawScale)
+        str.draw(at: .zero, withAttributes: attrs)
+        ctx.cgContext.restoreGState()
+      } else {
+        let x = (size.width - textSize.width) * 0.5
+        let y = (size.height - textSize.height) * 0.5
+        str.draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
+      }
     }
     return img.withRenderingMode(.alwaysTemplate)
   }
@@ -881,17 +992,17 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     fontSize: CGFloat,
     isHighlighted: Bool
   ) -> UIImage {
-    let topFont = UIFont.systemFont(ofSize: max(12.5, min(fontSize, 14.0)), weight: .semibold)
-    let subFont = UIFont.systemFont(ofSize: max(10.0, min(fontSize - 2.5, 11.5)), weight: .medium)
+    let topFont = UIFont.systemFont(ofSize: max(13.5, min(fontSize, 14.5)), weight: .semibold)
+    let subFont = UIFont.systemFont(ofSize: max(10.5, min(fontSize - 2.5, 11.5)), weight: .medium)
     let topStr = NSString(string: label)
     let subStr = NSString(string: isHighlighted ? "• \(subLabel)" : subLabel)
     let topAttrs: [NSAttributedString.Key: Any] = [.font: topFont, .foregroundColor: UIColor.black]
     let subAttrs: [NSAttributedString.Key: Any] = [.font: subFont, .foregroundColor: UIColor.black]
     let topSize = topStr.size(withAttributes: topAttrs)
     let subSize = subStr.size(withAttributes: subAttrs)
-    let width = ceil(max(topSize.width, subSize.width)) + 4.0
+    let width = ceil(max(topSize.width, subSize.width)) + 6.0
     let contentH = ceil(topSize.height + subSize.height + 1.0)
-    let size = CGSize(width: max(26.0, width), height: max(32.0, contentH + 4.0))
+    let size = CGSize(width: max(28.0, width), height: max(36.0, contentH + 12.0))
     let renderer = UIGraphicsImageRenderer(size: size)
     let img = renderer.image { _ in
       let topX = (size.width - topSize.width) * 0.5
@@ -905,8 +1016,8 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
 
   private func syncInlineTabBarItemsAndSelection(animated: Bool) {
     guard let bar = inlineTabBar, !model.items.isEmpty else { return }
-    let availableW = containerView.bounds.width > 10.0 ? containerView.bounds.width : 340.0
-    let slotW = (availableW - 12.0) / CGFloat(max(1, model.items.count))
+    let availableW = containerView.bounds.width > 10.0 ? containerView.bounds.width : 350.0
+    let slotW = (availableW - 8.0) / CGFloat(max(1, model.items.count))
     let widthChanged = abs(availableW - lastBuiltWidth) > 2.0
 
     if lastRebuiltItems != model.items || (bar.items?.count ?? 0) != model.items.count || widthChanged {
@@ -934,7 +1045,7 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
         }
         let tabItem = UITabBarItem(title: nil, image: img, selectedImage: img)
         tabItem.tag = idx
-        tabItem.imageInsets = UIEdgeInsets(top: 5, left: 0, bottom: -5, right: 0)
+        tabItem.imageInsets = UIEdgeInsets(top: 4, left: 0, bottom: -4, right: 0)
         return tabItem
       }
       bar.setItems(items, animated: animated && !(bar.items?.isEmpty ?? true))
