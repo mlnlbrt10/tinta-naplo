@@ -446,4 +446,72 @@ void main() {
       expect(find.text('Szia, kijavítottuk!'), findsOneWidget);
     });
   });
+
+  group('iOS-only modal solid surface, equal 12dp margins & zero BackdropFilter', () {
+    testWidgets(
+        'FrostedBottomSheetSurface uses solid 0xF5141816 OLED surface, zero BackdropFilter, and 12dp side/bottom margins on iOS',
+        (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        final prefs = const UserProfilePrefs()
+            .withExtra('liquidGlassEnabled', true)
+            .withExtra('followSystemTheme', false);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: OledTheme.buildTheme(prefs: prefs),
+            darkTheme: OledTheme.buildTheme(prefs: prefs),
+            themeMode: ThemeMode.dark,
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(390, 844),
+                padding: EdgeInsets.only(top: 44, bottom: 34),
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: FrostedBottomSheetSurface(
+                    prefs: prefs,
+                    child: const SizedBox(
+                      height: 220,
+                      child: Center(child: Text('IosModalCard')),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(BackdropFilter), findsNothing);
+        final animPad = tester.widget<AnimatedPadding>(
+          find
+              .descendant(
+                of: find.byType(FrostedBottomSheetSurface),
+                matching: find.byType(AnimatedPadding),
+              )
+              .first,
+        );
+        expect(
+          animPad.padding.resolve(TextDirection.ltr),
+          const EdgeInsets.fromLTRB(12.0, 0.0, 12.0, 46.0),
+        );
+
+        final decorated = tester
+            .widgetList<Container>(
+              find.descendant(
+                of: find.byType(FrostedBottomSheetSurface),
+                matching: find.byType(Container),
+              ),
+            )
+            .where((c) => c.decoration is BoxDecoration)
+            .map((c) => c.decoration! as BoxDecoration)
+            .firstWhere((d) => d.color == const Color(0xF5141816));
+        expect(decorated.borderRadius, BorderRadius.circular(28.0));
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  });
 }

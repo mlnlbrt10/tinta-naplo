@@ -1882,7 +1882,7 @@ class _GradesScreenState extends State<GradesScreen>
         height: isIOSPlatform ? 62.0 : (min.enabled ? 31 : 40),
         fontSize: isIOSPlatform ? 14.5 : (min.enabled ? 10.5 : 12),
         padding: EdgeInsets.symmetric(
-          horizontal: isIOSPlatform ? 14.0 : min.horizontalPagePadding,
+          horizontal: isIOSPlatform ? 12.0 : min.horizontalPagePadding,
         ),
         itemPadding: isIOSPlatform
             ? const EdgeInsets.symmetric(horizontal: 5, vertical: 6.0)

@@ -1018,14 +1018,14 @@ Future<T?> showFloatingGlassSheet<T>({
       MaterialLocalizations.of(context).modalBarrierDismissLabel;
 
   if (isIOSPlatform) {
-    return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
+    return Navigator.of(context, rootNavigator: true).push<T>(
       PageRouteBuilder<T>(
         opaque: false,
         barrierDismissible: barrierDismissible,
         barrierColor: resolvedBarrierColor,
         barrierLabel: resolvedBarrierLabel,
-        transitionDuration: const Duration(milliseconds: 240),
-        reverseTransitionDuration: const Duration(milliseconds: 200),
+        transitionDuration: const Duration(milliseconds: 220),
+        reverseTransitionDuration: const Duration(milliseconds: 220),
         pageBuilder: (sheetCtx, animation, secondaryAnimation) {
           final Widget constrained = Align(
             alignment: Alignment.bottomCenter,
@@ -1040,7 +1040,7 @@ Future<T?> showFloatingGlassSheet<T>({
                   onDismiss: (_) async {
                     final nav = Navigator.of(
                       sheetCtx,
-                      rootNavigator: useRootNavigator,
+                      rootNavigator: true,
                     );
                     if (nav.canPop()) {
                       return nav.maybePop();
@@ -1084,15 +1084,10 @@ Future<T?> showFloatingGlassSheet<T>({
             opacity: curved,
             child: SlideTransition(
               position: Tween<Offset>(
-                begin: const Offset(0.0, 0.045),
+                begin: const Offset(0.0, 0.04),
                 end: Offset.zero,
               ).animate(curved),
-              child: RepaintBoundary(
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: child,
-                ),
-              ),
+              child: child,
             ),
           );
         },
@@ -1201,8 +1196,11 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     final safeBottom = math.max(media.padding.bottom, media.viewPadding.bottom);
     final safeTop = math.max(media.padding.top, media.viewPadding.top);
     final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final baseBottomMargin = isIOSPlatform
+        ? (includeSafeAreaBottom ? (safeBottom + 12.0) : 12.0)
+        : (includeSafeAreaBottom ? (safeBottom + 10.0) : 10.0);
     final bottomMargin = math.max(
-      includeSafeAreaBottom ? (safeBottom + 10.0) : 10.0,
+      baseBottomMargin,
       viewInsetsBottom + 12.0,
     );
     final availableMaxHeight = math.max(
@@ -1277,54 +1275,25 @@ class FrostedBottomSheetSurface extends StatelessWidget {
         ),
       );
     } else if (isIOSPlatform) {
-      card = ClipRRect(
+      final iosFill = isDark
+          ? const Color(0xF5141816)
+          : const Color(0xFAFFFFFF);
+      final iosBorder = isDark ? darkFloatingBorder : lightFloatingBorder;
+      card = Material(
+        color: iosFill,
         borderRadius: radius,
-        child: Stack(
-          fit: StackFit.passthrough,
-          clipBehavior: Clip.none,
-          children: [
-            Positioned.fill(
-              child: IgnorePointer(
-                child: NativeIosLiquidGlassSurface.shouldUseNativeView
-                    ? NativeIosLiquidGlassSurface(
-                        borderRadius: radius,
-                        tintColor: isDark ? darkFloatingFill : scheme.primary,
-                        tintOpacity: 0.16,
-                        isDark: isDark,
-                      )
-                    : DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? darkFloatingFill.withValues(alpha: 0.92)
-                              : Colors.white.withValues(alpha: 0.88),
-                          borderRadius: radius,
-                          border: Border.all(
-                            color: isDark
-                                ? darkFloatingBorder
-                                : lightFloatingBorder,
-                            width: 1.0,
-                          ),
-                        ),
-                      ),
-              ),
+        clipBehavior: Clip.antiAlias,
+        child: Container(
+          padding: effectiveInnerPadding,
+          decoration: BoxDecoration(
+            color: iosFill,
+            borderRadius: radius,
+            border: Border.all(
+              color: iosBorder,
+              width: 1.0,
             ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                border: Border.all(
-                  color: isDark ? darkFloatingBorder : lightFloatingBorder,
-                  width: 1.0,
-                ),
-              ),
-              child: Material(
-                type: MaterialType.transparency,
-                child: Padding(
-                  padding: effectiveInnerPadding,
-                  child: inner,
-                ),
-              ),
-            ),
-          ],
+          ),
+          child: inner,
         ),
       );
     } else if (NativeIosLiquidGlassSurface.shouldUseNativeView) {
@@ -1407,6 +1376,10 @@ class FrostedBottomSheetSurface extends StatelessWidget {
         ),
       ),
     );
+
+    if (isIOSPlatform) {
+      return result;
+    }
 
     final route = ModalRoute.of(context);
     if (route is FloatingGlassSheetRoute) {

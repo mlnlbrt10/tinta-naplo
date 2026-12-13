@@ -552,7 +552,12 @@ Future<T?> showSoftBlurDialog<T>({
                     prefs: prefs,
                     borderRadius: borderRadius,
                     padding: contentPadding,
-                    highContrastExpanded: false,
+                    highContrastExpanded: isIOSPlatform,
+                    solidColor: isIOSPlatform
+                        ? (Theme.of(dialogContext).brightness == Brightness.dark
+                            ? const Color(0xF5141816)
+                            : const Color(0xFAFFFFFF))
+                        : null,
                     contentOpacityAnimation: fadeCurved,
                     child: builder(dialogContext),
                   ),

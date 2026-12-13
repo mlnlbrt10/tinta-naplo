@@ -1315,9 +1315,9 @@ class _TimetableScreenState extends State<TimetableScreen>
           key: const ValueKey<String>('timetable-header-scope'),
           child: Padding(
             padding: EdgeInsets.fromLTRB(
-              isIOSPlatform ? 14.0 : min.horizontalPagePadding,
+              isIOSPlatform ? 12.0 : min.horizontalPagePadding,
               min.enabled ? 0 : 2,
-              isIOSPlatform ? 14.0 : min.horizontalPagePadding,
+              isIOSPlatform ? 12.0 : min.horizontalPagePadding,
               0,
             ),
             child: Column(

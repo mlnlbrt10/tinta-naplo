@@ -448,8 +448,23 @@ final class NativeIosGlassSegmentedBarFactory: NSObject, FlutterPlatformViewFact
 private final class InlineSubTabBar: UITabBar {
   override var safeAreaInsets: UIEdgeInsets { .zero }
 
+  override func layoutSubviews() {
+    let count = max(1, items?.count ?? 1)
+    if bounds.width > 10.0 {
+      let targetItemW = floor(bounds.width / CGFloat(count))
+      if abs(itemWidth - targetItemW) > 0.5 {
+        itemWidth = targetItemW
+      }
+    }
+    super.layoutSubviews()
+  }
+
   override func sizeThatFits(_ size: CGSize) -> CGSize {
     var fitted = super.sizeThatFits(size)
+    let targetW = size.width > 1.0 ? size.width : bounds.width
+    if targetW > 1.0 {
+      fitted.width = targetW
+    }
     let targetH = bounds.height > 10.0 ? bounds.height : 62.0
     fitted.height = max(62.0, min(64.0, targetH))
     return fitted
