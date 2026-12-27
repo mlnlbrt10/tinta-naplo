@@ -525,7 +525,7 @@ void main() {
     );
 
     testWidgets(
-      'HomeScreen bottom GlassTabBar blocks parent PageView horizontal swipe while pointer is inside bar',
+      'HomeScreen root PageView uses NeverScrollableScrollPhysics and bottom GlassTabBar uses optical glass',
       (tester) async {
         final prefs = const UserProfilePrefs(
           liquidGlassEnabled: true,
@@ -582,10 +582,10 @@ void main() {
         expect(pageViewFinder, findsOneWidget);
         expect(
           tester.widget<PageView>(pageViewFinder).physics,
-          isNot(isA<NeverScrollableScrollPhysics>()),
+          isA<NeverScrollableScrollPhysics>(),
         );
 
-        // Press down inside the bottom bar hit box -> parent PageView locks.
+        // Press & drag inside bottom bar -> root PageView stays locked.
         final center = tester.getCenter(navBarFinder);
         final gesture = await tester.startGesture(center);
         await tester.pump();
@@ -594,7 +594,6 @@ void main() {
           isA<NeverScrollableScrollPhysics>(),
         );
 
-        // Drag horizontally inside the bottom bar -> stays locked.
         await gesture.moveBy(const Offset(45, 0));
         await tester.pump();
         expect(
@@ -602,12 +601,11 @@ void main() {
           isA<NeverScrollableScrollPhysics>(),
         );
 
-        // Release pointer -> parent PageView swipe physics restored.
         await gesture.up();
         await tester.pump(const Duration(milliseconds: 200));
         expect(
           tester.widget<PageView>(pageViewFinder).physics,
-          isNot(isA<NeverScrollableScrollPhysics>()),
+          isA<NeverScrollableScrollPhysics>(),
         );
         // Drain HomeScreen's background load timers cleanly in FakeAsync.
         await tester.pump(const Duration(seconds: 20));
@@ -653,25 +651,19 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final sheetGlassFinder =
-            find.byKey(const ValueKey<String>('real-glass-sheet-surface'));
-        expect(sheetGlassFinder, findsOneWidget);
-        // Never wrap lgw.GlassContainer sheet surface in Opacity, FadeTransition, or ClipRRect.
+        // Android / non-iOS modal sheets strip heavy live BackdropFilter and
+        // per-sheet shaders for 120fps scrolling (keeping iOS native branches intact).
         expect(
-          find.ancestor(
-            of: sheetGlassFinder,
-            matching: find.byType(Opacity),
-          ),
+          find.byKey(const ValueKey<String>('real-glass-sheet-surface')),
           findsNothing,
         );
         expect(
-          find.ancestor(
-            of: sheetGlassFinder,
-            matching: find.byType(ClipRRect),
+          find.descendant(
+            of: find.byType(FrostedBottomSheetSurface),
+            matching: find.byType(BackdropFilter),
           ),
           findsNothing,
         );
-        // Confirm FrostedBottomSheetSurface itself injects zero FadeTransition around GlassContainer.
         expect(
           find.descendant(
             of: find.byType(FrostedBottomSheetSurface),
@@ -679,6 +671,7 @@ void main() {
           ),
           findsNothing,
         );
+        expect(find.text('Real Sheet'), findsOneWidget);
 
         // 4 GlassButton instances: avatar, top close, bottom close, action button.
         expect(find.byType(lgw.GlassButton), findsNWidgets(4));

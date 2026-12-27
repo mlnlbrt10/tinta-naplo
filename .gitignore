@@ -34,8 +34,9 @@ android/**/GeneratedPluginRegistrant.java
 __pycache__/
 *.pyc
 
-# Sideload binaries & local IPA artifacts
+# Sideload binaries & local IPA/APK artifacts
 AltServer-*
 netmuxd
 *.ipa
+*.apk
 /a

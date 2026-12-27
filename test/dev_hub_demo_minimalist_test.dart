@@ -123,14 +123,43 @@ void main() {
 
         expect(find.text('Fejlesztői beállítások'), findsOneWidget);
         expect(find.text('Megjelenés és UI'), findsOneWidget);
-        expect(find.text('Demó mód és Tesztadatok'), findsOneWidget);
+        expect(find.text('Demó mód és Tesztadatok'), findsNothing);
         expect(find.text('KRÉTA Auth és Hálózat'), findsOneWidget);
         expect(find.text('Wear OS és Külső Integrációk'), findsOneWidget);
         expect(find.text('Rendszer, Cache és Naplók'), findsOneWidget);
         expect(find.text('Aktív'), findsNothing);
 
-        // Push Demó mód és Tesztadatok and toggle Demó mód ON
-        await tester.tap(find.text('Demó mód és Tesztadatok'));
+        // Push the hub sub-pages to verify each standalone Scaffold works
+        for (final entry in <(String, Type)>[
+          ('Megjelenés és UI', DeveloperAppearanceSubPage),
+          ('KRÉTA Auth és Hálózat', DeveloperAuthNetworkSubPage),
+          ('Wear OS és Külső Integrációk', DeveloperIntegrationsSubPage),
+        ]) {
+          await tester.tap(find.text(entry.$1));
+          await tester.pumpAndSettle();
+          expect(find.byType(entry.$2), findsOneWidget);
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+        }
+
+        // Open Rendszer, Cache és Naplók, unlock with 'milu', open Demó mód
+        await tester.tap(find.text('Rendszer, Cache és Naplók'));
+        await tester.pumpAndSettle();
+        expect(find.byType(DeveloperSystemCacheSubPage), findsOneWidget);
+
+        final pwdField = find.byKey(
+          const ValueKey<String>('dev-test-tools-password-input'),
+        );
+        await tester.ensureVisible(pwdField);
+        await tester.enterText(pwdField, 'milu');
+        await tester.tap(
+          find.byKey(const ValueKey<String>('dev-test-tools-unlock-btn')),
+        );
+        await tester.pumpAndSettle();
+
+        final demoTile = find.byKey(const ValueKey<String>('dev-hub-tile-demo'));
+        await tester.ensureVisible(demoTile);
+        await tester.tap(demoTile);
         await tester.pumpAndSettle();
         expect(find.byType(DeveloperDemoModeSubPage), findsOneWidget);
 
@@ -139,24 +168,24 @@ void main() {
         TintaToast.dismissCurrent(immediate: true);
         expect(settings.prefs.demoModeEnabled, isTrue);
 
-        // Navigate back to Hub and confirm "Aktív" status badge appears
+        // Navigate back to Rendszer, Cache és Naplók and confirm "Aktív" status badge appears
         await tester.pageBack();
         await tester.pumpAndSettle();
         expect(find.text('Aktív'), findsOneWidget);
 
-        // Push the remaining 4 sub-pages to verify each standalone Scaffold works
-        for (final entry in <(String, Type)>[
-          ('Megjelenés és UI', DeveloperAppearanceSubPage),
-          ('KRÉTA Auth és Hálózat', DeveloperAuthNetworkSubPage),
-          ('Wear OS és Külső Integrációk', DeveloperIntegrationsSubPage),
-          ('Rendszer, Cache és Naplók', DeveloperSystemCacheSubPage),
-        ]) {
-          await tester.tap(find.text(entry.$1));
-          await tester.pumpAndSettle();
-          expect(find.byType(entry.$2), findsOneWidget);
-          await tester.pageBack();
-          await tester.pumpAndSettle();
-        }
+        // Pop back to Hub and re-open Rendszer, Cache és Naplók to verify unlock state persists
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Rendszer, Cache és Naplók'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey<String>('dev-test-tools-password-input')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('dev-hub-tile-demo')),
+          findsOneWidget,
+        );
       },
     );
   });

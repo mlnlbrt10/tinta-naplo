@@ -249,11 +249,11 @@ void main() {
         expect(find.byType(DraggableScrollableSheet), findsNothing);
         expect(find.text('Ösztöndíj kalkulátor'), findsOneWidget);
 
-        // Header must NOT live inside SingleChildScrollView and must sit below top SafeArea (44px)
+        // Header must NOT live inside ListView and must sit below top SafeArea (44px)
         expect(
           find.ancestor(
             of: find.text('Ösztöndíj kalkulátor'),
-            matching: find.byType(SingleChildScrollView),
+            matching: find.byType(ListView),
           ),
           findsNothing,
         );
@@ -269,7 +269,7 @@ void main() {
 
         // Scroll inner content -> pinned header does not move
         await tester.drag(
-          find.byType(SingleChildScrollView).last,
+          find.byKey(const ValueKey<String>('scholarship-scroll-view')),
           const Offset(0, -180),
         );
         await tester.pumpAndSettle();
@@ -279,7 +279,15 @@ void main() {
         expect(headerRectAfterScroll.top, closeTo(headerRectBefore.top, 0.5));
 
         // Toggle between Ágazati (9-10.) and Szakirányú -> sheet wraps content cleanly without dead space
-        await tester.ensureVisible(find.text('Ágazati (9-10.)'));
+        final scholarshipScrollable = find.descendant(
+          of: find.byKey(const ValueKey<String>('scholarship-scroll-view')),
+          matching: find.byType(Scrollable),
+        );
+        await tester.scrollUntilVisible(
+          find.text('Ágazati (9-10.)'),
+          -180,
+          scrollable: scholarshipScrollable,
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.text('Ágazati (9-10.)'));
         await tester.pumpAndSettle();

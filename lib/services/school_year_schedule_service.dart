@@ -14,8 +14,44 @@ const String kSchoolYearCustomUrlPrefix = 'school_year_custom_url_v1_';
 const String kSchoolYearCustomEventsPrefix = 'school_year_custom_events_v1_';
 const String kSchoolYearHiddenCategoriesPrefix =
     'school_year_hidden_categories_v1_';
+const String kSchoolYearHiddenEventIdsPrefix =
+    'school_year_hidden_event_ids_v1_';
 const String kSchoolYearPinnedCountdownPrefix =
     'school_year_pinned_countdown_v1_';
+
+/// Resolved active school break metadata for a given calendar date.
+class ActiveSchoolBreakInfo {
+  final SchoolYearEvent event;
+  final String breakName;
+  final int daysRemaining;
+  final DateTime nextSchoolDay;
+
+  const ActiveSchoolBreakInfo({
+    required this.event,
+    required this.breakName,
+    required this.daysRemaining,
+    required this.nextSchoolDay,
+  });
+}
+
+/// Resolved festive holiday greeting metadata for Home Screen & preview cards.
+class FestiveHolidayInfo {
+  final String id;
+  final String badgeLabel;
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Color accentColor;
+
+  const FestiveHolidayInfo({
+    required this.id,
+    required this.badgeLabel,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.accentColor,
+  });
+}
 
 /// Rich user-facing categories for `Tanév rendje` filtering and compact badges.
 enum SchoolYearEventCategory {
@@ -519,7 +555,233 @@ class SchoolYearScheduleService {
     await sp.remove('$kSchoolYearCustomEventsPrefix$scope');
     await sp.remove('$kSchoolYearScheduleCachePrefix$scope');
     await sp.remove('$kSchoolYearHiddenCategoriesPrefix$scope');
+    await sp.remove('$kSchoolYearHiddenEventIdsPrefix$scope');
     await sp.remove('$kSchoolYearPinnedCountdownPrefix$scope');
+  }
+
+  Future<Set<String>> loadHiddenEventIds(String? instituteCode) async {
+    try {
+      final sp = await _prefsProvider();
+      final raw = sp.getStringList(
+        '$kSchoolYearHiddenEventIdsPrefix${_scopeKey(instituteCode)}',
+      );
+      if (raw == null || raw.isEmpty) return <String>{};
+      return raw.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  Future<void> saveHiddenEventIds(
+    String? instituteCode,
+    Set<String> hiddenIds,
+  ) async {
+    final sp = await _prefsProvider();
+    final key = '$kSchoolYearHiddenEventIdsPrefix${_scopeKey(instituteCode)}';
+    final cleaned =
+        hiddenIds.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    if (cleaned.isEmpty) {
+      await sp.remove(key);
+    } else {
+      await sp.setStringList(key, cleaned);
+    }
+  }
+
+  Future<void> hideEventId(String? instituteCode, String eventId) async {
+    final trimmed = eventId.trim();
+    if (trimmed.isEmpty) return;
+    final current = await loadHiddenEventIds(instituteCode);
+    current.add(trimmed);
+    await saveHiddenEventIds(instituteCode, current);
+  }
+
+  Future<void> restoreHiddenEventId(
+    String? instituteCode,
+    String eventId,
+  ) async {
+    final current = await loadHiddenEventIds(instituteCode);
+    if (current.remove(eventId.trim())) {
+      await saveHiddenEventIds(instituteCode, current);
+    }
+  }
+
+  Future<void> restoreAllHiddenEvents(String? instituteCode) async {
+    await saveHiddenEventIds(instituteCode, const <String>{});
+  }
+
+  /// Formats a calendar date in Hungarian with short weekday, e.g. `2027. 01. 04. (hétfő)`.
+  static String formatHungarianDateWithWeekday(DateTime date) {
+    final d = DateUtils.dateOnly(date.toLocal());
+    const weekdays = <int, String>{
+      DateTime.monday: 'hétfő',
+      DateTime.tuesday: 'kedd',
+      DateTime.wednesday: 'szerda',
+      DateTime.thursday: 'csütörtök',
+      DateTime.friday: 'péntek',
+      DateTime.saturday: 'szombat',
+      DateTime.sunday: 'vasárnap',
+    };
+    final mm = d.month.toString().padLeft(2, '0');
+    final dd = d.day.toString().padLeft(2, '0');
+    final wd = weekdays[d.weekday] ?? '';
+    return wd.isEmpty
+        ? '${d.year}. $mm. $dd.'
+        : '${d.year}. $mm. $dd. ($wd)';
+  }
+
+  /// Resolves the active school break covering [date], computing how many days
+  /// remain (inclusive of [date]) and the next actual school day after it.
+  static ActiveSchoolBreakInfo? resolveActiveBreakOn(
+    SchoolYearSchedule schedule,
+    DateTime date,
+  ) {
+    final day = DateUtils.dateOnly(date.toLocal());
+    SchoolYearEvent? breakEvent;
+    for (final ev in schedule.events) {
+      if (!ev.isOngoingOn(day)) continue;
+      final isBreak = ev.type == SchoolYearEventType.schoolBreak ||
+          ev.category == SchoolYearEventCategory.szunetek;
+      if (!isBreak) continue;
+      if (breakEvent == null || ev.durationDays > breakEvent.durationDays) {
+        breakEvent = ev;
+      }
+    }
+    if (breakEvent == null) return null;
+
+    final end = DateUtils.dateOnly(breakEvent.endDate.toLocal());
+    final daysRemaining = (end.difference(day).inDays + 1).clamp(1, 365);
+
+    var candidate = end.add(const Duration(days: 1));
+    for (int step = 0; step < 30; step++) {
+      final isWorkingSat = schedule.events.any(
+        (e) =>
+            e.type == SchoolYearEventType.workingSaturday &&
+            e.isOngoingOn(candidate),
+      );
+      final isWeekend = candidate.weekday == DateTime.saturday ||
+          candidate.weekday == DateTime.sunday;
+      final blockedByBreakOrHoliday = schedule.events.any(
+        (e) =>
+            (e.type == SchoolYearEventType.schoolBreak ||
+                e.type == SchoolYearEventType.nationalHoliday) &&
+            e.isOngoingOn(candidate),
+      );
+      if ((!isWeekend || isWorkingSat) && !blockedByBreakOrHoliday) {
+        break;
+      }
+      candidate = candidate.add(const Duration(days: 1));
+    }
+
+    return ActiveSchoolBreakInfo(
+      event: breakEvent,
+      breakName: breakEvent.title,
+      daysRemaining: daysRemaining,
+      nextSchoolDay: candidate,
+    );
+  }
+
+  /// Resolves a festive holiday card for major Hungarian holidays and schedule
+  /// national holidays on [date].
+  static FestiveHolidayInfo? resolveFestiveHolidayOn(
+    DateTime date, {
+    SchoolYearSchedule? schedule,
+  }) {
+    final d = DateUtils.dateOnly(date.toLocal());
+    if (d.month == DateTime.december && (d.day >= 24 && d.day <= 26)) {
+      return const FestiveHolidayInfo(
+        id: 'christmas',
+        badgeLabel: 'KARÁCSONY',
+        title: 'Boldog karácsonyt!',
+        subtitle: 'Békés, meghitt ünnepeket és jó pihenést kíván a Tinta Napló!',
+        icon: Icons.park_rounded,
+        accentColor: Color(0xFFD93848),
+      );
+    }
+    if ((d.month == DateTime.december && d.day == 31) ||
+        (d.month == DateTime.january && d.day == 1)) {
+      return FestiveHolidayInfo(
+        id: 'new_year',
+        badgeLabel: d.month == DateTime.december ? 'SZILVESZTER' : 'ÚJÉV',
+        title: 'Boldog új évet!',
+        subtitle: d.month == DateTime.december
+            ? 'Kellemes szilvesztert és sikerekben gazdag új évet!'
+            : 'Sikerekben és ötösökben gazdag boldog új évet kívánunk!',
+        icon: Icons.celebration_rounded,
+        accentColor: const Color(0xFFF59E0B),
+      );
+    }
+    if (d.month == DateTime.march && d.day == 15) {
+      return const FestiveHolidayInfo(
+        id: 'march_15',
+        badgeLabel: 'NEMZETI ÜNNEP',
+        title: 'Kellemes ünnepeket!',
+        subtitle: 'Március 15. – 1848–49-es forradalom és szabadságharc emléknapja',
+        icon: Icons.flag_rounded,
+        accentColor: Color(0xFF10B981),
+      );
+    }
+    if (d.month == DateTime.may && d.day == 1) {
+      return const FestiveHolidayInfo(
+        id: 'may_1',
+        badgeLabel: 'ÜNNEPNAP',
+        title: 'Kellemes ünnepeket!',
+        subtitle: 'Május 1. – A munka ünnepe, pihenj egy nagyot!',
+        icon: Icons.wb_sunny_rounded,
+        accentColor: Color(0xFFF59E0B),
+      );
+    }
+    if (d.month == DateTime.august && d.day == 20) {
+      return const FestiveHolidayInfo(
+        id: 'aug_20',
+        badgeLabel: 'NEMZETI ÜNNEP',
+        title: 'Kellemes ünnepeket!',
+        subtitle: 'Augusztus 20. – Az államalapítás ünnepe',
+        icon: Icons.celebration_rounded,
+        accentColor: Color(0xFFEF4444),
+      );
+    }
+    if (d.month == DateTime.october && d.day == 23) {
+      return const FestiveHolidayInfo(
+        id: 'oct_23',
+        badgeLabel: 'NEMZETI ÜNNEP',
+        title: 'Kellemes ünnepeket!',
+        subtitle: 'Október 23. – 1956-os forradalom és szabadságharc emléknapja',
+        icon: Icons.flag_rounded,
+        accentColor: Color(0xFF10B981),
+      );
+    }
+    if (d.month == DateTime.november && d.day == 1) {
+      return const FestiveHolidayInfo(
+        id: 'nov_1',
+        badgeLabel: 'ÜNNEPNAP',
+        title: 'Kellemes ünnepeket!',
+        subtitle: 'Mindenszentek – Békés pihenést és elcsendesedést!',
+        icon: Icons.auto_awesome_rounded,
+        accentColor: Color(0xFF8B5CF6),
+      );
+    }
+    if (schedule != null) {
+      for (final ev in schedule.events) {
+        if (ev.type == SchoolYearEventType.nationalHoliday &&
+            ev.isOngoingOn(d)) {
+          final norm = _normalizeHu(ev.title);
+          final title = norm.contains('husvet')
+              ? 'Boldog húsvétot!'
+              : (norm.contains('punkosd')
+                  ? 'Boldog pünkösdöt!'
+                  : 'Kellemes ünnepeket!');
+          return FestiveHolidayInfo(
+            id: 'holiday_${ev.id}',
+            badgeLabel: 'ÜNNEPNAP',
+            title: title,
+            subtitle: ev.title,
+            icon: Icons.celebration_rounded,
+            accentColor: const Color(0xFF3B82F6),
+          );
+        }
+      }
+    }
+    return null;
   }
 
   Future<Set<SchoolYearEventCategory>> loadHiddenCategories(
@@ -553,6 +815,22 @@ class SchoolYearScheduleService {
     }
   }
 
+  /// Notifies listeners (e.g. Profile countdown tile & schedule header) when the
+  /// user changes their pinned countdown event.
+  final ValueNotifier<int> pinnedCountdownRevision = ValueNotifier<int>(0);
+
+  /// Normalizes the effective institute code across session & student models.
+  static String? resolveEffectiveInstituteCode({
+    String? instituteCode,
+    Student? student,
+  }) {
+    final direct = instituteCode?.trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+    final fromStudent = student?.instituteCode.trim();
+    if (fromStudent != null && fromStudent.isNotEmpty) return fromStudent;
+    return null;
+  }
+
   Future<String?> loadPinnedCountdownEventId(String? instituteCode) async {
     try {
       final sp = await _prefsProvider();
@@ -577,27 +855,35 @@ class SchoolYearScheduleService {
     } else {
       await sp.setString(key, eventId.trim());
     }
+    pinnedCountdownRevision.value++;
   }
 
   /// Resolves the target countdown event for the Hero card / Profile tile:
-  /// uses [pinnedEventId] if that event still exists and hasn't ended yet,
-  /// otherwise falls back automatically to the closest active/upcoming event.
+  /// strictly prioritizes [pinnedEventId] first if that event still exists
+  /// and hasn't ended yet; only falls back to the next chronological
+  /// school-year calendar event when no future pinned event is set.
   SchoolYearEvent? resolveCountdownEvent(
     SchoolYearSchedule schedule,
     DateTime now, {
     String? pinnedEventId,
     Set<SchoolYearEventCategory> hiddenCategories = const {},
+    Set<String> hiddenEventIds = const {},
   }) {
     final d = DateUtils.dateOnly(now.toLocal());
-    if (pinnedEventId != null && pinnedEventId.isNotEmpty) {
+    final trimmedPin = pinnedEventId?.trim();
+    if (trimmedPin != null &&
+        trimmedPin.isNotEmpty &&
+        !hiddenEventIds.contains(trimmedPin)) {
       for (final e in schedule.events) {
-        if (e.id == pinnedEventId && !e.isPastOn(d)) {
+        if (e.id == trimmedPin && !e.isPastOn(d)) {
           return e;
         }
       }
     }
     final active = schedule.activeEventOn(d);
-    if (active != null && !hiddenCategories.contains(active.category)) {
+    if (active != null &&
+        !hiddenCategories.contains(active.category) &&
+        !hiddenEventIds.contains(active.id)) {
       return active;
     }
     final visibleUpcoming = schedule.events
@@ -605,20 +891,19 @@ class SchoolYearScheduleService {
           (e) =>
               !e.isPastOn(d) &&
               DateUtils.dateOnly(e.startDate).isAfter(d) &&
-              !hiddenCategories.contains(e.category),
+              !hiddenCategories.contains(e.category) &&
+              !hiddenEventIds.contains(e.id),
         )
         .toList()
       ..sort((a, b) => a.startDate.compareTo(b.startDate));
     if (visibleUpcoming.isNotEmpty) {
-      for (final e in visibleUpcoming) {
-        if (e.category == SchoolYearEventCategory.szunetek ||
-            e.type == SchoolYearEventType.schoolBreak ||
-            e.type == SchoolYearEventType.nationalHoliday) {
-          return e;
-        }
-      }
       return visibleUpcoming.first;
     }
+    final fallbackVisible = schedule.events
+        .where((e) => !e.isPastOn(d) && !hiddenEventIds.contains(e.id))
+        .toList()
+      ..sort((a, b) => a.startDate.compareTo(b.startDate));
+    if (fallbackVisible.isNotEmpty) return fallbackVisible.first;
     return schedule.activeEventOn(d) ?? schedule.nextUpcomingEvent(d);
   }
 
@@ -2242,9 +2527,15 @@ class SchoolYearScheduleService {
       if (!seenKeys.add(key)) continue;
 
       final cleanDescription = sourceLine.replaceAll(' | ', ' • ').trim();
+      final stableTitleHash =
+          (_normalizeHu(classified.title).hashCode & 0x7fffffff).toRadixString(36);
+      final stableDateKey = DateUtils.dateOnly(range.start)
+          .toIso8601String()
+          .split('T')
+          .first;
       events.add(
         SchoolYearEvent(
-          id: 'web_${classified.type.name}_${events.length}',
+          id: 'web_${classified.type.name}_${stableDateKey}_$stableTitleHash',
           title: classified.title,
           startDate: range.start,
           endDate: range.end.isBefore(range.start) ? range.start : range.end,

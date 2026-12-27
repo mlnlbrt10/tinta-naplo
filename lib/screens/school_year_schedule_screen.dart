@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
@@ -115,6 +114,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
   String? _customUrl;
   String? _pinnedCountdownEventId;
   Set<SchoolYearEventCategory> _hiddenCategories = <SchoolYearEventCategory>{};
+  Set<String> _hiddenEventIds = <String>{};
   bool _loading = true;
   bool _refreshing = false;
   bool _pastEventsExpanded = false;
@@ -144,6 +144,8 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
         await _service.loadCustomUrlOverride(widget.instituteCode);
     final hidden =
         await _service.loadHiddenCategories(widget.instituteCode);
+    final hiddenIds =
+        await _service.loadHiddenEventIds(widget.instituteCode);
     final pinned =
         await _service.loadPinnedCountdownEventId(widget.instituteCode);
     if (!mounted) return;
@@ -151,6 +153,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
       _schedule = cached;
       _customUrl = customUrl;
       _hiddenCategories = hidden;
+      _hiddenEventIds = hiddenIds;
       _pinnedCountdownEventId = pinned;
       _loading = false;
     });
@@ -184,13 +187,16 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
   ) async {
     HapticFeedback.lightImpact();
     final d = DateUtils.dateOnly(now.toLocal());
-    final upcoming = schedule.events.where((e) => !e.isPastOn(d)).toList()
+    final upcoming = schedule.events
+        .where((e) => !e.isPastOn(d) && !_hiddenEventIds.contains(e.id))
+        .toList()
       ..sort((a, b) => a.startDate.compareTo(b.startDate));
     final autoClosest = _service.resolveCountdownEvent(
       schedule,
       now,
       pinnedEventId: null,
       hiddenCategories: _hiddenCategories,
+      hiddenEventIds: _hiddenEventIds,
     );
 
     final picked = await showFloatingGlassSheet<String?>(
@@ -566,6 +572,245 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     TintaToast.info(context, uwu('Egyéni esemény törölve'));
   }
 
+  Future<void> _hideBuiltInEvent(SchoolYearEvent event) async {
+    HapticFeedback.lightImpact();
+    final next = Set<String>.from(_hiddenEventIds)..add(event.id);
+    final clearPin = _pinnedCountdownEventId == event.id;
+    setState(() {
+      _hiddenEventIds = next;
+      if (clearPin) _pinnedCountdownEventId = null;
+    });
+    await _service.saveHiddenEventIds(widget.instituteCode, next);
+    if (clearPin) {
+      await _service.savePinnedCountdownEventId(widget.instituteCode, null);
+    }
+    if (!mounted) return;
+    TintaToast.info(
+      context,
+      uwu('Esemény elrejtve. A felső menüből bármikor visszaállítható.'),
+    );
+  }
+
+  Future<void> _restoreHiddenEvent(String eventId) async {
+    HapticFeedback.selectionClick();
+    final next = Set<String>.from(_hiddenEventIds)..remove(eventId);
+    setState(() => _hiddenEventIds = next);
+    await _service.saveHiddenEventIds(widget.instituteCode, next);
+  }
+
+  Future<void> _restoreAllHiddenEvents() async {
+    HapticFeedback.lightImpact();
+    setState(() => _hiddenEventIds = <String>{});
+    await _service.restoreAllHiddenEvents(widget.instituteCode);
+    if (!mounted) return;
+    TintaToast.success(context, uwu('Minden rejtett esemény visszaállítva'));
+  }
+
+  Future<void> _openRestoreHiddenEventsSheet(UserProfilePrefs prefs) async {
+    final schedule = _schedule;
+    if (schedule == null) return;
+    HapticFeedback.lightImpact();
+    await showFloatingGlassSheet<void>(
+      context: context,
+      prefs: prefs,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            final theme = Theme.of(sheetCtx);
+            final scheme = theme.colorScheme;
+            final uwuOn = prefs.uwuModeEnabled;
+            final hiddenEvents = schedule.events
+                .where((e) => _hiddenEventIds.contains(e.id))
+                .toList()
+              ..sort((a, b) => a.startDate.compareTo(b.startDate));
+            final orphanedCount =
+                (_hiddenEventIds.length - hiddenEvents.length).clamp(0, 999);
+
+            return ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 520,
+                maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.78,
+              ),
+              child: FrostedBottomSheetSurface(
+                key: const ValueKey<String>(
+                  'school-year-restore-hidden-sheet',
+                ),
+                prefs: prefs,
+                showDragHandle: true,
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: scheme.primary.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Icon(
+                            Icons.restore_rounded,
+                            size: 19,
+                            color: scheme.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                uwuLabel(
+                                  'Rejtett események (${_hiddenEventIds.length})',
+                                  enabled: uwuOn,
+                                ),
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              Text(
+                                uwuLabel(
+                                  'Visszaállíthatod a korábban elrejtett eseményeket',
+                                  enabled: uwuOn,
+                                ),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: scheme.onSurface
+                                      .withValues(alpha: 0.64),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (prefs.modalCloseMode.showTopX)
+                          PopupTopCloseButton(
+                            onTap: () => Navigator.of(sheetCtx).pop(),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    if (hiddenEvents.isEmpty && orphanedCount == 0)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 20),
+                        child: Text(
+                          uwuLabel(
+                            'Nincs elrejtett esemény.',
+                            enabled: uwuOn,
+                          ),
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: scheme.onSurface.withValues(alpha: 0.65),
+                          ),
+                        ),
+                      )
+                    else ...[
+                      Flexible(
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: hiddenEvents.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (ctx, idx) {
+                            final ev = hiddenEvents[idx];
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.surfaceContainerHigh,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: scheme.outlineVariant
+                                      .withValues(alpha: 0.55),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          uwuLabel(ev.title, enabled: uwuOn),
+                                          style: theme.textTheme.labelLarge
+                                              ?.copyWith(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          _formatRange(ev),
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                            color: scheme.onSurface
+                                                .withValues(alpha: 0.64),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  TextButton.icon(
+                                    key: ValueKey<String>(
+                                      'school-year-restore-item-${ev.id}',
+                                    ),
+                                    onPressed: () async {
+                                      await _restoreHiddenEvent(ev.id);
+                                      if (!sheetCtx.mounted) return;
+                                      if (_hiddenEventIds.isEmpty) {
+                                        Navigator.of(sheetCtx).pop();
+                                      } else {
+                                        setSheetState(() {});
+                                      }
+                                    },
+                                    icon: const Icon(
+                                      Icons.restore_rounded,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      uwuLabel('Visszaállít', enabled: uwuOn),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.tonalIcon(
+                        key: const ValueKey<String>(
+                          'school-year-restore-all-btn',
+                        ),
+                        onPressed: () async {
+                          await _restoreAllHiddenEvents();
+                          if (sheetCtx.mounted) {
+                            Navigator.of(sheetCtx).pop();
+                          }
+                        },
+                        icon: const Icon(Icons.restore_rounded, size: 18),
+                        label: Text(
+                          uwuLabel(
+                            'Összes rejtett esemény visszaállítása',
+                            enabled: uwuOn,
+                          ),
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   String _formatRange(SchoolYearEvent event) {
     final s = _dateFormat.format(event.startDate.toLocal());
     if (DateUtils.dateOnly(event.startDate) ==
@@ -803,6 +1048,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
             now,
             pinnedEventId: _pinnedCountdownEventId,
             hiddenCategories: _hiddenCategories,
+            hiddenEventIds: _hiddenEventIds,
           )
         : null;
     final resolvedPdfUrl = schedule?.pdfUrl ??
@@ -821,7 +1067,6 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     );
     final liquidGlass = resolveLiquidGlassEnabled(activePrefs);
     final isDark = theme.brightness == Brightness.dark;
-    final blurSigma = resolveSoftBlurBackdropSigma(activePrefs);
     final appBarBorderColor = scheme.outlineVariant.withValues(
       alpha: isDark ? 0.24 : 0.36,
     );
@@ -853,18 +1098,16 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                     ),
                   ],
                 )
-              : OpticalBackdropGlass(
-                  blurSigma: blurSigma,
-                  zoomFactor: 1.02,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: tintColor,
-                      border: Border(
-                        bottom: BorderSide(color: appBarBorderColor, width: 0.7),
-                      ),
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF111413).withValues(alpha: 0.94)
+                        : tintColor.withValues(alpha: 0.94),
+                    border: Border(
+                      bottom: BorderSide(color: appBarBorderColor, width: 0.7),
                     ),
-                    child: const SizedBox.expand(),
                   ),
+                  child: const SizedBox.expand(),
                 ),
         ),
       );
@@ -890,7 +1133,8 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
               .where(
                 (e) =>
                     _selectedFilter.matches(e) &&
-                    !_hiddenCategories.contains(e.category),
+                    !_hiddenCategories.contains(e.category) &&
+                    !_hiddenEventIds.contains(e.id),
               )
               .toList()
             ..sort((a, b) => a.startDate.compareTo(b.startDate)));
@@ -930,6 +1174,19 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
           ),
           flexibleSpace: appBarFlexibleSpace,
           actions: [
+            if (_hiddenEventIds.isNotEmpty)
+              IconButton(
+                key: const ValueKey<String>('school-year-restore-hidden-btn'),
+                tooltip: uwu(
+                  'Rejtett események visszaállítása (${_hiddenEventIds.length})',
+                  enabled: uwuOn,
+                ),
+                onPressed: () => _openRestoreHiddenEventsSheet(activePrefs),
+                icon: Badge.count(
+                  count: _hiddenEventIds.length,
+                  child: const Icon(Icons.restore_rounded),
+                ),
+              ),
             IconButton(
               key: const ValueKey<String>('school-year-add-event-btn'),
               tooltip: uwu('Saját nap hozzáadása', enabled: uwuOn),
@@ -1613,10 +1870,13 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
 
     if (focusEvent != null) {
       if (isOngoing) {
-        eyebrowLabel = 'Aktuális időszak';
+        eyebrowLabel =
+            isPinned ? 'Kitűzött • Aktuális' : 'Aktuális időszak';
         countdownPill = 'Még ${focusEvent.daysRemaining(now)} nap';
       } else {
-        eyebrowLabel = isBreakFocus ? 'Következő szünet' : 'Következő esemény';
+        eyebrowLabel = isPinned
+            ? 'Kitűzött esemény'
+            : (isBreakFocus ? 'Következő szünet' : 'Következő esemény');
         final until = focusEvent.daysUntil(now);
         countdownPill = until == 0 ? 'Ma' : '$until nap múlva';
       }
@@ -2220,9 +2480,12 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                           ),
                         ),
                       ),
-                      if (event.isCustom) ...[
-                        const SizedBox(height: 10),
+                      const SizedBox(height: 10),
+                      if (event.isCustom)
                         RealGlassActionButton(
+                          buttonKey: const ValueKey<String>(
+                            'school-year-delete-event-btn',
+                          ),
                           prefs: prefs,
                           expandWidth: true,
                           borderRadius: 14,
@@ -2233,6 +2496,9 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                             unawaited(_deleteCustomEvent(event));
                           },
                           fallback: OutlinedButton.icon(
+                            key: const ValueKey<String>(
+                              'school-year-delete-event-btn',
+                            ),
                             style: OutlinedButton.styleFrom(
                               foregroundColor: scheme.error,
                               side: BorderSide(
@@ -2246,8 +2512,10 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                               Navigator.of(sheetCtx).pop();
                               unawaited(_deleteCustomEvent(event));
                             },
-                            icon: const Icon(Icons.delete_outline_rounded,
-                                size: 18),
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                            ),
                             label: Text(
                               uwuLabel('Saját esemény törlése', enabled: uwuOn),
                             ),
@@ -2273,8 +2541,65 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                               ),
                             ],
                           ),
+                        )
+                      else
+                        RealGlassActionButton(
+                          buttonKey: const ValueKey<String>(
+                            'school-year-hide-event-btn',
+                          ),
+                          prefs: prefs,
+                          expandWidth: true,
+                          borderRadius: 14,
+                          tintColor: scheme.error,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          onTap: () {
+                            Navigator.of(sheetCtx).pop();
+                            unawaited(_hideBuiltInEvent(event));
+                          },
+                          fallback: OutlinedButton.icon(
+                            key: const ValueKey<String>(
+                              'school-year-hide-event-btn',
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: scheme.error,
+                              side: BorderSide(
+                                color: scheme.error.withValues(alpha: 0.4),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            onPressed: () {
+                              Navigator.of(sheetCtx).pop();
+                              unawaited(_hideBuiltInEvent(event));
+                            },
+                            icon: const Icon(
+                              Icons.visibility_off_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              uwuLabel('Elrejtés / Törlés', enabled: uwuOn),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.visibility_off_outlined,
+                                size: 18,
+                                color: scheme.error,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                uwuLabel('Elrejtés / Törlés', enabled: uwuOn),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.error,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ],
                       if (closeMode.showBottomButton) ...[
                         const SizedBox(height: 14),
                         PopupBottomCloseButton(
@@ -2669,25 +2994,18 @@ class _CustomUrlSheetContentState extends State<_CustomUrlSheetContent> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final closeMode = widget.prefs.modalCloseMode;
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return AnimatedPadding(
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 520,
-          maxHeight: (MediaQuery.sizeOf(context).height - bottomInset) * 0.86,
-        ),
-        child: FrostedBottomSheetSurface(
-          topRadius: 26,
-          prefs: widget.prefs,
-          showDragHandle: true,
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-          child: SingleChildScrollView(
-            physics: const FloatingSheetScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: FrostedBottomSheetSurface(
+        topRadius: 26,
+        prefs: widget.prefs,
+        showDragHandle: true,
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          physics: const FloatingSheetScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2735,6 +3053,7 @@ class _CustomUrlSheetContentState extends State<_CustomUrlSheetContent> {
                 TextField(
                   key: const ValueKey<String>('school-year-custom-url-input'),
                   controller: _ctrl,
+                  scrollPadding: const EdgeInsets.only(bottom: 96.0),
                   autofocus: true,
                   keyboardType: TextInputType.url,
                   decoration: InputDecoration(
@@ -2830,7 +3149,6 @@ class _CustomUrlSheetContentState extends State<_CustomUrlSheetContent> {
             ),
           ),
         ),
-      ),
     );
   }
 }
@@ -2869,25 +3187,18 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final closeMode = widget.prefs.modalCloseMode;
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return AnimatedPadding(
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 520,
-          maxHeight: (MediaQuery.sizeOf(context).height - bottomInset) * 0.88,
-        ),
-        child: FrostedBottomSheetSurface(
-          topRadius: 26,
-          prefs: widget.prefs,
-          showDragHandle: true,
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-          child: SingleChildScrollView(
-            physics: const FloatingSheetScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: FrostedBottomSheetSurface(
+        topRadius: 26,
+        prefs: widget.prefs,
+        showDragHandle: true,
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          physics: const FloatingSheetScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2911,6 +3222,7 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _titleCtrl,
+                  scrollPadding: const EdgeInsets.only(bottom: 96.0),
                   decoration: InputDecoration(
                     labelText: uwu('Megnevezés (pl. Diáknap)'),
                     border: OutlineInputBorder(
@@ -3058,6 +3370,7 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: _descCtrl,
+                  scrollPadding: const EdgeInsets.only(bottom: 96.0),
                   decoration: InputDecoration(
                     labelText: uwu('Megjegyzés (opcionális)'),
                     border: OutlineInputBorder(
@@ -3158,7 +3471,6 @@ class _CustomEventSheetContentState extends State<_CustomEventSheetContent> {
             ),
           ),
         ),
-      ),
     );
   }
 }

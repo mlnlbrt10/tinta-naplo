@@ -8,6 +8,7 @@ import 'package:kreta_api/kreta_api.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
 import '../utils/uwu_helper.dart';
+import 'tinta_liquid_glass.dart';
 
 /// Interactive colorful vertical bar chart visualizing grade distribution (5→1)
 /// with percentages, counts, average stats, and tap-to-inspect details.
@@ -541,6 +542,7 @@ class SubjectGradeTrendChart extends StatefulWidget {
   final List<Grade> grades;
   final UserProfilePrefs prefs;
   final double? average;
+  final double? classAverage;
   final String title;
   final bool showBreakdownStrip;
 
@@ -549,6 +551,7 @@ class SubjectGradeTrendChart extends StatefulWidget {
     required this.grades,
     required this.prefs,
     this.average,
+    this.classAverage,
     this.title = 'Jegyek alakulása',
     this.showBreakdownStrip = true,
   });
@@ -609,15 +612,35 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
             ? cumulativeAverages[clampedIdx]
             : null;
     final dateFmt = DateFormat('MM. dd.');
+    final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(widget.prefs);
+    final avgColor = widget.average != null
+        ? OledTheme.averageColor(widget.average!, widget.prefs)
+        : scheme.primary;
+    final avgFg = OledTheme.semanticForeground(avgColor, theme.brightness);
+    final avgBg = OledTheme.tonalBadgeBackground(avgColor, theme.brightness);
+    final avgBorder = OledTheme.tonalBadgeBorder(avgColor, theme.brightness);
+    final effectiveClassAverage =
+        widget.prefs.showClassAverages ? widget.classAverage : null;
+    final classAvgColor = isDark
+        ? const Color(0xFF38BDF8)
+        : const Color(0xFF0284C7);
 
     return Container(
       key: const ValueKey<String>('subject-grade-trend-chart'),
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
-        color: scheme.onSurface.withValues(alpha: isDark ? 0.05 : 0.035),
-        borderRadius: BorderRadius.circular(18),
+        color: OledTheme.groupedSurface(
+          scheme,
+          theme.brightness,
+          isRealGlass: isRealGlass,
+        ),
+        borderRadius: OledTheme.cardRadius,
         border: Border.all(
-          color: scheme.onSurface.withValues(alpha: isDark ? 0.10 : 0.08),
+          color: OledTheme.groupedBorder(
+            theme.brightness,
+            isRealGlass: isRealGlass,
+          ),
+          width: 1.0,
         ),
       ),
       child: Column(
@@ -628,7 +651,10 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
               Icon(
                 Icons.show_chart_rounded,
                 size: 16,
-                color: scheme.primary,
+                color: OledTheme.semanticForeground(
+                  scheme.primary,
+                  theme.brightness,
+                ),
               ),
               const SizedBox(width: 7),
               Expanded(
@@ -639,26 +665,54 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
                   ),
                 ),
               ),
+              if (effectiveClassAverage != null) ...[
+                Container(
+                  key: const ValueKey<String>('chart-class-average-badge'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: classAvgColor.withValues(alpha: isDark ? 0.16 : 0.11),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: classAvgColor.withValues(alpha: 0.36),
+                      width: 1.0,
+                    ),
+                  ),
+                  child: Text(
+                    uwuLabel(
+                      'Oszt. ${effectiveClassAverage.toStringAsFixed(2)}',
+                      enabled: uwuOn,
+                    ),
+                    style: TextStyle(
+                      color: classAvgColor,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               if (widget.average != null)
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
+                    horizontal: 9,
+                    vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    color: OledTheme.averageColor(
-                      widget.average!,
-                      widget.prefs,
-                    ),
+                    color: avgBg,
                     borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: avgBorder, width: 1.0),
                   ),
                   child: Text(
                     'Ø ${widget.average!.toStringAsFixed(2)}',
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: avgFg,
                       fontSize: 10.5,
-                      fontWeight: FontWeight.w900,
-                      fontFeatures: [FontFeature.tabularFigures()],
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
@@ -688,6 +742,8 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
                       cumulativeAverages: cumulativeAverages,
                       prefs: widget.prefs,
                       average: widget.average,
+                      classAverage: effectiveClassAverage,
+                      classAverageColor: classAvgColor,
                       selectedIndex: clampedIdx,
                       gridColor: scheme.onSurface.withValues(
                         alpha: isDark ? 0.11 : 0.10,
@@ -726,17 +782,36 @@ class _SubjectGradeTrendChartState extends State<SubjectGradeTrendChart> {
                     height: 26,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: OledTheme.gradeColor(
-                        selectedGrade.numericValue,
-                        widget.prefs,
+                      color: OledTheme.tonalBadgeBackground(
+                        OledTheme.gradeColor(
+                          selectedGrade.numericValue,
+                          widget.prefs,
+                        ),
+                        theme.brightness,
                       ),
                       shape: BoxShape.circle,
+                      border: Border.all(
+                        color: OledTheme.tonalBadgeBorder(
+                          OledTheme.gradeColor(
+                            selectedGrade.numericValue,
+                            widget.prefs,
+                          ),
+                          theme.brightness,
+                        ),
+                        width: 1.0,
+                      ),
                     ),
                     child: Text(
                       '${selectedGrade.numericValue}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
+                      style: TextStyle(
+                        color: OledTheme.semanticForeground(
+                          OledTheme.gradeColor(
+                            selectedGrade.numericValue,
+                            widget.prefs,
+                          ),
+                          theme.brightness,
+                        ),
+                        fontWeight: FontWeight.w800,
                         fontSize: 13,
                       ),
                     ),
@@ -796,6 +871,8 @@ class _SubjectTrendPainter extends CustomPainter {
   final List<double> cumulativeAverages;
   final UserProfilePrefs prefs;
   final double? average;
+  final double? classAverage;
+  final Color classAverageColor;
   final int? selectedIndex;
   final Color gridColor;
   final Color axisTextColor;
@@ -807,6 +884,8 @@ class _SubjectTrendPainter extends CustomPainter {
     required this.cumulativeAverages,
     required this.prefs,
     required this.average,
+    this.classAverage,
+    this.classAverageColor = const Color(0xFF38BDF8),
     required this.selectedIndex,
     required this.gridColor,
     required this.axisTextColor,
@@ -867,6 +946,30 @@ class _SubjectTrendPainter extends CustomPainter {
         canvas.drawLine(Offset(x, avgY), Offset(endX, avgY), dashPaint);
         x += 11.0;
       }
+    }
+
+    // Class average reference dashed line & marker (distinct color)
+    if (classAverage != null && classAverage! >= 1.0 && classAverage! <= 5.0) {
+      final clsY = yForValue(classAverage!);
+      final clsPaint = Paint()
+        ..color = classAverageColor.withValues(alpha: 0.85)
+        ..strokeWidth = 1.6;
+      double x = leftPad;
+      while (x < size.width - rightPad) {
+        final endX = math.min(x + 4.0, size.width - rightPad);
+        canvas.drawLine(Offset(x, clsY), Offset(endX, clsY), clsPaint);
+        x += 8.0;
+      }
+      final markerCenter = Offset(size.width - rightPad - 3.0, clsY);
+      canvas.drawCircle(markerCenter, 3.6, Paint()..color = classAverageColor);
+      canvas.drawCircle(
+        markerCenter,
+        3.6,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0
+          ..color = Colors.white.withValues(alpha: 0.85),
+      );
     }
 
     if (grades.isEmpty || cumulativeAverages.isEmpty) return;
@@ -977,6 +1080,7 @@ class _SubjectTrendPainter extends CustomPainter {
         oldDelegate.cumulativeAverages != cumulativeAverages ||
         oldDelegate.selectedIndex != selectedIndex ||
         oldDelegate.average != average ||
+        oldDelegate.classAverage != classAverage ||
         oldDelegate.prefs != prefs ||
         oldDelegate.isDark != isDark;
   }

@@ -248,9 +248,15 @@ class OledTheme {
   }
 
   static const Color pureBlack = Colors.black;
-  static const Color surfaceDark = Color(0xFF151619);
-  static const Color surfaceElevated = Color(0xFF18191C);
-  static const Color borderSubtle = Color(0xFF262626);
+  static const Color surfaceDark = Color(0xFF111413);
+  static const Color surfaceElevated = Color(0xFF161A19);
+  static const Color borderSubtle = Color(0xFF1E2321);
+  static const Color m3CardSurfaceDark = Color(0xFF141816);
+  static const Color m3CardBorderDark = Color(0xFF222825);
+  static const Color m3InsetDividerDark = Color(0xFF1F2522);
+  static const Color navSurfaceDark = Color(0xFF121514);
+  static const Color navBorderDark = Color(0xFF242927);
+  static const Color christmasFrostHairlineDark = Color(0xFF25322D);
   static const Color textSecondary = Color(0xFF9EA3AC);
   static const Color crispTitleDark = Color(0xFFF8F9FA);
   static const Color readableSubtitleDark = Color(0xFF9EA3AC);
@@ -261,17 +267,18 @@ class OledTheme {
   static const Color uwuPastelPink = Color(0xFFFF94C2);
   static const Color uwuPastelLavender = Color(0xFFCE93D8);
 
-  // Tasteful Christmas / Winter Mode festive tokens (deep pine green + muted cranberry)
+  // Tasteful Christmas / Winter Mode festive tokens (warm pine green + berry red)
+  // Card surfaces remain crisp neutral OLED (#111413) for sharp contrast;
+  // festive personality lives in continuous snowfall, tonal accents, and frost hairlines.
   static const Color christmasGreenDark = Color(0xFF34A86B);
   static const Color christmasGreenPine = Color(0xFF2E8B57);
   static const Color christmasGreenLight = Color(0xFF1F6E43);
   static const Color christmasRedDark = Color(0xFFD95353);
   static const Color christmasRedMuted = Color(0xFFC94A4A);
-  // ~5% subtle pine-tinted OLED/dark surfaces preserving #000000 canvas calm
-  static const Color christmasSurfaceOled = Color(0xFF161C1A);
-  static const Color christmasSurfaceElevatedOled = Color(0xFF1B2320);
-  static const Color christmasSurfaceDark = Color(0xFF1C2421);
-  static const Color christmasSurfaceElevatedDark = Color(0xFF232D29);
+  static const Color christmasSurfaceOled = surfaceDark;
+  static const Color christmasSurfaceElevatedOled = surfaceElevated;
+  static const Color christmasSurfaceDark = Color(0xFF181B1E);
+  static const Color christmasSurfaceElevatedDark = Color(0xFF1F2327);
 
   static const double cardRadiusVal = 20.0;
   static const double largeRadiusVal = 24.0;
@@ -331,6 +338,49 @@ class OledTheme {
       brightness == Brightness.dark
           ? neutralBadgeGlyphDark
           : scheme.onSurface.withValues(alpha: 0.86);
+
+  /// Returns `true` when the viewport should render the wide/landscape
+  /// two-pane interface (`Orientation.landscape` or logical width >= 640dp).
+  static bool isLandscapeLayout(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return media.orientation == Orientation.landscape ||
+        media.size.width >= 640.0;
+  }
+
+  /// Unified M3 grouped container fill (`#141816` on dark, `#F4F6F8` on light).
+  static Color groupedSurface(
+    ColorScheme scheme,
+    Brightness brightness, {
+    bool isRealGlass = false,
+  }) {
+    if (brightness == Brightness.dark) {
+      return isRealGlass
+          ? Colors.white.withValues(alpha: 0.06)
+          : m3CardSurfaceDark;
+    }
+    return isRealGlass
+        ? Colors.white.withValues(alpha: 0.72)
+        : const Color(0xFFF4F6F8);
+  }
+
+  /// Unified M3 grouped container 1px border (`#222825` on dark).
+  static Color groupedBorder(
+    Brightness brightness, {
+    bool isRealGlass = false,
+  }) {
+    if (brightness == Brightness.dark) {
+      return isRealGlass
+          ? Colors.white.withValues(alpha: 0.12)
+          : m3CardBorderDark;
+    }
+    return Colors.black.withValues(alpha: isRealGlass ? 0.08 : 0.06);
+  }
+
+  /// Unified M3 1px inset divider (`#1F2522` on dark).
+  static Color groupedDivider(Brightness brightness) =>
+      brightness == Brightness.dark
+          ? m3InsetDividerDark
+          : Colors.black.withValues(alpha: 0.06);
 
   /// Selectable 2D Material vector icons for the student profile avatar.
   static const List<IconData> avatarIcons = [
@@ -411,15 +461,21 @@ class OledTheme {
         .toColor();
   }
 
-  static Color semanticBadgeBg(Color base, Brightness brightness) =>
+  static Color tonalBadgeBackground(Color base, Brightness brightness) =>
       brightness == Brightness.dark
-          ? semanticForeground(base, brightness).withValues(alpha: 0.22)
-          : base.withValues(alpha: 0.15);
+          ? semanticForeground(base, brightness).withValues(alpha: 0.15)
+          : base.withValues(alpha: 0.14);
+
+  static Color tonalBadgeBorder(Color base, Brightness brightness) =>
+      brightness == Brightness.dark
+          ? semanticForeground(base, brightness).withValues(alpha: 0.26)
+          : semanticForeground(base, brightness).withValues(alpha: 0.22);
+
+  static Color semanticBadgeBg(Color base, Brightness brightness) =>
+      tonalBadgeBackground(base, brightness);
 
   static Color semanticBadgeBorder(Color base, Brightness brightness) =>
-      brightness == Brightness.dark
-          ? semanticForeground(base, brightness).withValues(alpha: 0.42)
-          : semanticForeground(base, brightness).withValues(alpha: 0.30);
+      tonalBadgeBorder(base, brightness);
 
   /// High-contrast warm amber accent for announced Exams (`Számonkérések`)
   /// across OLED dark, Christmas, Material 3, and Liquid Glass surfaces.
@@ -638,10 +694,11 @@ class OledTheme {
               : (isChristmas ? christmasSurfaceElevatedOled : surfaceElevated));
       borderColor = effectivePrefs.uwuModeEnabled
           ? uwuPastelPink.withValues(alpha: 0.42)
-          : borderSubtle;
+          : (isChristmas ? christmasFrostHairlineDark : borderSubtle);
       baseScheme = baseScheme.copyWith(
         surface: scaffoldBg,
         onSurface: Colors.white,
+        outlineVariant: borderColor,
         primary: effectivePrefs.uwuModeEnabled
             ? uwuPastelPink
             : (isChristmas ? christmasPrimary : baseScheme.primary),
@@ -650,14 +707,11 @@ class OledTheme {
             : (isChristmas ? christmasSecondary : baseScheme.secondary),
         tertiary: isChristmas ? christmasSecondary : baseScheme.tertiary,
         secondaryContainer: isChristmas
-            ? Color.alphaBlend(
-                christmasGreenPine.withValues(alpha: 0.24),
-                elevatedBg,
-              )
-            : baseScheme.secondaryContainer,
+            ? christmasGreenPine.withValues(alpha: 0.18)
+            : baseScheme.primary.withValues(alpha: 0.15),
         onSecondaryContainer: isChristmas
-            ? const Color(0xFFD9F3E5)
-            : baseScheme.onSecondaryContainer,
+            ? christmasGreenDark
+            : baseScheme.primary,
         surfaceContainerLowest: scaffoldBg,
         surfaceContainerLow: cardBg,
         surfaceContainer: cardBg,
@@ -830,12 +884,10 @@ class OledTheme {
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: effectiveCardRadius,
-          side: isOledBorderlessCardMode(effectivePrefs, brightness)
-              ? BorderSide.none
-              : BorderSide(
-                  color: resolvedBorderColor,
-                  width: effectiveBorderWidth,
-                ),
+          side: BorderSide(
+            color: resolvedBorderColor,
+            width: effectiveBorderWidth,
+          ),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(

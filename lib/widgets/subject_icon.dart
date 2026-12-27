@@ -405,6 +405,8 @@ class SubjectIconBadge extends StatelessWidget {
   final Color? backgroundColor;
   final Color? glyphColor;
   final Color? borderColor;
+  final bool circular;
+  final bool showBorder;
 
   const SubjectIconBadge({
     super.key,
@@ -417,6 +419,8 @@ class SubjectIconBadge extends StatelessWidget {
     this.backgroundColor,
     this.glyphColor,
     this.borderColor,
+    this.circular = false,
+    this.showBorder = true,
   });
 
   @override
@@ -430,8 +434,10 @@ class SubjectIconBadge extends StatelessWidget {
         (isDark
             ? Colors.white.withValues(alpha: 0.08)
             : Colors.black.withValues(alpha: 0.06));
-    final resolvedRadius = borderRadius ?? BorderRadius.circular(size * 0.30);
-    final resolvedIconSize = iconSize ?? (size * 0.50);
+    final resolvedRadius = circular
+        ? BorderRadius.circular(size)
+        : (borderRadius ?? BorderRadius.circular(size * 0.30));
+    final resolvedIconSize = iconSize ?? (size * (circular ? 0.54 : 0.50));
     final kind = kindOverride ??
         resolveSubjectIconKind(subjectName, categoryName: categoryName);
 
@@ -443,8 +449,11 @@ class SubjectIconBadge extends StatelessWidget {
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: resolvedBg,
-          borderRadius: resolvedRadius,
-          border: Border.all(color: resolvedBorder, width: 1.0),
+          borderRadius: circular ? null : resolvedRadius,
+          shape: circular ? BoxShape.circle : BoxShape.rectangle,
+          border: showBorder
+              ? Border.all(color: resolvedBorder, width: 1.0)
+              : null,
         ),
         child: SubjectIcon(
           kind: kind,

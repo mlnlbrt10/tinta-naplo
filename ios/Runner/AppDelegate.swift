@@ -1,19 +1,88 @@
+import BackgroundTasks
 import Flutter
 import UIKit
 import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private static let bgRefreshTaskId = "hu.mlnlbrt.tintanaplo.bg_sync"
   private var dynamicIconChannel: FlutterMethodChannel?
   private var notificationsChannel: FlutterMethodChannel?
+  private var homeWidgetChannel: FlutterMethodChannel?
   private var pendingNotificationPayload: String?
+  private var backgroundSyncEnabled: Bool = true
+  private var backgroundSyncIntervalMinutes: Int = 15
 
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = self
+    registerBackgroundRefreshTask()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  override func applicationDidEnterBackground(_ application: UIApplication) {
+    super.applicationDidEnterBackground(application)
+    if backgroundSyncEnabled {
+      scheduleNextBackgroundRefresh()
+    }
+  }
+
+  private func registerBackgroundRefreshTask() {
+    if #available(iOS 13.0, *) {
+      BGTaskScheduler.shared.register(
+        forTaskWithIdentifier: Self.bgRefreshTaskId,
+        using: nil
+      ) { [weak self] task in
+        guard let refreshTask = task as? BGAppRefreshTask else {
+          task.setTaskCompleted(success: false)
+          return
+        }
+        self?.handleBackgroundRefreshTask(refreshTask)
+      }
+    }
+  }
+
+  private func scheduleNextBackgroundRefresh() {
+    if #available(iOS 13.0, *) {
+      guard backgroundSyncEnabled else {
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.bgRefreshTaskId)
+        return
+      }
+      let request = BGAppRefreshTaskRequest(identifier: Self.bgRefreshTaskId)
+      let safeMinutes = max(15, backgroundSyncIntervalMinutes)
+      request.earliestBeginDate = Date(timeIntervalSinceNow: TimeInterval(safeMinutes * 60))
+      try? BGTaskScheduler.shared.submit(request)
+    }
+  }
+
+  @available(iOS 13.0, *)
+  private func handleBackgroundRefreshTask(_ task: BGAppRefreshTask) {
+    scheduleNextBackgroundRefresh()
+    var finished = false
+    let completeOnce: (Bool) -> Void = { success in
+      if !finished {
+        finished = true
+        task.setTaskCompleted(success: success)
+      }
+    }
+    task.expirationHandler = {
+      completeOnce(false)
+    }
+    DispatchQueue.main.async { [weak self] in
+      _ = NativeIosLiveActivityManager.shared.refreshLiveUpdateNow()
+      guard let channel = self?.notificationsChannel else {
+        completeOnce(true)
+        return
+      }
+      channel.invokeMethod("onBackgroundFetchRequested", arguments: nil) { _ in
+        completeOnce(true)
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 20.0) {
+        completeOnce(true)
+      }
+    }
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -39,6 +108,10 @@ import UserNotifications
       glassRegistrar.register(
         NativeIosGlassTabBarFactory(messenger: messenger),
         withId: "tinta/native_ios_glass_tab_bar"
+      )
+      glassRegistrar.register(
+        NativeGlassTabBarFactory(messenger: messenger),
+        withId: "native_ios_glass_tab_bar"
       )
       glassRegistrar.register(
         NativeIosGlassSegmentedBarFactory(messenger: messenger),
@@ -67,6 +140,17 @@ import UserNotifications
         self?.handleNotificationsCall(call, result: result)
       }
       self.notificationsChannel = channel
+    }
+
+    if let widgetRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "TintaHomeWidgetLiveActivityPlugin") {
+      let widgetChannel = FlutterMethodChannel(
+        name: "hu.mlnlbrt.tintanaplo/home_widget",
+        binaryMessenger: widgetRegistrar.messenger()
+      )
+      widgetChannel.setMethodCallHandler { [weak self] call, result in
+        self?.handleHomeWidgetCall(call, result: result)
+      }
+      self.homeWidgetChannel = widgetChannel
     }
 
     if let shareRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "TintaSharePlugin") {
@@ -211,6 +295,16 @@ import UserNotifications
       result(payload)
 
     case "configureBackgroundSync", "syncBackgroundSchedule":
+      let args = call.arguments as? [String: Any]
+      backgroundSyncEnabled = (args?["enabled"] as? Bool) ?? true
+      backgroundSyncIntervalMinutes = (args?["intervalMinutes"] as? NSNumber)?.intValue ?? 15
+      scheduleNextBackgroundRefresh()
+      result(true)
+
+    case "triggerImmediateSync":
+      DispatchQueue.main.async { [weak self] in
+        self?.notificationsChannel?.invokeMethod("onBackgroundFetchRequested", arguments: nil)
+      }
       result(true)
 
     case "scheduleHomeworkReminders":
@@ -254,6 +348,59 @@ import UserNotifications
     }
   }
 
+  private func handleHomeWidgetCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any]
+    switch call.method {
+    case "syncTimetableData":
+      guard let json = args?["timetableJson"] as? String, !json.isEmpty else {
+        result(false)
+        return
+      }
+      let accent = (args?["accentColorArgb"] as? NSNumber)?.intValue
+      let liveEnabled = args?["liveActivityEnabled"] as? Bool
+      let preserve = (args?["preserveExistingLessonsIfEmpty"] as? Bool) ?? true
+      let ok = NativeIosLiveActivityManager.shared.syncTimetableData(
+        timetableJson: json,
+        accentColorArgb: accent,
+        liveActivityEnabled: liveEnabled,
+        preserveExistingIfEmpty: preserve
+      )
+      result(ok)
+
+    case "setLiveActivityEnabled":
+      let enabled = (args?["enabled"] as? Bool) ?? false
+      let ok = NativeIosLiveActivityManager.shared.setLiveActivityEnabled(enabled)
+      result(ok)
+
+    case "refreshLiveUpdateNow":
+      let ok = NativeIosLiveActivityManager.shared.refreshLiveUpdateNow()
+      result(ok)
+
+    case "triggerTestLiveActivity":
+      let accent = (args?["accentColorArgb"] as? NSNumber)?.intValue
+      let ok = NativeIosLiveActivityManager.shared.triggerTestLiveActivity(
+        accentColorArgb: accent
+      )
+      result(ok)
+
+    case "endLiveActivity":
+      NativeIosLiveActivityManager.shared.endAllActivities()
+      result(true)
+
+    case "areLiveActivitiesEnabled", "canPostPromotedNotifications":
+      result(NativeIosLiveActivityManager.shared.areActivitiesEnabled())
+
+    case "consumePendingOpenTimetableTab", "consumePendingOpenHomeworkTab":
+      result(false)
+
+    case "syncHomeworkData":
+      result(true)
+
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
   private func handleDynamicIconCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "getAppIcon":
@@ -266,10 +413,12 @@ import UserNotifications
       let rawName = (args?["iconName"] as? String ?? "default").trimmingCharacters(in: .whitespacesAndNewlines)
       let targetIconName: String?
       switch rawName {
-      case "icon_christmas_cookies_oled", "christmas_cookies_oled", "icon_christmas_oled", "christmas_oled":
-        targetIconName = "icon_christmas_cookies_oled"
-      case "icon_christmas_cookies_red", "christmas_cookies_red", "icon_christmas", "christmas":
-        targetIconName = "icon_christmas_cookies_red"
+      case "classic", "icon_classic", ".MainActivityClassic", "MainActivityClassic":
+        targetIconName = "icon_classic"
+      case "xmas_oled", "icon_christmas_cookies_oled", "christmas_cookies_oled", "icon_christmas_oled", "christmas_oled":
+        targetIconName = "xmas_oled"
+      case "xmas_red", "icon_christmas_cookies_red", "christmas_cookies_red", "icon_christmas", "christmas":
+        targetIconName = "xmas_red"
       default:
         targetIconName = nil
       }

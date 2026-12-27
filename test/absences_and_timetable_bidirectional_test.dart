@@ -214,12 +214,9 @@ void main() {
           // Zero scroll/mount entrance animations on absence cards
           expect(find.byType(StaggeredEntranceItem), findsNothing);
 
-          // Solid mode must contain zero BackdropFilter widgets
-          if (!liquidGlass) {
-            expect(find.byType(BackdropFilter), findsNothing);
-          } else {
-            expect(find.byType(BackdropFilter), findsAtLeastNWidgets(1));
-          }
+          // Secondary header BackdropFilters are stripped on Android/non-iOS in
+          // both solid and glass modes so only bottom navigation chrome runs live blur.
+          expect(find.byType(BackdropFilter), findsNothing);
 
           final initialTitleTop = tester.getTopLeft(titleFinder).dy;
           final initialTabBarRect = tester.getRect(tabBarFinder);

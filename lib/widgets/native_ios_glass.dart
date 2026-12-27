@@ -1,8 +1,15 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'tinta_liquid_glass.dart';
+
+const Set<Factory<OneSequenceGestureRecognizer>>
+    _iosSwitchGestureRecognizers = <Factory<OneSequenceGestureRecognizer>>{
+  Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+};
 
 /// Maps common Material icons used across Tinta Napló to crisp Apple SF Symbols
 /// for native SwiftUI `GlassEffectContainer` controls on iOS.
@@ -18,7 +25,16 @@ String sfSymbolForMaterialIcon(IconData? icon) {
   if (code == Icons.timer_outlined.codePoint) return 'clock';
   if (code == Icons.timer_rounded.codePoint) return 'clock.fill';
   if (code == Icons.mail_outline_rounded.codePoint) return 'envelope';
+  if (code == Icons.mail_rounded.codePoint) return 'envelope.fill';
   if (code == Icons.mark_email_unread_rounded.codePoint) return 'envelope.badge';
+  if (code == Icons.menu_book_outlined.codePoint) return 'book';
+  if (code == Icons.menu_book_rounded.codePoint) return 'book.fill';
+  if (code == Icons.account_balance_wallet_outlined.codePoint) {
+    return 'creditcard';
+  }
+  if (code == Icons.account_balance_wallet_rounded.codePoint) {
+    return 'creditcard.fill';
+  }
   if (code == Icons.chevron_left_rounded.codePoint) return 'chevron.left';
   if (code == Icons.chevron_right_rounded.codePoint) return 'chevron.right';
   if (code == Icons.date_range_rounded.codePoint) return 'calendar';
@@ -33,13 +49,13 @@ String sfSymbolForMaterialIcon(IconData? icon) {
   if (code == Icons.done_all_rounded.codePoint) return 'checkmark.circle';
   if (code == Icons.refresh_rounded.codePoint) return 'arrow.clockwise';
   if (code == Icons.view_stream_rounded.codePoint) return 'square.grid.2x2';
-  if (code == Icons.menu_book_rounded.codePoint) return 'book';
   if (code == Icons.assignment_late_rounded.codePoint) return 'doc.text';
   if (code == Icons.inbox_rounded.codePoint) return 'tray';
   if (code == Icons.send_rounded.codePoint) return 'paperplane';
   if (code == Icons.sort_by_alpha_rounded.codePoint) return 'textformat.abc';
   if (code == Icons.trending_up_rounded.codePoint) return 'arrow.up.right';
   if (code == Icons.trending_down_rounded.codePoint) return 'arrow.down.right';
+  if (code == Icons.play_arrow_rounded.codePoint) return 'play.fill';
   return 'sparkles';
 }
 
@@ -70,13 +86,14 @@ class NativeIosGlassTabItem {
       };
 }
 
-/// Native SwiftUI iOS 26 `GlassEffectContainer` floating tab bar
+/// Native iOS UIKit `UITabBar` Liquid Glass floating tab bar
 /// (`"tinta/native_ios_glass_tab_bar"`) with bidirectional `MethodChannel` sync.
 class NativeIosGlassTabBar extends StatefulWidget {
   final int selectedIndex;
   final ValueChanged<int> onTabSelected;
   final List<NativeIosGlassTabItem> tabs;
   final double height;
+  final double? contentHeight;
   final bool isMinimalist;
 
   const NativeIosGlassTabBar({
@@ -84,7 +101,8 @@ class NativeIosGlassTabBar extends StatefulWidget {
     required this.selectedIndex,
     required this.onTabSelected,
     required this.tabs,
-    this.height = 62.0,
+    this.height = 54.0,
+    this.contentHeight,
     this.isMinimalist = false,
   });
 
@@ -93,19 +111,30 @@ class NativeIosGlassTabBar extends StatefulWidget {
 }
 
 Widget _boundedUiKitView({
+  double? explicitWidth,
+  double? explicitHeight,
   required double defaultWidth,
   required double defaultHeight,
   required Widget child,
 }) {
   return LayoutBuilder(
     builder: (context, constraints) {
-      final w = constraints.hasBoundedWidth && constraints.maxWidth.isFinite
-          ? constraints.maxWidth
-          : defaultWidth;
-      final h = constraints.hasBoundedHeight && constraints.maxHeight.isFinite
-          ? constraints.maxHeight
-          : defaultHeight;
-      return SizedBox(width: w, height: h, child: child);
+      final rawW = explicitWidth ??
+          (constraints.hasBoundedWidth && constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : defaultWidth);
+      final rawH = explicitHeight ?? defaultHeight;
+      final w = constraints.maxWidth.isFinite
+          ? rawW.clamp(constraints.minWidth, constraints.maxWidth).toDouble()
+          : rawW;
+      final h = constraints.maxHeight.isFinite
+          ? rawH.clamp(constraints.minHeight, constraints.maxHeight).toDouble()
+          : rawH;
+      return SizedBox(
+        width: w,
+        height: h,
+        child: child,
+      );
     },
   );
 }
@@ -119,6 +148,7 @@ class _NativeIosGlassTabBarState extends State<NativeIosGlassTabBar> {
         'accentColor': _theme.colorScheme.primary.toARGB32(),
         'isDark': _theme.brightness == Brightness.dark,
         'isMinimalist': widget.isMinimalist,
+        'height': widget.contentHeight ?? widget.height,
         'tabs': [for (final t in widget.tabs) t.toMap()],
       };
 
@@ -218,12 +248,14 @@ class _NativeIosGlassTabBarState extends State<NativeIosGlassTabBar> {
     }
 
     return _boundedUiKitView(
+      explicitHeight: widget.height,
       defaultWidth: 320,
       defaultHeight: widget.height,
       child: UiKitView(
         viewType: 'tinta/native_ios_glass_tab_bar',
         creationParams: _buildParams(),
         creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: _iosSwitchGestureRecognizers,
         onPlatformViewCreated: (int id) {
           final ch = MethodChannel('tinta/native_ios_glass_tab_bar_$id');
           _channel = ch;
@@ -297,6 +329,7 @@ class NativeIosGlassSegmentedBar extends StatefulWidget {
   final double height;
   final double fontSize;
   final bool isCapsuleTrack;
+  final bool equalFlex;
 
   const NativeIosGlassSegmentedBar({
     super.key,
@@ -306,6 +339,7 @@ class NativeIosGlassSegmentedBar extends StatefulWidget {
     this.height = 42.0,
     this.fontSize = 12.0,
     this.isCapsuleTrack = false,
+    this.equalFlex = false,
   });
 
   @override
@@ -323,7 +357,9 @@ class _NativeIosGlassSegmentedBarState
         'accentColor': _theme.colorScheme.primary.toARGB32(),
         'isDark': _theme.brightness == Brightness.dark,
         'fontSize': widget.fontSize,
+        'height': widget.height,
         'isCapsuleTrack': widget.isCapsuleTrack,
+        'equalFlex': widget.equalFlex,
         'items': [for (final item in widget.items) item.toMap()],
       };
 
@@ -346,109 +382,191 @@ class _NativeIosGlassSegmentedBarState
     final scheme = _theme.colorScheme;
 
     if (!NativeIosLiquidGlassSurface.shouldUseNativeView) {
-      return Container(
-        height: widget.height,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: (isDark ? Colors.white : Colors.black)
-                .withValues(alpha: 0.14),
-          ),
-        ),
-        child: Row(
-          children: [
-            for (int i = 0; i < widget.items.length; i++)
-              Expanded(
-                child: InkWell(
-                  key: widget.items[i].key,
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () => widget.onSelected(i),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: i == widget.selectedIndex
-                          ? scheme.primary.withValues(alpha: 0.18)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: widget.items[i].subLabel != null &&
-                              widget.items[i].subLabel!.isNotEmpty
-                          ? Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  widget.items[i].label,
-                                  style: TextStyle(
-                                    fontSize: widget.fontSize,
-                                    fontWeight: i == widget.selectedIndex
-                                        ? FontWeight.w800
-                                        : FontWeight.w600,
-                                    color: i == widget.selectedIndex
-                                        ? scheme.primary
-                                        : scheme.onSurface,
-                                  ),
-                                ),
-                                Text(
-                                  widget.items[i].subLabel!,
-                                  style: TextStyle(
-                                    fontSize: (widget.fontSize - 1.5)
-                                        .clamp(9.0, 12.0),
-                                    color: scheme.onSurface
-                                        .withValues(alpha: 0.72),
-                                  ),
-                                ),
-                              ],
-                            )
-                          : Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (widget.items[i].fallbackIcon != null) ...[
-                                  Icon(
-                                    widget.items[i].fallbackIcon,
-                                    size: 14,
-                                    color: i == widget.selectedIndex
-                                        ? scheme.primary
-                                        : scheme.onSurface,
-                                  ),
-                                  if (widget.items[i].label.isNotEmpty)
-                                    const SizedBox(width: 4),
-                                ],
-                                if (widget.items[i].label.isNotEmpty)
-                                  Text(
-                                    widget.items[i].label,
-                                    style: TextStyle(
-                                      fontSize: widget.fontSize,
-                                      fontWeight: i == widget.selectedIndex
-                                          ? FontWeight.w800
-                                          : FontWeight.w600,
-                                      color: i == widget.selectedIndex
-                                          ? scheme.primary
-                                          : scheme.onSurface,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                    ),
-                  ),
-                ),
+      final textDir = Directionality.of(context);
+      final textScaler = MediaQuery.textScalerOf(context);
+
+      double measureItemContentWidth(NativeIosGlassSegmentItem item) {
+        double measureText(String text, double fontSize, FontWeight weight) {
+          if (text.isEmpty) return 0.0;
+          final tp = TextPainter(
+            text: TextSpan(
+              text: text,
+              style: TextStyle(
+                fontSize: fontSize,
+                fontWeight: weight,
               ),
-          ],
-        ),
+            ),
+            maxLines: 1,
+            textDirection: textDir,
+            textScaler: textScaler,
+          )..layout();
+          return tp.width;
+        }
+
+        final hasSub = item.subLabel != null && item.subLabel!.isNotEmpty;
+        if (hasSub) {
+          final topW = measureText(item.label, widget.fontSize, FontWeight.w800);
+          final subW = measureText(
+            item.subLabel!,
+            (widget.fontSize - 2.0).clamp(9.5, 11.5),
+            FontWeight.w600,
+          );
+          return (topW > subW ? topW : subW) + 12.0;
+        }
+        final textW = measureText(item.label, widget.fontSize, FontWeight.w800);
+        final iconW = item.fallbackIcon != null
+            ? (14.0 + (item.label.isNotEmpty ? 4.0 : 0.0))
+            : 0.0;
+        return textW + iconW + 18.0;
+      }
+
+      Widget buildSegmentTile(int i, {double horizontalPadding = 8.0}) {
+        final item = widget.items[i];
+        final isSelected = i == widget.selectedIndex;
+        final fgColor = isSelected ? scheme.primary : scheme.onSurface;
+        final hasSub = item.subLabel != null && item.subLabel!.isNotEmpty;
+        return InkWell(
+          key: item.key,
+          borderRadius: BorderRadius.circular(999),
+          onTap: () => widget.onSelected(i),
+          child: Container(
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? scheme.primary.withValues(alpha: 0.18)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            alignment: Alignment.center,
+            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+            child: hasSub
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        item.label,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: widget.fontSize,
+                          height: 1.08,
+                          fontWeight:
+                              isSelected ? FontWeight.w800 : FontWeight.w600,
+                          color: fgColor,
+                        ),
+                      ),
+                      Text(
+                        item.subLabel!,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize:
+                              (widget.fontSize - 2.0).clamp(9.5, 11.5),
+                          height: 1.05,
+                          color: scheme.onSurface.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ],
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (item.fallbackIcon != null) ...[
+                        Icon(
+                          item.fallbackIcon,
+                          size: 14,
+                          color: fgColor,
+                        ),
+                        if (item.label.isNotEmpty) const SizedBox(width: 4),
+                      ],
+                      if (item.label.isNotEmpty)
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: widget.fontSize,
+                            height: 1.08,
+                            fontWeight:
+                                isSelected ? FontWeight.w800 : FontWeight.w600,
+                            color: fgColor,
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+        );
+      }
+
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final measuredWidths = [
+            for (final item in widget.items) measureItemContentWidth(item),
+          ];
+          final totalRequired = measuredWidths.fold<double>(
+            0.0,
+            (sum, w) => sum + w,
+          );
+          final innerMaxWidth = constraints.hasBoundedWidth &&
+                  constraints.maxWidth.isFinite
+              ? (constraints.maxWidth - 8.0)
+              : double.infinity;
+          final needsScroll = !widget.equalFlex &&
+              innerMaxWidth.isFinite &&
+              totalRequired > innerMaxWidth;
+
+          return Container(
+            height: widget.height,
+            padding: const EdgeInsets.all(3),
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: (isDark ? Colors.white : Colors.black)
+                  .withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: (isDark ? Colors.white : Colors.black)
+                    .withValues(alpha: 0.14),
+              ),
+            ),
+            child: needsScroll
+                ? SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (int i = 0; i < widget.items.length; i++)
+                          buildSegmentTile(i, horizontalPadding: 11.0),
+                      ],
+                    ),
+                  )
+                : Row(
+                    children: [
+                      for (int i = 0; i < widget.items.length; i++)
+                        Expanded(
+                          flex: widget.equalFlex
+                              ? 1
+                              : measuredWidths[i].ceil().clamp(24, 1000),
+                          child: buildSegmentTile(
+                            i,
+                            horizontalPadding: widget.equalFlex ? 4.0 : 8.0,
+                          ),
+                        ),
+                    ],
+                  ),
+          );
+        },
       );
     }
 
     return _boundedUiKitView(
+      explicitHeight: widget.height,
       defaultWidth: 320,
       defaultHeight: widget.height,
       child: UiKitView(
         viewType: 'tinta/native_ios_glass_segmented_bar',
         creationParams: _buildParams(),
         creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: _iosSwitchGestureRecognizers,
         onPlatformViewCreated: (int id) {
           final ch =
               MethodChannel('tinta/native_ios_glass_segmented_bar_$id');
@@ -580,23 +698,34 @@ class _NativeIosGlassButtonState extends State<NativeIosGlassButton> {
                   ),
             onTap: widget.onTap,
             child: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.icon != null)
-                    Icon(widget.icon, size: widget.iconSize, color: fg),
-                  if (widget.icon != null && widget.title.isNotEmpty)
-                    const SizedBox(width: 4),
-                  if (widget.title.isNotEmpty)
-                    Text(
-                      widget.title,
-                      style: TextStyle(
-                        fontSize: widget.fontSize,
-                        fontWeight: FontWeight.w700,
-                        color: fg,
-                      ),
-                    ),
-                ],
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal:
+                      widget.shape == NativeIosGlassButtonShape.circle ? 0 : 6,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.icon != null)
+                        Icon(widget.icon, size: widget.iconSize, color: fg),
+                      if (widget.icon != null && widget.title.isNotEmpty)
+                        const SizedBox(width: 4),
+                      if (widget.title.isNotEmpty)
+                        Text(
+                          widget.title,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: widget.fontSize,
+                            fontWeight: FontWeight.w700,
+                            color: fg,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -614,12 +743,18 @@ class _NativeIosGlassButtonState extends State<NativeIosGlassButton> {
                 : (widget.title.length * (widget.fontSize * 0.68) + 40.0)
                     .clamp(72.0, 260.0)));
     return _boundedUiKitView(
+      explicitWidth: widget.width ??
+          (widget.shape == NativeIosGlassButtonShape.circle
+              ? resolvedHeight
+              : null),
+      explicitHeight: resolvedHeight,
       defaultWidth: resolvedDefaultWidth,
       defaultHeight: resolvedHeight,
       child: UiKitView(
         viewType: 'tinta/native_ios_glass_button',
         creationParams: _buildParams(),
         creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: _iosSwitchGestureRecognizers,
         onPlatformViewCreated: (int id) {
           final ch = MethodChannel('tinta/native_ios_glass_button_$id');
           _channel = ch;
@@ -698,6 +833,7 @@ class _NativeIosGlassSwitchState extends State<NativeIosGlassSwitch> {
         viewType: 'tinta/native_ios_glass_switch',
         creationParams: _buildParams(),
         creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: _iosSwitchGestureRecognizers,
         onPlatformViewCreated: (int id) {
           final ch = MethodChannel('tinta/native_ios_glass_switch_$id');
           _channel = ch;
@@ -786,6 +922,7 @@ class _NativeIosGlassSliderState extends State<NativeIosGlassSlider> {
     }
 
     return _boundedUiKitView(
+      explicitHeight: 38,
       defaultWidth: 240,
       defaultHeight: 38,
       child: UiKitView(
@@ -793,6 +930,7 @@ class _NativeIosGlassSliderState extends State<NativeIosGlassSlider> {
         viewType: 'tinta/native_ios_glass_slider',
         creationParams: _buildParams(),
         creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: _iosSwitchGestureRecognizers,
         onPlatformViewCreated: (int id) {
           final ch = MethodChannel('tinta/native_ios_glass_slider_$id');
           _channel = ch;

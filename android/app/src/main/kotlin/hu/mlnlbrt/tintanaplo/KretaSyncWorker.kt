@@ -225,31 +225,56 @@ class KretaSyncWorker(
                         ?: defaultGradeTitleTpl
                     val bodyTpl = overrideObj?.optString("bodyTemplate")?.takeIf { it.isNotBlank() }
                         ?: defaultGradeBodyTpl
-                    var title = KretaNotificationDispatcher.renderTemplate(titleTpl, values)
-                        .ifEmpty { "Új jegy: $subjectName" }
-                    var body = KretaNotificationDispatcher.buildGradeNotificationBody(
-                        bodyTpl,
-                        subjectName,
-                        if (numericNum in 1..5) numericNum else null,
-                        values,
-                    )
-                    if (mommyModeOn) {
-                        val transformed = KretaNotificationDispatcher.applyMommyNotificationCopy(
-                            category = "newGrade",
-                            title = title,
-                            body = body,
-                            gradeValue = if (numericNum in 1..5) numericNum else null,
-                            subject = subjectName,
-                            isExplicit = mommyExplicitOn,
+                    val surpriseGradesOn =
+                        KretaNotificationDispatcher.isSurpriseGradesEnabled(applicationContext)
+                    var title: String
+                    var body: String
+                    if (surpriseGradesOn) {
+                        title = "Új jegy érkezett! 🎁"
+                        body = if (subjectName.isNotBlank()) {
+                            "$subjectName • Koppints a meglepetés felfedéséhez!"
+                        } else {
+                            "Koppints a meglepetés jegy felfedéséhez!"
+                        }
+                    } else {
+                        title = KretaNotificationDispatcher.renderTemplate(titleTpl, values)
+                            .ifEmpty { "Új jegy: $subjectName" }
+                        body = KretaNotificationDispatcher.buildGradeNotificationBody(
+                            bodyTpl,
+                            subjectName,
+                            if (numericNum in 1..5) numericNum else null,
+                            values,
                         )
-                        title = transformed.first
-                        body = transformed.second
+                        if (mommyModeOn) {
+                            val transformed = KretaNotificationDispatcher.applyMommyNotificationCopy(
+                                category = "newGrade",
+                                title = title,
+                                body = body,
+                                gradeValue = if (numericNum in 1..5) numericNum else null,
+                                subject = subjectName,
+                                isExplicit = mommyExplicitOn,
+                            )
+                            title = transformed.first
+                            body = transformed.second
+                        }
                     }
                     KretaNotificationDispatcher.markNotified(prefs, acctKey, "grade", uid)
+                    val subjectUid = subjObj?.optCleanString("Uid").orEmpty()
+                    val weightNum = g.optInt("SulySzazalekErteke", 100).let { if (it > 0) it else 100 }
                     val payload = KretaNotificationDispatcher.buildDeepLinkPayloadJson(
                         type = "grade",
                         id = uid,
                         date = recordedRaw.take(10),
+                        extra = mapOf(
+                            "subject" to subjectName,
+                            "subjectUid" to subjectUid,
+                            "numericValue" to (if (numericNum in 1..5) numericNum else null),
+                            "strValue" to strVal.ifEmpty { gradeText },
+                            "topic" to topic,
+                            "weight" to weightNum,
+                            "teacher" to teacher,
+                            "recordedAt" to recordedRaw,
+                        ),
                     )
                     KretaNotificationDispatcher.showNotification(
                         applicationContext,

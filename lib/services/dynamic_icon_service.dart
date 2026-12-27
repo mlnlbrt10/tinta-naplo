@@ -44,6 +44,8 @@ class DynamicIconService {
   static bool _isSupportedOnIOS(String normalizedId) =>
       normalizedId == 'icon_normal' ||
       normalizedId == 'default' ||
+      normalizedId == 'classic' ||
+      normalizedId == 'icon_classic' ||
       normalizedId == 'icon_christmas_cookies_oled' ||
       normalizedId == 'icon_christmas_cookies_red';
 
@@ -75,8 +77,8 @@ class DynamicIconService {
       return null;
     }
 
-    if (_lastSyncedIconId == normalizedName ||
-        _pendingIconId == normalizedName) {
+    if (_pendingIconId == normalizedName ||
+        (mode != 'manual' && _lastSyncedIconId == normalizedName)) {
       return null;
     }
     final epoch = ++_requestEpoch;

@@ -167,7 +167,7 @@ class GreetingUtils {
     'Jövő héttől tanulunk, {name}?',
     'A jegy csak egy szám, {name}',
     'Kréta szerver bírja, {name}',
-    'Tinta > Kréta, ugye {name}?',
+    'Tinta Napló > Kréta, ugye {name}?',
     'Megint itt, {name}?',
     'Újra itt vagy, {name}?',
     '2 perce semmi új, {name}',

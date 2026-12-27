@@ -1397,8 +1397,8 @@ void main() {
         lessThan(tester.getTopLeft(find.text('Zene')).dy),
       );
 
-      // Select 'Átlag ↓ (Legjobb)' and verify immediate sort + SharedPreferences save
-      await tester.tap(find.text('Átlag ↓ (Legjobb)'));
+      // Select 'Legjobb' and verify immediate sort + SharedPreferences save
+      await tester.tap(find.text('Legjobb'));
       await tester.pumpAndSettle();
 
       expect(

@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -46,6 +47,16 @@ object KretaNotificationDispatcher {
             val prefs = context.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
             val raw = prefs.getString(KEY_PROFILE_PREFS, null) ?: return false
             JSONObject(raw).optBoolean("christmasModeEnabled", false)
+        }.getOrDefault(false)
+    }
+
+    fun isSurpriseGradesEnabled(context: Context): Boolean {
+        return runCatching {
+            val prefs = context.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_PROFILE_PREFS, null) ?: return false
+            val obj = JSONObject(raw)
+            val extras = obj.optJSONObject("extras") ?: return false
+            extras.optBoolean("surpriseGradesEnabled", false)
         }.getOrDefault(false)
     }
 
@@ -338,11 +349,23 @@ object KretaNotificationDispatcher {
         type: String,
         id: String = "",
         date: String = "",
+        extra: Map<String, Any?> = emptyMap(),
     ): String {
         return JSONObject().apply {
             put("type", type)
             if (id.isNotBlank()) put("id", id)
             if (date.isNotBlank()) put("date", date)
+            if (extra.isNotEmpty()) {
+                val extraObj = JSONObject()
+                for ((k, v) in extra) {
+                    if (v != null && v.toString().isNotBlank()) {
+                        extraObj.put(k, v)
+                    }
+                }
+                if (extraObj.length() > 0) {
+                    put("extra", extraObj)
+                }
+            }
         }.toString()
     }
 
@@ -534,11 +557,19 @@ object KretaNotificationDispatcher {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
+        val flexMinutes = (safeMinutes / 3).coerceIn(5, 15).toLong()
         val request = PeriodicWorkRequestBuilder<KretaSyncWorker>(
             safeMinutes.toLong(),
             TimeUnit.MINUTES,
+            flexMinutes,
+            TimeUnit.MINUTES,
         )
             .setConstraints(constraints)
+            .setBackoffCriteria(
+                BackoffPolicy.EXPONENTIAL,
+                30L,
+                TimeUnit.SECONDS,
+            )
             .build()
         wm.enqueueUniquePeriodicWork(
             WORK_NAME,
@@ -554,6 +585,11 @@ object KretaNotificationDispatcher {
             .build()
         val request = OneTimeWorkRequestBuilder<KretaSyncWorker>()
             .setConstraints(constraints)
+            .setBackoffCriteria(
+                BackoffPolicy.EXPONENTIAL,
+                15L,
+                TimeUnit.SECONDS,
+            )
             .build()
         wm.enqueueUniqueWork(
             IMMEDIATE_WORK_NAME,

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../services/token_storage_service.dart';
 import '../theme/minimalist_tokens.dart';
 import '../utils/uwu_helper.dart';
+import 'frosted_inspection_modal.dart';
 
 /// Descriptor for a single summary tile inside [HomeSummaryCardStack].
 class HomeSummaryStackItem {
@@ -69,49 +70,28 @@ class _HomeSummaryCardStackState extends State<HomeSummaryCardStack> {
     HapticFeedback.lightImpact();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
     final uwuOn = widget.prefs.uwuModeEnabled;
 
-    showModalBottomSheet<void>(
+    showFloatingGlassSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      prefs: widget.prefs,
+      barrierColor: Colors.black54,
       builder: (sheetCtx) {
         final maxHeight = MediaQuery.sizeOf(sheetCtx).height * 0.82;
-        return SafeArea(
-          top: false,
-          child: Container(
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: FrostedBottomSheetSurface(
             key: const ValueKey<String>('home-card-stack-sheet'),
-            constraints: BoxConstraints(maxHeight: maxHeight),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF0E1016)
-                  : scheme.surface,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(28),
-              ),
-              border: Border(
-                top: BorderSide(
-                  color: isDark
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.black.withValues(alpha: 0.08),
-                ),
-              ),
-            ),
+            prefs: widget.prefs,
+            topRadius: 28.0,
+            showDragHandle: true,
+            includeSafeAreaBottom: true,
+            padding: EdgeInsets.zero,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const SizedBox(height: 10),
-                Container(
-                  width: 38,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: scheme.onSurface.withValues(alpha: 0.22),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 14, 10),
+                  padding: const EdgeInsets.fromLTRB(20, 6, 14, 10),
                   child: Row(
                     children: [
                       Icon(
@@ -131,18 +111,18 @@ class _HomeSummaryCardStackState extends State<HomeSummaryCardStack> {
                           ),
                         ),
                       ),
-                      IconButton(
-                        onPressed: () => Navigator.of(sheetCtx).pop(),
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                        tooltip: uwuLabel('Bezárás', enabled: uwuOn),
+                      PopupTopCloseButton(
+                        onTap: () => Navigator.of(sheetCtx).pop(),
                       ),
                     ],
                   ),
                 ),
                 Flexible(
                   child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    physics: const FloatingSheetScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,

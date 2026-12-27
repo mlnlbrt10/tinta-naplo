@@ -5,18 +5,21 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../providers/app_providers.dart';
 import '../screens/school_year_schedule_screen.dart';
 import '../services/demo_data_service.dart';
+import '../services/github_updater_service.dart';
 import '../services/kreta_client.dart';
 import '../services/school_year_schedule_service.dart';
+import '../services/tinta_wrapped_service.dart';
 import '../services/token_storage_service.dart';
 import '../services/wear_sync_service.dart';
+import '../screens/tinta_wrapped_screen.dart';
 import '../theme/oled_theme.dart';
 import '../utils/greeting_utils.dart';
 import '../utils/platform_support.dart';
@@ -25,7 +28,6 @@ import 'animation_helpers.dart';
 import 'bug_report_sheet.dart';
 import 'frosted_inspection_modal.dart';
 import 'glass_card.dart';
-import 'grade_streak_widgets.dart';
 import 'real_liquid_glass.dart';
 import 'tinta_liquid_glass.dart';
 import 'tinta_toast.dart';
@@ -57,12 +59,14 @@ class ProfileTopBarAvatar extends StatelessWidget {
   final UserProfilePrefs prefs;
   final String? accountKey;
   final VoidCallback onTap;
+  final String heroTag;
 
   const ProfileTopBarAvatar({
     super.key,
     required this.prefs,
     this.accountKey,
     required this.onTap,
+    this.heroTag = 'home_profile_avatar_hero',
   });
 
   File? _resolveValidPhotoFile(BuildContext context) {
@@ -89,76 +93,57 @@ class ProfileTopBarAvatar extends StatelessWidget {
     final avatarDiameter = (avatarRadius + (isMinimalist ? 1.5 : 2.0)) * 2;
     final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(prefs);
 
-    final Widget avatarCore = Hero(
-      tag: 'profile_avatar_hero',
-      createRectTween: createLinearHeroRectTween,
-      flightShuttleBuilder: buildBoomerangBadgeHeroShuttle,
-      child: Material(
-        type: MaterialType.transparency,
-        child: SizedBox.square(
-          dimension: avatarDiameter,
-          child: FittedBox(
-            fit: BoxFit.contain,
-            child: Container(
-              padding: EdgeInsets.all(isMinimalist ? 1.5 : 2),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: avatarAccent.withValues(alpha: 0.9),
-                  width: isMinimalist ? 1.5 : 2,
-                ),
-              ),
-              child: isDemo
-                  ? DemoStudentAvatar(
-                      size: avatarRadius * 2,
-                      accentColor: avatarAccent,
-                    )
-                  : CircleAvatar(
-                      radius: avatarRadius,
-                      backgroundColor: avatarAccent.withValues(alpha: 0.2),
-                      backgroundImage:
-                          photoFile != null ? FileImage(photoFile) : null,
-                      child: photoFile == null
-                          ? Icon(
-                              Icons.person_rounded,
-                              color: avatarAccent,
-                              size: isMinimalist ? 16 : 20,
-                            )
-                          : null,
-                    ),
+    final Widget avatarCore = SizedBox.square(
+      dimension: avatarDiameter,
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: Container(
+          padding: EdgeInsets.all(isMinimalist ? 1.5 : 2),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: avatarAccent.withValues(alpha: 0.9),
+              width: isMinimalist ? 1.5 : 2,
             ),
           ),
+          child: isDemo
+              ? DemoStudentAvatar(
+                  size: avatarRadius * 2,
+                  accentColor: avatarAccent,
+                )
+              : CircleAvatar(
+                  radius: avatarRadius,
+                  backgroundColor: avatarAccent.withValues(alpha: 0.2),
+                  backgroundImage:
+                      photoFile != null ? FileImage(photoFile) : null,
+                  child: photoFile == null
+                      ? Icon(
+                          Icons.person_rounded,
+                          color: avatarAccent,
+                          size: isMinimalist ? 16 : 20,
+                        )
+                      : null,
+                ),
         ),
       ),
+    );
+
+    final Widget heroWrappedAvatar = BoomerangBadgeHero(
+      tag: heroTag,
+      child: avatarCore,
     );
 
     if (isIOSPlatform) {
       return Padding(
         padding: EdgeInsets.only(right: isMinimalist ? 10 : 14),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
+        child: IosLiquidRubberBounce(
           onTap: onTap,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
               SizedBox.square(
                 dimension: avatarDiameter,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    if (NativeIosLiquidGlassSurface.shouldUseNativeView)
-                      Positioned.fill(
-                        child: NativeIosLiquidGlassSurface(
-                          borderRadius: BorderRadius.circular(999),
-                          isInteractive: true,
-                          isCapsule: true,
-                          isDark:
-                              Theme.of(context).brightness == Brightness.dark,
-                        ),
-                      ),
-                    Center(child: avatarCore),
-                  ],
-                ),
+                child: Center(child: heroWrappedAvatar),
               ),
               if (prefs.christmasModeEnabled)
                 Positioned(
@@ -204,7 +189,7 @@ class ProfileTopBarAvatar extends StatelessWidget {
               settings: RealLiquidGlassTheme.trackSettings(
                 brightness: Theme.of(context).brightness,
               ),
-              child: Center(child: avatarCore),
+              child: Center(child: heroWrappedAvatar),
             ),
             if (prefs.christmasModeEnabled)
               Positioned(
@@ -238,7 +223,7 @@ class ProfileTopBarAvatar extends StatelessWidget {
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            avatarCore,
+            heroWrappedAvatar,
             if (prefs.christmasModeEnabled)
               Positioned(
                 top: -3,
@@ -278,12 +263,19 @@ Future<void> showStreamlinedProfileSheet({
   required UserProfilePrefs prefs,
   required ValueChanged<UserProfilePrefs> onPrefsChanged,
   required VoidCallback onOpenFullSettings,
+  VoidCallback? onOpenMessages,
+  ValueChanged<TintaWrappedPeriod>? onOpenWrapped,
+  DateTime Function()? clock,
+  int unreadMessagesCount = 0,
+  Rect? sourceRect,
+  String heroTag = 'home_profile_avatar_hero',
 }) {
   HapticFeedback.lightImpact();
 
   return showFloatingGlassSheet<void>(
     context: context,
     prefs: prefs,
+    sourceRect: sourceRect ?? captureSourceRect(context),
     barrierColor: resolveSoftBlurBarrierColor(
       context,
       prefs: prefs,
@@ -306,6 +298,23 @@ Future<void> showStreamlinedProfileSheet({
           Navigator.of(sheetContext).pop();
           onOpenFullSettings();
         },
+        onOpenMessages: onOpenMessages == null
+            ? null
+            : () {
+                FocusManager.instance.primaryFocus?.unfocus();
+                Navigator.of(sheetContext).pop();
+                onOpenMessages();
+              },
+        onOpenWrapped: onOpenWrapped == null
+            ? null
+            : (period) {
+                FocusManager.instance.primaryFocus?.unfocus();
+                Navigator.of(sheetContext).pop();
+                onOpenWrapped(period);
+              },
+        clock: clock,
+        unreadMessagesCount: unreadMessagesCount,
+        heroTag: heroTag,
       );
     },
   );
@@ -320,6 +329,11 @@ class _StreamlinedProfileModalSheet extends StatefulWidget {
   final UserProfilePrefs initialPrefs;
   final ValueChanged<UserProfilePrefs> onPrefsChanged;
   final VoidCallback onOpenFullSettings;
+  final VoidCallback? onOpenMessages;
+  final ValueChanged<TintaWrappedPeriod>? onOpenWrapped;
+  final DateTime Function()? clock;
+  final int unreadMessagesCount;
+  final String heroTag;
 
   const _StreamlinedProfileModalSheet({
     required this.student,
@@ -330,6 +344,11 @@ class _StreamlinedProfileModalSheet extends StatefulWidget {
     required this.initialPrefs,
     required this.onPrefsChanged,
     required this.onOpenFullSettings,
+    this.onOpenMessages,
+    this.onOpenWrapped,
+    this.clock,
+    this.unreadMessagesCount = 0,
+    this.heroTag = 'home_profile_avatar_hero',
   });
 
   @override
@@ -342,30 +361,47 @@ class _StreamlinedProfileModalSheetState
     with SingleTickerProviderStateMixin {
   late UserProfilePrefs _prefs;
   final ImagePicker _imagePicker = ImagePicker();
-  WearConnectionStatus _wearStatus = WearConnectionStatus.disconnected;
   SchoolYearSchedule? _schoolYearSchedule;
   String? _pinnedCountdownEventId;
+  String _appVersion = '4.1';
   late final AnimationController _boomerangSwapCtrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 340),
   );
   bool _isSwappingAccount = false;
 
-  WearSyncService get _wearService =>
-      widget.wearSyncService ?? WearSyncService.instance;
-
   @override
   void initState() {
     super.initState();
     _prefs = widget.initialPrefs;
-    if (isAndroidPlatform) {
-      unawaited(_loadWearStatus());
-    }
+    SchoolYearScheduleService.instance.pinnedCountdownRevision
+        .addListener(_onPinnedCountdownChanged);
     unawaited(_loadSchoolYearPreview());
+    unawaited(_loadAppVersion());
+  }
+
+  void _onPinnedCountdownChanged() {
+    if (mounted) {
+      unawaited(_loadSchoolYearPreview());
+    }
+  }
+
+  Future<void> _loadAppVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final raw = info.version.trim();
+      if (raw.isNotEmpty && mounted) {
+        setState(() {
+          _appVersion = GitHubUpdaterService.formatDisplayVersion(raw);
+        });
+      }
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    SchoolYearScheduleService.instance.pinnedCountdownRevision
+        .removeListener(_onPinnedCountdownChanged);
     _boomerangSwapCtrl.dispose();
     super.dispose();
   }
@@ -385,26 +421,27 @@ class _StreamlinedProfileModalSheetState
     await settings?.onSwitchAccount?.call(targetAccountKey);
   }
 
+  String get _effectiveInstituteCode =>
+      SchoolYearScheduleService.resolveEffectiveInstituteCode(
+        instituteCode: widget.session.instituteCode,
+        student: widget.student,
+      ) ??
+      widget.session.instituteCode;
+
   Future<void> _loadSchoolYearPreview() async {
+    final instCode = _effectiveInstituteCode;
     final schedule =
         await SchoolYearScheduleService.instance.loadCachedOrFallback(
       student: widget.student,
-      instituteCode: widget.session.instituteCode,
+      instituteCode: instCode,
     );
     final pinnedId = await SchoolYearScheduleService.instance
-        .loadPinnedCountdownEventId(widget.session.instituteCode);
+        .loadPinnedCountdownEventId(instCode);
     if (!mounted) return;
     setState(() {
       _schoolYearSchedule = schedule;
       _pinnedCountdownEventId = pinnedId;
     });
-  }
-
-  Future<void> _loadWearStatus() async {
-    if (!isAndroidPlatform) return;
-    final status = await _wearService.getConnectionStatus();
-    if (!mounted) return;
-    setState(() => _wearStatus = status);
   }
 
   void _applyPrefs(UserProfilePrefs next) {
@@ -433,7 +470,6 @@ class _StreamlinedProfileModalSheetState
               final theme = Theme.of(innerCtx);
               final scheme = theme.colorScheme;
               final closeMode = activePrefs.modalCloseMode;
-              final bottomInset = MediaQuery.viewInsetsOf(innerCtx).bottom;
               final hasSavedNickname =
                   (activePrefs.nickname ?? '').trim().isNotEmpty;
               final fullName = (widget.student?.name ?? '').trim();
@@ -452,27 +488,20 @@ class _StreamlinedProfileModalSheetState
                 Navigator.of(sheetCtx).pop();
               }
 
-              return AnimatedPadding(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                padding: EdgeInsets.only(bottom: bottomInset),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: 460,
-                    maxHeight:
-                        (MediaQuery.sizeOf(innerCtx).height - bottomInset) *
-                            0.84,
-                  ),
-                  child: FrostedBottomSheetSurface(
-                    key: const ValueKey<String>('profile-nickname-sheet'),
-                    prefs: activePrefs,
-                    showDragHandle: true,
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                    child: SingleChildScrollView(
-                      physics: const FloatingSheetScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
-                      ),
-                      child: Column(
+              return ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: FrostedBottomSheetSurface(
+                  key: const ValueKey<String>('profile-nickname-sheet'),
+                  prefs: activePrefs,
+                  showDragHandle: true,
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const FloatingSheetScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
+                    child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -534,6 +563,7 @@ class _StreamlinedProfileModalSheetState
                               'profile-nickname-input',
                             ),
                             controller: ctrl,
+                            scrollPadding: const EdgeInsets.only(bottom: 96.0),
                             autofocus: true,
                             autocorrect: true,
                             enableSuggestions: true,
@@ -651,8 +681,7 @@ class _StreamlinedProfileModalSheetState
                       ),
                     ),
                   ),
-                ),
-              );
+                );
             },
           ),
         );
@@ -681,7 +710,7 @@ class _StreamlinedProfileModalSheetState
             key: const ValueKey<String>('profile-avatar-options-sheet'),
             prefs: activePrefs,
             showDragHandle: true,
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -881,28 +910,124 @@ class _StreamlinedProfileModalSheetState
     return _resolveCachedExistingPhotoFile(path);
   }
 
-  Widget _buildMenuIconBubble({
-    required BuildContext context,
+  Widget _buildProfileActionIconCard({
+    required Key cardKey,
+    required VoidCallback onTap,
+    required Color cardBg,
+    required Color cardBorder,
     required IconData icon,
-    required Color tint,
+    required Color iconTint,
+    required String label,
+    required String statusText,
+    Color? statusTextColor,
+    Color? statusBgColor,
+    Color? statusBorderColor,
+    Key? statusBadgeKey,
+    bool showUnreadDot = false,
   }) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    return Container(
-      width: 40,
-      height: 40,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: tint.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : theme.colorScheme.onSurface.withValues(alpha: 0.10),
-          width: 1,
+    final iconBorderColor = isDark
+        ? iconTint.withValues(alpha: 0.24)
+        : iconTint.withValues(alpha: 0.20);
+    final resolvedStatusBg = statusBgColor ??
+        (isDark
+            ? Colors.white.withValues(alpha: 0.06)
+            : Colors.black.withValues(alpha: 0.05));
+    final resolvedStatusFg =
+        statusTextColor ?? scheme.onSurface.withValues(alpha: 0.68);
+    final resolvedStatusBorder = statusBorderColor ??
+        (isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.06));
+
+    return TactileBounce(
+      key: cardKey,
+      pressedScale: 0.96,
+      onTap: () {
+        HapticFeedback.lightImpact();
+        onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 13),
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: OledTheme.cardRadius,
+          border: Border.all(color: cardBorder, width: 1.0),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: iconTint.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: iconBorderColor, width: 1.0),
+                  ),
+                  child: Icon(icon, size: 21, color: iconTint),
+                ),
+                if (showUnreadDot)
+                  Positioned(
+                    top: -2,
+                    right: -2,
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFF5252),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: cardBg, width: 1.6),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: scheme.onSurface,
+                letterSpacing: -0.1,
+              ),
+            ),
+            const SizedBox(height: 5),
+            Container(
+              key: statusBadgeKey,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+              decoration: BoxDecoration(
+                color: resolvedStatusBg,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: resolvedStatusBorder, width: 0.8),
+              ),
+              child: Text(
+                statusText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: resolvedStatusFg,
+                  height: 1.15,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
-      child: Icon(icon, size: 20, color: tint),
     );
   }
 
@@ -913,7 +1038,6 @@ class _StreamlinedProfileModalSheetState
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     final avatarAccent = activePrefs.christmasModeEnabled
         ? OledTheme.christmasRedDark
@@ -951,34 +1075,30 @@ class _StreamlinedProfileModalSheetState
           );
 
     final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(activePrefs);
-    final menuTileBg = isDark
-        ? Colors.white.withValues(alpha: isRealGlass ? 0.065 : 0.05)
-        : (isRealGlass
-            ? Colors.white.withValues(alpha: 0.72)
-            : const Color(0xFFF4F6F8));
-    final menuTileBorder = isDark
-        ? Colors.white.withValues(alpha: isRealGlass ? 0.12 : 0.08)
-        : Colors.black.withValues(alpha: isRealGlass ? 0.08 : 0.06);
-    final maxSheetHeight =
-        ((MediaQuery.sizeOf(context).height - bottomInset) * 0.86)
-            .clamp(240.0, 820.0);
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 560,
-          maxHeight: maxSheetHeight,
-        ),
-        child: FrostedBottomSheetSurface(
-          key: const ValueKey<String>('profile-floating-sheet-surface'),
-          prefs: activePrefs,
-          topRadius: 26.0,
-          showDragHandle: true,
-          includeSafeAreaBottom: true,
-          padding: EdgeInsets.zero,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 6, 22, 22),
+    final groupedMenuBg = OledTheme.groupedSurface(
+      scheme,
+      theme.brightness,
+      isRealGlass: isRealGlass,
+    );
+    final groupedMenuBorder = OledTheme.groupedBorder(
+      theme.brightness,
+      isRealGlass: isRealGlass,
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(
+        maxWidth: 560,
+        maxHeight: 820.0,
+      ),
+      child: FrostedBottomSheetSurface(
+        key: const ValueKey<String>('profile-floating-sheet-surface'),
+        prefs: activePrefs,
+        topRadius: 26.0,
+        showDragHandle: true,
+        includeSafeAreaBottom: true,
+        padding: EdgeInsets.zero,
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -988,11 +1108,16 @@ class _StreamlinedProfileModalSheetState
                     final maxW = constraints.maxWidth.isFinite
                         ? constraints.maxWidth
                         : 320.0;
+                    final now = widget.clock?.call() ?? DateTime.now();
+                    final seasonalPeriod =
+                        TintaWrappedService.activeProfileMenuWrappedPeriod(now);
+                    final hasSeasonalPill = seasonalPeriod != null;
+                    final avatarTopPad = hasSeasonalPill ? 40.0 : 0.0;
                     // Vector from center primary avatar (91x91, center at
-                    // maxW/2, 45.5) to top-right secondary avatar (40x40,
-                    // center at maxW - 20, 20).
+                    // maxW/2, 45.5 + avatarTopPad) to top-right secondary
+                    // avatar (40x40, center at maxW - 20, 20).
                     final swapDx = (maxW * 0.5 - 20.0).clamp(48.0, 220.0);
-                    const swapDy = 25.5;
+                    final swapDy = 25.5 + avatarTopPad;
                     final primaryAvatarWidget = GestureDetector(
                       key: const ValueKey<String>('profile-avatar-tap'),
                       onTap: isDemo || _isSwappingAccount
@@ -1004,48 +1129,42 @@ class _StreamlinedProfileModalSheetState
                       child: Stack(
                         clipBehavior: Clip.none,
                         children: [
-                          Hero(
-                            tag: 'profile_avatar_hero',
-                            createRectTween: createLinearHeroRectTween,
-                            flightShuttleBuilder:
-                                buildBoomerangBadgeHeroShuttle,
-                            child: Material(
-                              type: MaterialType.transparency,
-                              child: SizedBox.square(
-                                dimension: 91,
-                                child: FittedBox(
-                                  fit: BoxFit.contain,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(3),
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: avatarAccent,
-                                        width: 2.5,
-                                      ),
+                          SizedBox.square(
+                            dimension: 91,
+                            child: FittedBox(
+                              fit: BoxFit.contain,
+                              child: BoomerangBadgeHero(
+                                tag: widget.heroTag,
+                                child: Container(
+                                  padding: const EdgeInsets.all(3),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: avatarAccent,
+                                      width: 2.5,
                                     ),
-                                    child: isDemo
-                                        ? DemoStudentAvatar(
-                                            size: 80,
-                                            accentColor: avatarAccent,
-                                            showClassBadge: true,
-                                          )
-                                        : CircleAvatar(
-                                            radius: 40,
-                                            backgroundColor: avatarAccent
-                                                .withValues(alpha: 0.2),
-                                            backgroundImage: photoFile != null
-                                                ? FileImage(photoFile)
-                                                : null,
-                                            child: photoFile == null
-                                                ? Icon(
-                                                    Icons.person_rounded,
-                                                    color: avatarAccent,
-                                                    size: 40,
-                                                  )
-                                                : null,
-                                          ),
                                   ),
+                                  child: isDemo
+                                      ? DemoStudentAvatar(
+                                          size: 80,
+                                          accentColor: avatarAccent,
+                                          showClassBadge: true,
+                                        )
+                                      : CircleAvatar(
+                                          radius: 40,
+                                          backgroundColor: avatarAccent
+                                              .withValues(alpha: 0.2),
+                                          backgroundImage: photoFile != null
+                                              ? FileImage(photoFile)
+                                              : null,
+                                          child: photoFile == null
+                                              ? Icon(
+                                                  Icons.person_rounded,
+                                                  color: avatarAccent,
+                                                  size: 40,
+                                                )
+                                              : null,
+                                        ),
                                 ),
                               ),
                             ),
@@ -1173,90 +1292,198 @@ class _StreamlinedProfileModalSheetState
                           alignment: Alignment.center,
                           children: [
                             Center(
-                              child: Transform.translate(
-                                offset: primaryOffset,
-                                child: Transform.scale(
-                                  scale: primaryScale,
-                                  child: primaryAvatarWidget,
+                              child: Padding(
+                                padding: EdgeInsets.only(top: avatarTopPad),
+                                child: Transform.translate(
+                                  offset: primaryOffset,
+                                  child: Transform.scale(
+                                    scale: primaryScale,
+                                    child: primaryAvatarWidget,
+                                  ),
                                 ),
                               ),
                             ),
                             Positioned(
                               top: 0,
                               left: 0,
-                              child: Tooltip(
-                                message: uwuLabel(
-                                  'Hibabejelentés',
-                                  enabled: activePrefs.uwuModeEnabled,
-                                ),
-                                child: TactileBounce(
-                                  key: const ValueKey<String>(
-                                    'profile-header-bug-report-btn',
-                                  ),
-                                  pressedScale: 0.92,
-                                  onTap: () => showBugReportSheet(
-                                    context,
-                                    student: widget.student,
-                                    prefs: activePrefs,
-                                  ),
-                                  child: Container(
-                                    width: 40,
-                                    height: 40,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: isDark
-                                          ? Colors.white.withValues(alpha: 0.08)
-                                          : Colors.black
-                                              .withValues(alpha: 0.06),
-                                      border: Border.all(
-                                        color: isDark
-                                            ? Colors.white
-                                                .withValues(alpha: 0.14)
-                                            : Colors.black
-                                                .withValues(alpha: 0.08),
-                                        width: 0.9,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Tooltip(
+                                    message: uwuLabel(
+                                      'Hibabejelentés',
+                                      enabled: activePrefs.uwuModeEnabled,
+                                    ),
+                                    child: TactileBounce(
+                                      key: const ValueKey<String>(
+                                        'profile-header-bug-report-btn',
+                                      ),
+                                      pressedScale: 0.92,
+                                      onTap: () => showBugReportSheet(
+                                        context,
+                                        student: widget.student,
+                                        prefs: activePrefs,
+                                      ),
+                                      child: Container(
+                                        width: 40,
+                                        height: 40,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: isDark
+                                              ? Colors.white
+                                                  .withValues(alpha: 0.08)
+                                              : Colors.black
+                                                  .withValues(alpha: 0.06),
+                                          border: Border.all(
+                                            color: isDark
+                                                ? Colors.white
+                                                    .withValues(alpha: 0.14)
+                                                : Colors.black
+                                                    .withValues(alpha: 0.08),
+                                            width: 0.9,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          Icons.bug_report_outlined,
+                                          size: 20,
+                                          color: OledTheme.semanticForeground(
+                                            const Color(0xFFF59E0B),
+                                            theme.brightness,
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                    child: Icon(
-                                      Icons.bug_report_outlined,
-                                      size: 20,
-                                      color: OledTheme.semanticForeground(
-                                        const Color(0xFFF59E0B),
-                                        theme.brightness,
+                                  ),
+                                  if (seasonalPeriod != null) ...[
+                                    const SizedBox(width: 8),
+                                    TactileBounce(
+                                      key: const ValueKey<String>(
+                                        'profile-header-seasonal-wrapped-btn',
+                                      ),
+                                      pressedScale: 0.95,
+                                      onTap: () =>
+                                          _launchWrappedPeriod(
+                                        seasonalPeriod,
+                                        activePrefs,
+                                        now,
+                                      ),
+                                      child: Container(
+                                        height: 36,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: scheme.primary.withValues(
+                                            alpha: isDark ? 0.20 : 0.14,
+                                          ),
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          border: Border.all(
+                                            color: scheme.primary
+                                                .withValues(alpha: 0.45),
+                                            width: 1.0,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          uwuLabel(
+                                            seasonalPeriod ==
+                                                    TintaWrappedPeriod.semester
+                                                ? 'Félévi Wrapped'
+                                                : 'Év végi Wrapped',
+                                            enabled: activePrefs.uwuModeEnabled,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.labelMedium
+                                              ?.copyWith(
+                                            color: isDark
+                                                ? Colors.white
+                                                : scheme.primary,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 12.5,
+                                            letterSpacing: -0.1,
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ),
+                                  ],
+                                ],
                               ),
                             ),
-                            if (secondaryAvatarWidget != null)
-                              Positioned(
-                                top: 0,
-                                right: 0,
-                                child: Transform.translate(
-                                  offset: secondaryOffset,
-                                  child: Transform.scale(
-                                    scale: secondaryScale,
-                                    child: secondaryAvatarWidget,
+                            Positioned(
+                              top: 0,
+                              right: 0,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Tooltip(
+                                    message: uwuLabel(
+                                      'Havi Összefoglaló',
+                                      enabled: activePrefs.uwuModeEnabled,
+                                    ),
+                                    child: TactileBounce(
+                                      key: const ValueKey<String>(
+                                        'profile-header-monthly-play-btn',
+                                      ),
+                                      pressedScale: 0.92,
+                                      onTap: () => _launchWrappedPeriod(
+                                        TintaWrappedPeriod.monthly,
+                                        activePrefs,
+                                        now,
+                                      ),
+                                      child: Container(
+                                        width: 40,
+                                        height: 40,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: scheme.primary.withValues(
+                                            alpha: isDark ? 0.20 : 0.14,
+                                          ),
+                                          border: Border.all(
+                                            color: scheme.primary
+                                                .withValues(alpha: 0.45),
+                                            width: 1.0,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          Icons.play_arrow_rounded,
+                                          size: 21,
+                                          color: isDark
+                                              ? Colors.white
+                                              : scheme.primary,
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              )
-                            else if (activePrefs.modalCloseMode.showTopX)
-                              Positioned(
-                                top: 0,
-                                right: 0,
-                                child: PopupTopCloseButton(
-                                  onTap: () => Navigator.of(context).pop(),
-                                ),
+                                  if (secondaryAvatarWidget != null) ...[
+                                    const SizedBox(width: 8),
+                                    Transform.translate(
+                                      offset: secondaryOffset,
+                                      child: Transform.scale(
+                                        scale: secondaryScale,
+                                        child: secondaryAvatarWidget,
+                                      ),
+                                    ),
+                                  ] else if (activePrefs
+                                      .modalCloseMode.showTopX) ...[
+                                    const SizedBox(width: 8),
+                                    PopupTopCloseButton(
+                                      onTap: () => Navigator.of(context).pop(),
+                                    ),
+                                  ],
+                                ],
                               ),
+                            ),
                           ],
                         );
                       },
                     );
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
                 Center(
                   child: TactileBounce(
                     key: const ValueKey<String>('profile-name-tap'),
@@ -1264,18 +1491,10 @@ class _StreamlinedProfileModalSheetState
                     onTap: isDemo
                         ? null
                         : () => _openNicknameEditorPopup(activePrefs),
-                    child: Container(
+                    child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        color: isDemo
-                            ? Colors.transparent
-                            : scheme.onSurface.withValues(
-                                alpha: isDark ? 0.04 : 0.035,
-                              ),
+                        horizontal: 6,
+                        vertical: 2,
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1290,7 +1509,7 @@ class _StreamlinedProfileModalSheetState
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w900,
+                                fontWeight: FontWeight.w800,
                                 color: scheme.onSurface,
                               ),
                             ),
@@ -1300,7 +1519,7 @@ class _StreamlinedProfileModalSheetState
                             Icon(
                               Icons.edit_rounded,
                               size: 16,
-                              color: scheme.primary.withValues(alpha: 0.82),
+                              color: scheme.onSurface.withValues(alpha: 0.48),
                             ),
                           ],
                         ],
@@ -1310,150 +1529,73 @@ class _StreamlinedProfileModalSheetState
                 ),
                 if (widget.student?.instituteName.isNotEmpty == true) ...[
                   const SizedBox(height: 4),
-                  Text(
-                    uwuLabel(
-                      widget.student!.instituteName,
-                      enabled: activePrefs.uwuModeEnabled,
-                    ),
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: scheme.onSurface.withValues(alpha: 0.65),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                      uwuLabel(
+                        widget.student!.instituteName,
+                        enabled: activePrefs.uwuModeEnabled,
+                      ),
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        height: 1.28,
+                        color: scheme.onSurface.withValues(alpha: 0.65),
+                      ),
                     ),
                   ),
                 ],
-                const SizedBox(height: 10),
-                Center(
-                  child: GradeStreakHeaderPill(
-                    allGrades: widget.dashboardData?.allGrades ?? const <Grade>[],
-                    omissions: widget.dashboardData?.omissions ?? const <Omission>[],
-                    accountKey: currentKey,
-                    prefs: activePrefs,
-                  ),
-                ),
                 const SizedBox(height: 14),
-              if (isAndroidPlatform && _wearStatus.isConnected) ...[
-                Container(
-                  key: const ValueKey<String>('profile-wear-sync-card'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: menuTileBg,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: menuTileBorder, width: 1),
-                  ),
+                IntrinsicHeight(
+                  key: const ValueKey<String>('profile-unified-menu-group'),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _buildMenuIconBubble(
-                        context: context,
-                        icon: Icons.watch_rounded,
-                        tint: scheme.primary,
-                      ),
-                      const SizedBox(width: 12),
+                      if (widget.onOpenMessages != null) ...[
+                        Expanded(
+                          child: _buildMessagesTile(
+                            context: context,
+                            theme: theme,
+                            scheme: scheme,
+                            activePrefs: activePrefs,
+                            cardBg: groupedMenuBg,
+                            cardBorder: groupedMenuBorder,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              uwuLabel(
-                                _wearStatus.resolvedDeviceName ?? 'Wear OS óra',
-                                enabled: activePrefs.uwuModeEnabled,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: scheme.onSurface,
-                              ),
-                            ),
-                            Text(
-                              uwuLabel(
-                                _wearStatus.lastSyncedAt != null
-                                    ? 'Csatlakozva • ${DateFormat('HH:mm').format(_wearStatus.lastSyncedAt!)}'
-                                    : 'Wear OS csatlakozva',
-                                enabled: activePrefs.uwuModeEnabled,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurface.withValues(alpha: 0.65),
-                              ),
-                            ),
-                          ],
+                        child: _buildSchoolYearTile(
+                          context: context,
+                          theme: theme,
+                          scheme: scheme,
+                          activePrefs: activePrefs,
+                          cardBg: groupedMenuBg,
+                          cardBorder: groupedMenuBorder,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _buildProfileActionIconCard(
+                          cardKey: const ValueKey<String>(
+                            'profile-settings-tile',
+                          ),
+                          onTap: widget.onOpenFullSettings,
+                          cardBg: groupedMenuBg,
+                          cardBorder: groupedMenuBorder,
+                          icon: Icons.settings_rounded,
+                          iconTint: scheme.primary,
+                          label: uwu(
+                            'Beállítások',
+                            enabled: activePrefs.uwuModeEnabled,
+                          ),
+                          statusText: 'v$_appVersion',
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 10),
-              ],
-              _buildSchoolYearTile(
-                context: context,
-                theme: theme,
-                scheme: scheme,
-                activePrefs: activePrefs,
-                menuTileBg: menuTileBg,
-                menuTileBorder: menuTileBorder,
-              ),
-              const SizedBox(height: 10),
-              TactileBounce(
-                key: const ValueKey<String>('profile-settings-tile'),
-                pressedScale: 0.98,
-                onTap: widget.onOpenFullSettings,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: isDark ? 0.14 : 0.10),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: scheme.primary.withValues(alpha: 0.32),
-                      width: 1,
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      _buildMenuIconBubble(
-                        context: context,
-                        icon: Icons.settings_rounded,
-                        tint: scheme.primary,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              uwu('Alkalmazás beállítások'),
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: scheme.onSurface,
-                              ),
-                            ),
-                            Text(
-                              uwu('Témák, értesítések, MenetrendGO és fiók'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurface.withValues(alpha: 0.68),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        color: scheme.primary,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
               if (activePrefs.modalCloseMode.showBottomButton) ...[
                 const SizedBox(height: 14),
                 PopupBottomCloseButton(
@@ -1465,7 +1607,92 @@ class _StreamlinedProfileModalSheetState
           ),
         ),
       ),
-    ),
+    );
+  }
+
+  void _launchWrappedPeriod(
+    TintaWrappedPeriod period,
+    UserProfilePrefs activePrefs,
+    DateTime now,
+  ) {
+    HapticFeedback.mediumImpact();
+    if (widget.onOpenWrapped != null) {
+      widget.onOpenWrapped!(period);
+      return;
+    }
+    final acctKey = TokenStorageService.accountKeyForSession(widget.session);
+    final completedHwIds =
+        AppProvidersScope.maybeOf(context)?.settings.completedHomeworkIds ??
+            const <String>{};
+    if (period == TintaWrappedPeriod.monthly) {
+      unawaited(
+        TintaWrappedService.markMonthlyRecapViewed(
+          now: now,
+          accountKey: acctKey,
+        ),
+      );
+    }
+    final stats = TintaWrappedService.computeStats(
+      period: period,
+      data: widget.dashboardData,
+      prefs: activePrefs,
+      accountKey: acctKey,
+      nowOverride: now,
+      allowFallbackMockIfEmpty: activePrefs.demoModeEnabled ||
+          (period == TintaWrappedPeriod.monthly &&
+              activePrefs.devMonthlyRecapSimulated),
+      completedHomeworkIds: completedHwIds,
+    );
+    final nav = Navigator.of(context, rootNavigator: true);
+    nav.pop();
+    nav.push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => TintaWrappedScreen(
+          stats: stats,
+          prefs: activePrefs,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMessagesTile({
+    required BuildContext context,
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required UserProfilePrefs activePrefs,
+    required Color cardBg,
+    required Color cardBorder,
+  }) {
+    final unread = widget.unreadMessagesCount;
+    final uwuOn = activePrefs.uwuModeEnabled;
+    final hasUnread = unread > 0;
+    const unreadRed = Color(0xFFFF5252);
+    final unreadFg = OledTheme.semanticForeground(unreadRed, theme.brightness);
+    final statusText = hasUnread
+        ? uwuLabel(unread > 99 ? '99+ új' : '$unread új', enabled: uwuOn)
+        : uwuLabel('Beérkezett', enabled: uwuOn);
+
+    return _buildProfileActionIconCard(
+      cardKey: const ValueKey<String>('profile-messages-tile'),
+      onTap: () => widget.onOpenMessages?.call(),
+      cardBg: cardBg,
+      cardBorder: cardBorder,
+      icon: hasUnread
+          ? Icons.mark_email_unread_rounded
+          : Icons.mail_outline_rounded,
+      iconTint: scheme.primary,
+      label: uwu('Üzenetek', enabled: uwuOn),
+      statusText: statusText,
+      statusBadgeKey: hasUnread
+          ? const ValueKey<String>('profile-messages-unread-badge')
+          : null,
+      statusTextColor: hasUnread ? unreadFg : null,
+      statusBgColor:
+          hasUnread ? unreadRed.withValues(alpha: 0.16) : null,
+      statusBorderColor:
+          hasUnread ? unreadRed.withValues(alpha: 0.30) : null,
+      showUnreadDot: hasUnread,
     );
   }
 
@@ -1474,12 +1701,11 @@ class _StreamlinedProfileModalSheetState
     required ThemeData theme,
     required ColorScheme scheme,
     required UserProfilePrefs activePrefs,
-    required Color menuTileBg,
-    required Color menuTileBorder,
+    required Color cardBg,
+    required Color cardBorder,
   }) {
     final now = DateTime.now();
     final schedule = _schoolYearSchedule;
-    final activeEv = schedule?.activeEventOn(now);
     final countdownTarget = schedule != null
         ? SchoolYearScheduleService.instance.resolveCountdownEvent(
             schedule,
@@ -1487,30 +1713,30 @@ class _StreamlinedProfileModalSheetState
             pinnedEventId: _pinnedCountdownEventId,
           )
         : null;
-    final targetEv = activeEv ?? countdownTarget ?? schedule?.nextUpcomingEvent(now);
-    String subtitle = 'Szünetek, ünnepek és tanév naptár';
+    final targetEv = countdownTarget ??
+        schedule?.activeEventOn(now) ??
+        schedule?.nextUpcomingEvent(now);
+    String statusText = 'Naptár';
     if (targetEv != null) {
       if (targetEv.isOngoingOn(now)) {
-        subtitle = '${targetEv.title} • még ${targetEv.daysRemaining(now)} nap';
+        statusText = '${targetEv.daysRemaining(now)} nap';
       } else {
         final days = targetEv.daysUntil(now);
-        subtitle = days == 0
-            ? '${targetEv.title} • Ma'
-            : '${targetEv.title} • $days nap múlva';
+        statusText = days == 0 ? 'Ma' : '$days nap';
       }
     }
+    const emerald = Color(0xFF10B981);
+    final emeraldFg = OledTheme.semanticForeground(emerald, theme.brightness);
 
-    return TactileBounce(
-      key: const ValueKey<String>('profile-school-year-tile'),
-      pressedScale: 0.98,
+    return _buildProfileActionIconCard(
+      cardKey: const ValueKey<String>('profile-school-year-tile'),
       onTap: () {
-        HapticFeedback.lightImpact();
         Navigator.of(context)
             .push(
               SmoothSharedAxisRoute(
                 page: SchoolYearScheduleScreen(
                   student: widget.student,
-                  instituteCode: widget.session.instituteCode,
+                  instituteCode: _effectiveInstituteCode,
                   prefs: activePrefs,
                 ),
               ),
@@ -1521,53 +1747,19 @@ class _StreamlinedProfileModalSheetState
           }
         });
       },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: menuTileBg,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: menuTileBorder, width: 1),
-        ),
-        child: Row(
-          children: [
-            _buildMenuIconBubble(
-              context: context,
-              icon: Icons.calendar_today_rounded,
-              tint: OledTheme.semanticForeground(
-                const Color(0xFF10B981),
-                theme.brightness,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    uwu('Tanév rendje', enabled: activePrefs.uwuModeEnabled),
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                  Text(
-                    uwuLabel(subtitle, enabled: activePrefs.uwuModeEnabled),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: scheme.onSurface.withValues(alpha: 0.65),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(
-              Icons.chevron_right_rounded,
-              color: scheme.onSurface.withValues(alpha: 0.55),
-            ),
-          ],
-        ),
-      ),
+      cardBg: cardBg,
+      cardBorder: cardBorder,
+      icon: Icons.calendar_today_rounded,
+      iconTint: emeraldFg,
+      label: uwu('Tanév rendje', enabled: activePrefs.uwuModeEnabled),
+      statusText: uwuLabel(statusText, enabled: activePrefs.uwuModeEnabled),
+      statusTextColor: targetEv != null ? emeraldFg : null,
+      statusBgColor: targetEv != null
+          ? emeraldFg.withValues(alpha: 0.14)
+          : null,
+      statusBorderColor: targetEv != null
+          ? emeraldFg.withValues(alpha: 0.26)
+          : null,
     );
   }
 }
@@ -1685,7 +1877,7 @@ class _DeferredCameraBadgeState extends State<_DeferredCameraBadge>
         return Opacity(
           opacity: Curves.easeOutCubic.transform(t),
           child: Transform.scale(
-            scale: Curves.easeOutBack.transform(t),
+            scale: kSubtleBoomerangCurve.transform(t),
             child: child,
           ),
         );

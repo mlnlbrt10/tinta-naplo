@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import '../services/token_storage_service.dart';
+import 'tinta_liquid_glass.dart';
 
 /// Mutable wave slot stored in a fixed-size ring buffer so interactive fluid
 /// ripples never allocate during pointer input or 120Hz painting.
@@ -1036,6 +1037,9 @@ class _AnimatedBackdropLayerState extends State<AnimatedBackdropLayer>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    TintaLiquidGlassManager.backgroundEffectsPaused.addListener(
+      _onGlobalEffectsPauseChanged,
+    );
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 60),
@@ -1045,6 +1049,11 @@ class _AnimatedBackdropLayerState extends State<AnimatedBackdropLayer>
     if (widget.preset == AnimatedBackdropPreset.gyroLiquidHorizon) {
       BackdropMotionCoordinator.attachGyroLayer();
     }
+    _syncMotionAndSensors();
+  }
+
+  void _onGlobalEffectsPauseChanged() {
+    if (!mounted) return;
     _syncMotionAndSensors();
   }
 
@@ -1089,7 +1098,8 @@ class _AnimatedBackdropLayerState extends State<AnimatedBackdropLayer>
   bool get _shouldRun =>
       widget.preset != AnimatedBackdropPreset.off &&
       _isForeground &&
-      _tickerEnabled;
+      _tickerEnabled &&
+      !TintaLiquidGlassManager.isBackgroundEffectsPaused;
 
   void _syncMotionAndSensors() {
     if (_shouldRun) {
@@ -1214,6 +1224,9 @@ class _AnimatedBackdropLayerState extends State<AnimatedBackdropLayer>
 
   @override
   void dispose() {
+    TintaLiquidGlassManager.backgroundEffectsPaused.removeListener(
+      _onGlobalEffectsPauseChanged,
+    );
     WidgetsBinding.instance.removeObserver(this);
     _stopSensor();
     _controller.dispose();

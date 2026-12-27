@@ -640,6 +640,30 @@ class DemoDataService {
     ];
   }
 
+  /// Realistic per-subject class averages matching demo subjects.
+  Map<String, double> buildDemoClassAverages() {
+    const offsets = <double>[
+      3.84,
+      3.92,
+      4.18,
+      3.67,
+      4.25,
+      4.05,
+      3.78,
+      4.31,
+      3.95,
+      4.12,
+    ];
+    final map = <String, double>{};
+    for (int i = 0; i < _subjects.length; i++) {
+      final s = _subjects[i];
+      final val = offsets[i % offsets.length];
+      map[s.uid] = val;
+      map['name:${s.name.toLowerCase()}'] = val;
+    }
+    return map;
+  }
+
   DashboardData buildDashboardData({DateTime? nowOverride}) {
     final now = nowOverride ?? DateTime.now();
     final allGrades = buildDemoGrades(nowOverride: now);
@@ -652,6 +676,7 @@ class DemoDataService {
       tests: buildDemoTests(nowOverride: now),
       omissions: buildDemoOmissions(nowOverride: now),
       messages: buildDemoMessages(nowOverride: now),
+      classAveragesBySubject: buildDemoClassAverages(),
       activeSession: buildDemoSession(nowOverride: now),
     );
   }

@@ -70,6 +70,9 @@ enum BugTicketStatus {
     if (raw == null || raw.trim().isEmpty) return BugTicketStatus.submitted;
     final norm = _normalizeToken(raw);
     switch (norm) {
+      case 'open':
+      case 'nyitott':
+        return BugTicketStatus.submitted;
       case 'in_progress':
       case 'inprogress':
       case 'folyamatban':
@@ -80,8 +83,10 @@ enum BugTicketStatus {
         return BugTicketStatus.inProgress;
       case 'done':
       case 'resolved':
+      case 'megoldva':
       case 'kesz':
       case 'closed':
+      case 'lezarva':
       case 'fixed':
       case 'completed':
         return BugTicketStatus.done;
@@ -93,7 +98,6 @@ enum BugTicketStatus {
         return BugTicketStatus.deleted;
       case 'submitted':
       case 'bekuldve':
-      case 'open':
       case 'new':
       case 'pending':
       default:
@@ -204,6 +208,8 @@ class BugTicket {
   final String category;
   final String description;
   final BugTicketStatus status;
+  final String? rawStatus;
+  final String? priority;
   final DateTime createdAt;
   final DateTime updatedAt;
   final List<BugTicketAttachment> attachments;
@@ -217,6 +223,8 @@ class BugTicket {
     required this.category,
     required this.description,
     required this.status,
+    this.rawStatus,
+    this.priority,
     required this.createdAt,
     required this.updatedAt,
     this.attachments = const <BugTicketAttachment>[],
@@ -227,6 +235,37 @@ class BugTicket {
 
   bool get hasAttachments => attachments.isNotEmpty;
   bool get hasAdminReply => adminReply != null && adminReply!.trim().isNotEmpty;
+
+  /// Human-readable Hungarian status label distinguishing live backend ticket
+  /// states (`open` -> `Nyitott`, `in_progress` -> `Folyamatban`,
+  /// `resolved` -> `Megoldva`, `closed` -> `Lezárva`) while staying compatible
+  /// with cached [BugTicketStatus] values.
+  String get displayStatusLabel {
+    final norm = BugTicketStatus._normalizeToken(rawStatus ?? '');
+    switch (norm) {
+      case 'open':
+      case 'nyitott':
+        return 'Nyitott';
+      case 'in_progress':
+      case 'inprogress':
+      case 'folyamatban':
+      case 'working':
+      case 'investigating':
+      case 'processing':
+      case 'assigned':
+        return 'Folyamatban';
+      case 'resolved':
+      case 'megoldva':
+      case 'fixed':
+      case 'completed':
+        return 'Megoldva';
+      case 'closed':
+      case 'lezarva':
+        return 'Lezárva';
+      default:
+        return status.label;
+    }
+  }
 
   static String deriveTitle({
     String? explicitTitle,
@@ -254,6 +293,8 @@ class BugTicket {
     String? category,
     String? description,
     BugTicketStatus? status,
+    String? rawStatus,
+    String? priority,
     DateTime? createdAt,
     DateTime? updatedAt,
     List<BugTicketAttachment>? attachments,
@@ -268,6 +309,8 @@ class BugTicket {
       category: category ?? this.category,
       description: description ?? this.description,
       status: status ?? this.status,
+      rawStatus: rawStatus ?? this.rawStatus,
+      priority: priority ?? this.priority,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       attachments: attachments ?? this.attachments,
@@ -283,6 +326,10 @@ class BugTicket {
         'category': category,
         'description': description,
         'status': status.apiValue,
+        if (rawStatus != null && rawStatus!.trim().isNotEmpty)
+          'rawStatus': rawStatus!.trim(),
+        if (priority != null && priority!.trim().isNotEmpty)
+          'priority': priority!.trim(),
         'createdAt': createdAt.toUtc().toIso8601String(),
         'updatedAt': updatedAt.toUtc().toIso8601String(),
         'attachments': attachments.map((a) => a.toJson()).toList(),
@@ -321,9 +368,13 @@ class BugTicket {
         .toString()
         .trim();
     final explicitTitle = (json['title'] ?? json['subject'] ?? json['summary'])?.toString();
+    final rawStatusToken = (json['rawStatus'] ?? json['status'] ?? json['state'])
+        ?.toString()
+        .trim();
     final status = BugTicketStatus.parse(
       (json['status'] ?? json['state'])?.toString(),
     );
+    final rawPriority = json['priority']?.toString().trim();
     final createdAt = _parseDate(
       json['createdAt'] ?? json['created_at'] ?? json['submitted_at'],
       now,
@@ -341,7 +392,8 @@ class BugTicket {
       }
     }
 
-    final rawReply = (json['adminReply'] ??
+    final rawReply = (json['note'] ??
+            json['adminReply'] ??
             json['admin_reply'] ??
             json['developer_reply'] ??
             json['developerReply'] ??
@@ -376,6 +428,12 @@ class BugTicket {
       category: category.isNotEmpty ? category : 'Hiba / Bug',
       description: description,
       status: status,
+      rawStatus: (rawStatusToken != null && rawStatusToken.isNotEmpty)
+          ? rawStatusToken
+          : null,
+      priority: (rawPriority != null && rawPriority.isNotEmpty)
+          ? rawPriority
+          : null,
       createdAt: createdAt,
       updatedAt: updatedAt,
       attachments: attachments,
@@ -419,6 +477,10 @@ class BugTicket {
             <String, dynamic>{
               'category': category,
               'description': description,
+              if (!ticketMap.containsKey('status') &&
+                  !ticketMap.containsKey('state') &&
+                  ticketMap['ok'] == true)
+                'status': 'open',
               ...ticketMap,
             },
             syncedFromServer: true,
@@ -506,6 +568,7 @@ class TicketDeleteResult {
 class TicketService {
   static const String baseUrl = 'https://ticket.tintanaplo.hu';
   static const String ticketsEndpoint = '$baseUrl/api/tickets';
+  static const String statusEndpoint = '$baseUrl/api/tickets/status';
 
   /// Ordered fallback routes attempted if the primary `/api/tickets` route
   /// returns HTTP 404/405.
@@ -646,13 +709,11 @@ class TicketService {
     return updated;
   }
 
-  /// Queries `GET /api/tickets` (with resilient fallback to trailing-slash /
-  /// `/tickets` routes if the server returns 404/405) filtered by
-  /// `reporter_token` and stored `ids`, merging live statuses with the local
-  /// cache and falling back gracefully when offline or when live listing is
-  /// not exposed by the server.
+  /// Queries `GET /api/tickets/status?ids=<comma_separated_ids>` first for
+  /// stored ticket IDs (8s timeout), updating `status`, `priority`, and `note`,
+  /// with fallback to collection/per-ID endpoints and graceful offline caching.
   Future<TicketSyncResult> fetchMyTickets({
-    Duration timeout = const Duration(seconds: 15),
+    Duration timeout = const Duration(seconds: 8),
   }) async {
     final reporterToken = await getReporterToken();
     final cached = await loadCachedTickets();
@@ -672,6 +733,37 @@ class TicketService {
     final ownClient = _injectedClient == null;
     final client = _injectedClient ?? http.Client();
     try {
+      // 1. Primary live status sync via GET /api/tickets/status?ids=...
+      if (remoteIds.isNotEmpty) {
+        final statusUri = Uri.parse(statusEndpoint).replace(
+          queryParameters: <String, String>{'ids': remoteIds.join(',')},
+        );
+        final statusResp = await _getWithSafeRedirects(
+          client: client,
+          uri: statusUri,
+          headers: headers,
+          timeout: timeout,
+        );
+        if (statusResp.statusCode >= 200 && statusResp.statusCode < 300) {
+          final decodedBody = decodeResponseBytes(statusResp.bodyBytes);
+          if (!_looksLikeHtml(decodedBody)) {
+            final statusMerged = _mergeStatusEndpointResponse(
+              decodedBody,
+              cached,
+              remoteIds,
+            );
+            if (statusMerged != null) {
+              await _persistTickets(statusMerged);
+              return TicketSyncResult(
+                tickets: statusMerged,
+                fromServer: true,
+                serverOnline: true,
+              );
+            }
+          }
+        }
+      }
+
       http.Response? lastResponse;
       var allNotFoundOrNotAllowed = true;
 
@@ -1062,5 +1154,94 @@ class TicketService {
 
     merged.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return merged;
+  }
+
+  /// Parses `GET /api/tickets/status?ids=...` (`{ "tickets": { "<id>": { status, priority, note } } }`)
+  /// and overlays live server status & developer notes onto cached local tickets.
+  List<BugTicket>? _mergeStatusEndpointResponse(
+    String body,
+    List<BugTicket> localTickets,
+    List<String> requestedIds,
+  ) {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is! Map) return null;
+      final ticketsPayload = decoded['tickets'];
+      if (ticketsPayload is! Map) return null;
+
+      final localById = <String, BugTicket>{
+        for (final t in localTickets) t.id: t,
+      };
+      final seen = <String>{};
+      final merged = <BugTicket>[];
+
+      for (final local in localTickets) {
+        seen.add(local.id);
+        final rawEntry = ticketsPayload[local.id];
+        if (rawEntry is Map) {
+          final entry = Map<String, dynamic>.from(rawEntry);
+          final rawStatus = (entry['status'] ?? entry['state'])?.toString().trim();
+          final parsedStatus = rawStatus != null && rawStatus.isNotEmpty
+              ? BugTicketStatus.parse(rawStatus)
+              : local.status;
+          final rawPriority = entry['priority']?.toString().trim();
+          final rawNote = (entry['note'] ??
+                  entry['adminReply'] ??
+                  entry['admin_reply'] ??
+                  entry['developer_reply'])
+              ?.toString()
+              .trim();
+          final updatedAt = entry.containsKey('updatedAt') ||
+                  entry.containsKey('updated_at')
+              ? BugTicket._parseDate(
+                  entry['updatedAt'] ?? entry['updated_at'],
+                  DateTime.now(),
+                )
+              : (parsedStatus != local.status ||
+                      (rawNote != null && rawNote != local.adminReply)
+                  ? DateTime.now()
+                  : local.updatedAt);
+
+          merged.add(
+            local.copyWith(
+              status: parsedStatus,
+              rawStatus:
+                  rawStatus != null && rawStatus.isNotEmpty ? rawStatus : null,
+              priority: rawPriority != null && rawPriority.isNotEmpty
+                  ? rawPriority
+                  : null,
+              adminReply: rawNote != null && rawNote.isNotEmpty
+                  ? rawNote
+                  : local.adminReply,
+              updatedAt: updatedAt,
+              syncedFromServer: true,
+            ),
+          );
+        } else {
+          merged.add(local);
+        }
+      }
+
+      for (final id in requestedIds) {
+        if (seen.contains(id) || localById.containsKey(id)) continue;
+        final rawEntry = ticketsPayload[id];
+        if (rawEntry is Map) {
+          final entry = Map<String, dynamic>.from(rawEntry);
+          merged.add(
+            BugTicket.fromJson(
+              <String, dynamic>{'id': id, ...entry},
+              syncedFromServer: true,
+            ),
+          );
+        }
+      }
+
+      merged.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return merged;
+    } catch (_) {
+      return null;
+    }
   }
 }

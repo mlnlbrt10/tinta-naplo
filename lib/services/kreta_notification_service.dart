@@ -1100,17 +1100,20 @@ class NotificationDeepLinkPayload {
   final String type; // grade | exam | homework | message | timetable
   final String id;
   final String date;
+  final Map<String, dynamic> extra;
 
   const NotificationDeepLinkPayload({
     required this.type,
     this.id = '',
     this.date = '',
+    this.extra = const <String, dynamic>{},
   });
 
-  String toJsonString() => jsonEncode(<String, String>{
+  String toJsonString() => jsonEncode(<String, dynamic>{
         'type': type,
         if (id.isNotEmpty) 'id': id,
         if (date.isNotEmpty) 'date': date,
+        if (extra.isNotEmpty) 'extra': extra,
       });
 
   static NotificationDeepLinkPayload? tryParse(String? raw) {
@@ -1120,10 +1123,15 @@ class NotificationDeepLinkPayload {
       if (decoded is! Map) return null;
       final type = (decoded['type'] ?? '').toString().trim().toLowerCase();
       if (type.isEmpty) return null;
+      final rawExtra = decoded['extra'];
+      final parsedExtra = rawExtra is Map
+          ? Map<String, dynamic>.from(rawExtra)
+          : const <String, dynamic>{};
       return NotificationDeepLinkPayload(
         type: type,
         id: (decoded['id'] ?? '').toString().trim(),
         date: (decoded['date'] ?? '').toString().trim(),
+        extra: parsedExtra,
       );
     } catch (_) {
       return null;
@@ -1306,6 +1314,23 @@ class KretaNotificationService {
     return 8200 + (hash % 100000);
   }
 
+  /// Fires when iOS `BGAppRefreshTask` wakes the app to check for new KRÉTA items.
+  final ValueNotifier<int> backgroundFetchRequested = ValueNotifier<int>(0);
+
+  /// Builds spoiler-free notification copy when "Meglepetés jegyek" is active.
+  /// Never exposes the numeric grade value (`1`–`5`) or textual evaluation.
+  static ({String title, String body}) buildSurpriseGradeNotificationCopy({
+    String? subjectName,
+  }) {
+    final cleanSubj = sanitizeKretaString(subjectName);
+    return (
+      title: 'Új jegy érkezett! 🎁',
+      body: cleanSubj.isNotEmpty
+          ? '$cleanSubj • Koppints a meglepetés felfedéséhez!'
+          : 'Koppints a meglepetés jegy felfedéséhez!',
+    );
+  }
+
   void initializeDeepLinkListener() {
     if (_deepLinkListenerAttached || (!isAndroidPlatform && !isIOSPlatform)) {
       return;
@@ -1319,6 +1344,8 @@ class KretaNotificationService {
         if (payload != null) {
           deepLinkNotifier.value = payload;
         }
+      } else if (call.method == 'onBackgroundFetchRequested') {
+        backgroundFetchRequested.value++;
       }
     });
   }
@@ -1581,7 +1608,7 @@ class KretaNotificationService {
   Future<void> syncBackgroundSchedule({
     KretaNotificationConfig? configOverride,
   }) async {
-    if (!isAndroidPlatform) return;
+    if (!isAndroidPlatform && !isIOSPlatform) return;
     final config = configOverride ?? await loadConfig();
     try {
       await _channel.invokeMethod<bool>(
@@ -1592,7 +1619,7 @@ class KretaNotificationService {
         },
       );
     } on MissingPluginException {
-      // Safe no-op in tests / non-Android hosts.
+      // Safe no-op in tests / non-mobile hosts.
     } catch (_) {}
   }
 
@@ -1707,6 +1734,7 @@ class KretaNotificationService {
     KretaNotificationConfig? configOverride,
     int? gradeValue,
     String? subjectOverride,
+    bool? surpriseGradesOverride,
   }) async {
     final config = configOverride ?? await loadConfig();
     final catCfg = config.forCategory(category);
@@ -1718,26 +1746,45 @@ class KretaNotificationService {
     if (subjectOverride != null && subjectOverride.trim().isNotEmpty) {
       values['{subject}'] = subjectOverride.trim();
     }
-    final rendered = renderSmartNotification(
-      category: category,
-      titleTemplate: catCfg.titleTemplateForGrade(effectiveGrade),
-      bodyTemplate: catCfg.bodyTemplateForGrade(effectiveGrade),
-      values: values,
-      subjectName: values['{subject}'],
-      gradeValue: effectiveGrade,
-    );
-    var resolvedTitle =
-        rendered.title.isEmpty ? category.label : rendered.title;
-    var body = rendered.body;
-    if (MommyHelper.isEnabled) {
-      final mommy = MommyHelper.transformNotification(
-        title: resolvedTitle,
-        body: body,
-        categoryId: category.keyName,
+    var surpriseOn = surpriseGradesOverride ?? false;
+    if (surpriseGradesOverride == null &&
+        category == KretaNotificationCategory.newGrade) {
+      try {
+        final savedPrefs = await const TokenStorageService().loadProfilePrefs();
+        surpriseOn = savedPrefs.surpriseGradesEnabled;
+      } catch (_) {}
+    }
+
+    String resolvedTitle;
+    String body;
+    if (category == KretaNotificationCategory.newGrade && surpriseOn) {
+      final copy = buildSurpriseGradeNotificationCopy(
+        subjectName: values['{subject}'],
+      );
+      resolvedTitle = copy.title;
+      body = copy.body;
+    } else {
+      final rendered = renderSmartNotification(
+        category: category,
+        titleTemplate: catCfg.titleTemplateForGrade(effectiveGrade),
+        bodyTemplate: catCfg.bodyTemplateForGrade(effectiveGrade),
+        values: values,
+        subjectName: values['{subject}'],
         gradeValue: effectiveGrade,
       );
-      resolvedTitle = mommy.title;
-      body = mommy.body;
+      resolvedTitle =
+          rendered.title.isEmpty ? category.label : rendered.title;
+      body = rendered.body;
+      if (MommyHelper.isEnabled) {
+        final mommy = MommyHelper.transformNotification(
+          title: resolvedTitle,
+          body: body,
+          categoryId: category.keyName,
+          gradeValue: effectiveGrade,
+        );
+        resolvedTitle = mommy.title;
+        body = mommy.body;
+      }
     }
     final payloadType = switch (category) {
       KretaNotificationCategory.newGrade => 'grade',
@@ -1746,9 +1793,25 @@ class KretaNotificationService {
       KretaNotificationCategory.newMessage => 'message',
       _ => 'timetable',
     };
+    final now = DateTime.now();
     final payload = NotificationDeepLinkPayload(
       type: payloadType,
-      date: _lessonLocalDateYmd(DateTime.now()),
+      id: category == KretaNotificationCategory.newGrade
+          ? 'sim_grade_${now.millisecondsSinceEpoch}'
+          : '',
+      date: _lessonLocalDateYmd(now),
+      extra: category == KretaNotificationCategory.newGrade
+          ? <String, dynamic>{
+              'subject': values['{subject}'] ?? 'Matematika',
+              'numericValue': effectiveGrade ?? 5,
+              'strValue': '${effectiveGrade ?? 5}',
+              'topic': values['{topic}'] ?? 'Szimulált teszt dolgozat',
+              'weight': 100,
+              'teacher': values['{teacher}'] ?? 'Tinta Napló',
+              'recordedAt': now.toIso8601String(),
+              'isSurprise': surpriseOn,
+            }
+          : const <String, dynamic>{},
     );
     final id = 8100 + category.index;
     await requestNotificationPermissions();
@@ -2027,34 +2090,56 @@ class KretaNotificationService {
             '{substitute_teacher}': '',
             '{lesson_number}': '',
           };
-          final rendered = renderSmartNotification(
-            category: KretaNotificationCategory.newGrade,
-            titleTemplate: gradeCfg.titleTemplateForGrade(g.numericValue),
-            bodyTemplate: gradeCfg.bodyTemplateForGrade(g.numericValue),
-            values: values,
-            subjectName: subject,
-            gradeValue: g.numericValue,
-          );
-          var title =
-              rendered.title.isEmpty ? 'Új jegy: $subject' : rendered.title;
-          var body = rendered.body;
-          if (mommyEnabled) {
-            final m = MommyHelper.transformNotification(
-              title: title,
-              body: body,
-              categoryId: 'newGrade',
-              gradeValue: g.numericValue,
-              subject: subject,
-              tierOverride: mommyTier,
+          final surpriseEnabled = profilePrefs?.surpriseGradesEnabled == true;
+          String title;
+          String body;
+          if (surpriseEnabled) {
+            final copy = buildSurpriseGradeNotificationCopy(
+              subjectName: subject,
             );
-            title = m.title;
-            body = m.body;
+            title = copy.title;
+            body = copy.body;
+          } else {
+            final rendered = renderSmartNotification(
+              category: KretaNotificationCategory.newGrade,
+              titleTemplate: gradeCfg.titleTemplateForGrade(g.numericValue),
+              bodyTemplate: gradeCfg.bodyTemplateForGrade(g.numericValue),
+              values: values,
+              subjectName: subject,
+              gradeValue: g.numericValue,
+            );
+            title =
+                rendered.title.isEmpty ? 'Új jegy: $subject' : rendered.title;
+            body = rendered.body;
+            if (mommyEnabled) {
+              final m = MommyHelper.transformNotification(
+                title: title,
+                body: body,
+                categoryId: 'newGrade',
+                gradeValue: g.numericValue,
+                subject: subject,
+                tierOverride: mommyTier,
+              );
+              title = m.title;
+              body = m.body;
+            }
           }
           await markNotified(sp, accountKey, 'grade', key);
           final payload = NotificationDeepLinkPayload(
             type: 'grade',
             id: key,
             date: _lessonLocalDateYmd(g.recordedAt),
+            extra: <String, dynamic>{
+              'subject': subject,
+              'subjectUid': g.subject.uid,
+              if (g.numericValue != null) 'numericValue': g.numericValue,
+              'strValue': gradeText,
+              if (topic.isNotEmpty) 'topic': topic,
+              'weight': g.weightPercentage ?? 100,
+              if (teacher.isNotEmpty) 'teacher': teacher,
+              'recordedAt': g.recordedAt.toIso8601String(),
+              'isSurprise': surpriseEnabled,
+            },
           );
           final item = TriggeredKretaNotification(
             notificationId: stableNotificationId('grade', key),

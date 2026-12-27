@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent, ScrollDirection;
@@ -9,9 +10,11 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import '../providers/app_providers.dart';
 import 'more_screen.dart' show AbsenceWeeklyFrequencyCache;
+import '../services/commute_plan_service.dart';
 import '../services/demo_data_service.dart';
 import '../services/home_widget_sync_service.dart';
 import '../services/kreta_client.dart';
+import '../services/school_year_schedule_service.dart';
 import '../services/token_storage_service.dart';
 import '../theme/minimalist_tokens.dart';
 import '../theme/oled_theme.dart';
@@ -19,6 +22,7 @@ import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
+import '../widgets/commute_plan_widgets.dart';
 import '../widgets/frosted_inspection_modal.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/native_ios_glass.dart';
@@ -229,18 +233,34 @@ class _TimetableScreenState extends State<TimetableScreen>
   ];
 
   Timer? _minuteTicker;
+  SchoolYearSchedule? _schoolYearSchedule;
   late DateTime _anchorMonday;
   late int _currentPage;
   late final ValueNotifier<int> _currentPageNotifier;
   final ValueNotifier<bool> _isAnimatingPageNotifier =
       ValueNotifier<bool>(false);
+  final ValueNotifier<double> _topScrimOpacityNotifier =
+      ValueNotifier<double>(0.0);
+  final Map<int, double> _dayScrollOffsets = <int, double>{};
   late PageController _pageController;
   bool _isAnimatingPage = false;
   int? _programmaticTargetPage;
   int _programmaticAnimToken = 0;
   bool _isWeeklyMode = false;
   bool _showFilterPanel = false;
+  bool _horizontalSwipeActive = false;
+  String? _selectedLessonUid;
   AppLifecycleState? _lifecycleState;
+
+  void _setHorizontalSwipeActive(bool active) {
+    if (_horizontalSwipeActive == active) return;
+    _horizontalSwipeActive = active;
+    if (active) {
+      TintaLiquidGlassManager.beginHorizontalSwipe();
+    } else {
+      TintaLiquidGlassManager.endHorizontalSwipe();
+    }
+  }
   final _TimetableGestureAxisLock _gestureAxisLock =
       _TimetableGestureAxisLock();
   late final _TimetableAngleLockedPagePhysics _angleLockedPagePhysics =
@@ -493,16 +513,38 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   DateTime _now() => widget.clock?.call() ?? DateTime.now();
 
+  void _updateDayScrollOffset(int pageIdx, double pixels) {
+    final clamped = pixels <= 0.0 ? 0.0 : pixels;
+    _dayScrollOffsets[pageIdx] = clamped;
+    if (pageIdx == _currentPageNotifier.value) {
+      _syncTopScrimOpacityForDay(pageIdx);
+    }
+  }
+
+  void _syncTopScrimOpacityForDay(int pageIdx) {
+    final px = _dayScrollOffsets[pageIdx] ?? 0.0;
+    final next = px <= 0.0 ? 0.0 : (px / 28.0).clamp(0.0, 1.0);
+    final prev = _topScrimOpacityNotifier.value;
+    final snapped = (next <= 0.001 && prev > 0.0) ||
+        (next >= 0.999 && prev < 1.0);
+    if (snapped || (prev - next).abs() > 0.025) {
+      _topScrimOpacityNotifier.value =
+          next <= 0.001 ? 0.0 : (next >= 0.999 ? 1.0 : next);
+    }
+  }
+
   void _syncCurrentPage(int nextPage, {bool deferNotify = false}) {
     _currentPage = nextPage;
     if (deferNotify) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _currentPageNotifier.value != _currentPage) {
           _currentPageNotifier.value = _currentPage;
+          _syncTopScrimOpacityForDay(_currentPage);
         }
       });
     } else if (_currentPageNotifier.value != nextPage) {
       _currentPageNotifier.value = nextPage;
+      _syncTopScrimOpacityForDay(nextPage);
     }
     if (_isWeeklyMode && !deferNotify && mounted) {
       setState(() {});
@@ -520,6 +562,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     _minuteTicker?.cancel();
     _minuteTicker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || !widget.isActiveTab) return;
+      if (!TintaLiquidGlassManager.isAppForeground) return;
       if (_lifecycleState != null &&
           _lifecycleState != AppLifecycleState.resumed) {
         return;
@@ -531,12 +574,44 @@ class _TimetableScreenState extends State<TimetableScreen>
     });
   }
 
+  void _onAppForegroundChanged() {
+    if (!mounted) return;
+    if (!TintaLiquidGlassManager.isAppForeground) {
+      _minuteTicker?.cancel();
+      _minuteTicker = null;
+      return;
+    }
+    if (_minuteTicker == null || !(_minuteTicker?.isActive ?? false)) {
+      _startMinuteTicker();
+    }
+    final current = _now();
+    if (_isSameDay(_currentDate, current)) {
+      _clockNotifier.value = current;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _lifecycleState = WidgetsBinding.instance.lifecycleState;
     WidgetsBinding.instance.addObserver(this);
+    TintaLiquidGlassManager.appForeground.addListener(_onAppForegroundChanged);
     final now = _now();
+    _schoolYearSchedule = SchoolYearScheduleService.buildNationalHungarianSchedule(
+      SchoolYearScheduleService.resolveSchoolYearStart(now),
+    );
+    unawaited(() async {
+      try {
+        final loaded = await SchoolYearScheduleService.instance
+            .loadCachedOrFallback(
+              instituteCode: widget.session.instituteCode,
+              nowOverride: now,
+            );
+        if (mounted) {
+          setState(() => _schoolYearSchedule = loaded);
+        }
+      } catch (_) {}
+    }());
     var initialDay = DateUtils.dateOnly(now);
     final todaysEnded = widget.initialTodaysLessons.isNotEmpty &&
         widget.initialTodaysLessons
@@ -567,6 +642,8 @@ class _TimetableScreenState extends State<TimetableScreen>
     _currentPageNotifier = ValueNotifier<int>(_currentPage);
     _pageController = PageController(initialPage: _currentPage);
     DemoDataService.instance.revision.addListener(_onDemoDataRevised);
+    CommutePlanService.instance.addListener(_onCommutePlanChanged);
+    unawaited(CommutePlanService.instance.load(_commuteAccountKey));
     _hydrateFallbackCompletedHomeworkIds();
     _ensureWeekLoaded(0, isInitialLoad: true, prefetchNeighbors: true);
     // Updates only today's scoped lesson/break clock notifier without rebuilding
@@ -646,7 +723,9 @@ class _TimetableScreenState extends State<TimetableScreen>
   void didUpdateWidget(covariant TimetableScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.prefs.demoModeEnabled != widget.prefs.demoModeEnabled ||
-        oldWidget.session.instituteCode != widget.session.instituteCode) {
+        oldWidget.session.instituteCode != widget.session.instituteCode ||
+        oldWidget.session.userName != widget.session.userName) {
+      unawaited(CommutePlanService.instance.load(_commuteAccountKey));
       _reloadAfterSessionOrDemoSwitch(
         snapToTodayIfWeekday: widget.prefs.demoModeEnabled,
         fromDidUpdateWidget: true,
@@ -693,14 +772,28 @@ class _TimetableScreenState extends State<TimetableScreen>
     }
   }
 
+  String get _commuteAccountKey =>
+      TokenStorageService.accountKeyForSession(widget.session);
+
+  void _onCommutePlanChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    _setHorizontalSwipeActive(false);
+    TintaLiquidGlassManager.appForeground.removeListener(_onAppForegroundChanged);
     WidgetsBinding.instance.removeObserver(this);
     DemoDataService.instance.revision.removeListener(_onDemoDataRevised);
+    CommutePlanService.instance.removeListener(_onCommutePlanChanged);
     _minuteTicker?.cancel();
     _clockNotifier.dispose();
     _currentPageNotifier.dispose();
     _isAnimatingPageNotifier.dispose();
+    _topScrimOpacityNotifier.dispose();
+    _gestureAxisLock.dispose();
     _pageController.dispose();
     SystemChrome.setPreferredOrientations(const [
       DeviceOrientation.portraitUp,
@@ -1099,6 +1192,21 @@ class _TimetableScreenState extends State<TimetableScreen>
   Future<void> _jumpToToday() async {
     HapticFeedback.lightImpact();
     final now = _now();
+    _schoolYearSchedule = SchoolYearScheduleService.buildNationalHungarianSchedule(
+      SchoolYearScheduleService.resolveSchoolYearStart(now),
+    );
+    unawaited(() async {
+      try {
+        final loaded = await SchoolYearScheduleService.instance
+            .loadCachedOrFallback(
+              instituteCode: widget.session.instituteCode,
+              nowOverride: now,
+            );
+        if (mounted) {
+          setState(() => _schoolYearSchedule = loaded);
+        }
+      } catch (_) {}
+    }());
     final today = DateTime(now.year, now.month, now.day);
     final targetMonday = _mondayOf(today);
     final targetWeekOffset = _weekOffsetForMonday(targetMonday);
@@ -1228,8 +1336,9 @@ class _TimetableScreenState extends State<TimetableScreen>
     }
 
     final min = MinimalistTokens.of(effectivePrefs);
+    final isLandscape = OledTheme.isLandscapeLayout(context);
 
-    return Column(
+    final dailyListPane = Column(
       children: [
         // Keep the top date selector and weekday bar's glass layers strictly
         // outside the swiping day-content PageView rebuild scope with stable
@@ -1238,9 +1347,9 @@ class _TimetableScreenState extends State<TimetableScreen>
           key: const ValueKey<String>('timetable-header-scope'),
           child: Padding(
             padding: EdgeInsets.fromLTRB(
-              min.horizontalPagePadding,
+              isIOSPlatform ? 12.0 : min.horizontalPagePadding,
               min.enabled ? 0 : 2,
-              min.horizontalPagePadding,
+              isIOSPlatform ? 12.0 : min.horizontalPagePadding,
               0,
             ),
             child: Column(
@@ -1278,14 +1387,22 @@ class _TimetableScreenState extends State<TimetableScreen>
         Expanded(
           child: RepaintBoundary(
             key: const ValueKey<String>('timetable-day-pager-boundary'),
-            child: VerticalScrollEdgeFades(
-              key: const ValueKey<String>('timetable-lesson-list-fade'),
-              prefs: effectivePrefs,
-              topHeaderHeight: 0.0,
-              topFeatherHeight: min.enabled ? 14.0 : 24.0,
-              bottomFadeHeight: 0.0,
-              scrollDrivenTopFeather: true,
-              child: _isLoading
+            child: ValueListenableBuilder<double>(
+              valueListenable: _topScrimOpacityNotifier,
+              builder: (_, scrimOpacity, child) => TopScrollAlphaFadeMask(
+                key: const ValueKey<String>('timetable-top-edge-fade-scrim'),
+                fadeFactor: scrimOpacity,
+                dissolveHeight: min.enabled ? 20.0 : 28.0,
+                child: child!,
+              ),
+              child: VerticalScrollEdgeFades(
+                  key: const ValueKey<String>('timetable-lesson-list-fade'),
+                  prefs: effectivePrefs,
+                  topHeaderHeight: 0.0,
+                  topFeatherHeight: 0.0,
+                  bottomFadeHeight: 0.0,
+                  scrollDrivenTopFeather: false,
+                  child: _isLoading
                   ? TimetableSkeletonList(
                       key: const ValueKey<String>('timetable-loading-skeleton'),
                       prefs: effectivePrefs,
@@ -1295,12 +1412,23 @@ class _TimetableScreenState extends State<TimetableScreen>
                   : pos.weekOffset == 0 &&
                           _weekLessonsCache.isEmpty &&
                           currentWeekError != null
-                      ? Padding(
-                          padding: EdgeInsets.all(min.horizontalPagePadding),
-                          child: _buildErrorCard(
-                            theme,
-                            currentWeekError,
-                            weekOffset: pos.weekOffset,
+                      ? Align(
+                          alignment: Alignment.topCenter,
+                          child: SingleChildScrollView(
+                            physics: const AlwaysScrollableScrollPhysics(
+                              parent: BouncingScrollPhysics(),
+                            ),
+                            padding: EdgeInsets.fromLTRB(
+                              min.horizontalPagePadding,
+                              min.horizontalPagePadding,
+                              min.horizontalPagePadding,
+                              isLandscape ? 24 : 116,
+                            ),
+                            child: _buildErrorCard(
+                              theme,
+                              currentWeekError,
+                              weekOffset: pos.weekOffset,
+                            ),
                           ),
                         )
                       : ScrollConfiguration(
@@ -1319,7 +1447,16 @@ class _TimetableScreenState extends State<TimetableScreen>
                                 _gestureAxisLock.onPointerEnd(e.pointer),
                             child: NotificationListener<ScrollNotification>(
                               onNotification: (notification) {
-                                if (notification.metrics.axis ==
+                                if (notification.depth == 0 &&
+                                    notification.metrics.axis ==
+                                        Axis.horizontal) {
+                                  if (notification is ScrollStartNotification) {
+                                    _setHorizontalSwipeActive(true);
+                                  } else if (notification
+                                      is ScrollEndNotification) {
+                                    _setHorizontalSwipeActive(false);
+                                  }
+                                } else if (notification.metrics.axis ==
                                     Axis.vertical) {
                                   if (notification is ScrollStartNotification &&
                                       notification.dragDetails != null) {
@@ -1384,8 +1521,8 @@ class _TimetableScreenState extends State<TimetableScreen>
                                   ? null
                                   : _weekErrors[pagePos.weekOffset];
                               final dayPullList = TintaPullToRefresh(
-                                displacement: 64.0,
-                                edgeOffset: 8.0,
+                                displacement: 36.0,
+                                edgeOffset: 0.0,
                                 onRefresh: () => _handleTimetablePullToRefresh(
                                   pagePos.weekOffset,
                                 ),
@@ -1394,15 +1531,15 @@ class _TimetableScreenState extends State<TimetableScreen>
                                       ? ListView(
                                           key: PageStorageKey<int>(pageIdx),
                                           primary: false,
-                                          physics: const BouncingScrollPhysics(
-                                            parent:
-                                                AlwaysScrollableScrollPhysics(),
+                                          physics:
+                                              const AlwaysScrollableScrollPhysics(
+                                            parent: BouncingScrollPhysics(),
                                           ),
                                           padding: EdgeInsets.fromLTRB(
                                             min.horizontalPagePadding,
                                             16,
                                             min.horizontalPagePadding,
-                                            116,
+                                            isLandscape ? 24 : 116,
                                           ),
                                           children: [
                                             _buildErrorCard(
@@ -1428,15 +1565,14 @@ class _TimetableScreenState extends State<TimetableScreen>
                                                 600,
                                               ),
                                               physics:
-                                                  const BouncingScrollPhysics(
-                                                parent:
-                                                    AlwaysScrollableScrollPhysics(),
+                                                  const AlwaysScrollableScrollPhysics(
+                                                parent: BouncingScrollPhysics(),
                                               ),
                                               padding: EdgeInsets.fromLTRB(
                                                 min.horizontalPagePadding,
                                                 0,
                                                 min.horizontalPagePadding,
-                                                116 +
+                                                (isLandscape ? 24 : 116) +
                                                     MediaQuery.paddingOf(
                                                       context,
                                                     ).bottom,
@@ -1451,21 +1587,134 @@ class _TimetableScreenState extends State<TimetableScreen>
                               );
                                 return _KeepAliveDayPage(
                                   key: ValueKey<int>(pageIdx),
-                                  child: ValueListenableBuilder<int>(
-                                    valueListenable: _currentPageNotifier,
+                                  child: NotificationListener<ScrollNotification>(
+                                    onNotification: (n) {
+                                      if (n.metrics.axis == Axis.vertical &&
+                                          n.depth == 0) {
+                                        _updateDayScrollOffset(
+                                          pageIdx,
+                                          n.metrics.pixels,
+                                        );
+                                      }
+                                      return false;
+                                    },
                                     child: dayPullList,
-                                    builder: (_, curPage, child) => HeroMode(
-                                      enabled: pageIdx == curPage,
-                                      child: child!,
-                                    ),
                                   ),
                                 );
-                              },
-                            ),
-                          ),
+                                  },
+                                ),
+                              ),
                         ),
                       ),
             ),
+          ),
+        ),
+        ),
+      ],
+    );
+
+    if (!isLandscape) {
+      return dailyListPane;
+    }
+
+    final monday = _mondayOfWeekOffset(pos.weekOffset);
+    final activeDay =
+        DateTime(monday.year, monday.month, monday.day + pos.dayIndex);
+    final rawDayLessons = _lessonsForWeekOffset(pos.weekOffset)
+        .where((l) => _isSameDay(l.start.toLocal(), activeDay))
+        .toList();
+    final activeDayLessons = filterLessonsForDisplay(
+      rawDayLessons,
+      hideCancelled: effectivePrefs.hideCancelledLessons,
+      hideFree: effectivePrefs.hideFreeLessons,
+    );
+    Lesson? selectedLesson;
+    if (activeDayLessons.isNotEmpty) {
+      selectedLesson = activeDayLessons.firstWhere(
+        (l) => l.uid == _selectedLessonUid,
+        orElse: () => activeDayLessons.firstWhere(
+          (l) => !isInactivePlaceholderLesson(l),
+          orElse: () => activeDayLessons.first,
+        ),
+      );
+    }
+
+    return Row(
+      key: const ValueKey<String>('timetable-landscape-split'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(flex: 5, child: dailyListPane),
+        Container(
+          width: 1.0,
+          color: OledTheme.groupedDivider(theme.brightness),
+        ),
+        Expanded(
+          flex: 5,
+          child: RepaintBoundary(
+            key: const ValueKey<String>('timetable-landscape-right-pane'),
+            child: selectedLesson == null
+                ? Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Center(
+                      child: _buildEmptyLessonsCard(
+                        theme,
+                        scheme,
+                        day: activeDay,
+                      ),
+                    ),
+                  )
+                : ValueListenableBuilder<DateTime>(
+                    valueListenable: _clockNotifier,
+                    builder: (context, sampledNow, _) {
+                      final active = selectedLesson!;
+                      final now = widget.clock?.call() ?? sampledNow;
+                      final countdownInfo = _isSameDay(activeDay, now)
+                          ? PeriodCountdownInfo.evaluate(
+                              rawDayLessons,
+                              now,
+                              onlyOnDate: activeDay,
+                            )
+                          : null;
+                      String? countdownLabel;
+                      if (countdownInfo != null &&
+                          countdownInfo.phase == PeriodCountdownPhase.ongoing &&
+                          countdownInfo.targetLesson.uid == active.uid) {
+                        final mins = math.max(
+                          1,
+                          active.end.toLocal().difference(now).inMinutes + 1,
+                        );
+                        countdownLabel = 'Még $mins perc';
+                      }
+                      final hw = effectivePrefs.showTimetableHomework
+                          ? _resolveHomeworkForLesson(active)
+                          : null;
+                      final hwKey =
+                          hw != null ? _resolveHomeworkKey(active, hw) : '';
+                      final dayTests = effectivePrefs.showTimetableExams
+                          ? KretaClient.findTestsForDay(activeDay, _allTests)
+                          : const <Test>[];
+                      final lessonTests = effectivePrefs.showTimetableExams
+                          ? KretaClient.findTestsForLesson(active, dayTests)
+                          : const <Test>[];
+                      final lessonOmission = KretaClient.findOmissionForLesson(
+                        active,
+                        widget.omissions,
+                      );
+                      return LessonInspectionInlinePanel(
+                        lesson: active,
+                        prefs: effectivePrefs,
+                        homework: hw,
+                        isHomeworkCompleted:
+                            hw != null && _isHomeworkCompleted(active, hw),
+                        onToggleHomework: hwKey.isNotEmpty
+                            ? () => _toggleLessonHomework(active, hw)
+                            : null,
+                        tests: lessonTests,
+                        omission: lessonOmission,
+                        countdownLabel: countdownLabel,
+                      );
+                    },
+                  ),
           ),
         ),
       ],
@@ -1837,6 +2086,7 @@ class _TimetableScreenState extends State<TimetableScreen>
               height: controlSize,
               fontSize: 11,
               isCapsuleTrack: true,
+              equalFlex: true,
               items: const [
                 NativeIosGlassSegmentItem(
                   label: '',
@@ -2248,41 +2498,76 @@ class _TimetableScreenState extends State<TimetableScreen>
             value: effectivePrefs.showTimetableHomework,
             onChanged: (_) => _toggleShowTimetableHomework(),
           ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: ActionChip(
-                  avatar: const Icon(Icons.today_rounded, size: 16),
-                  label: Text(
-                    uwuLabel(
-                      'Mai nap (Ma)',
-                      enabled: effectivePrefs.uwuModeEnabled,
-                    ),
-                  ),
-                  onPressed: () {
-                    setState(() => _showFilterPanel = false);
-                    _jumpToToday();
-                  },
+          const SizedBox(height: 8),
+          Container(
+            height: 1,
+            color: Colors.white.withValues(alpha: 0.08),
+          ),
+          const SizedBox(height: 8),
+          TactileBounce(
+            onTap: () => showCommutePlanEditorModal(
+              context,
+              accountKey: _commuteAccountKey,
+              initialDate: _currentDate,
+              prefs: effectivePrefs,
+            ),
+            child: Container(
+              key: const ValueKey<String>('timetable-open-commute-plan-btn'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: scheme.primary.withValues(alpha: 0.34),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ActionChip(
-                  avatar: const Icon(Icons.calendar_month_rounded, size: 16),
-                  label: Text(
-                    uwuLabel(
-                      'Naptár...',
-                      enabled: effectivePrefs.uwuModeEnabled,
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.18),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.directions_transit_filled_rounded,
+                      size: 18,
+                      color: scheme.primary,
                     ),
                   ),
-                  onPressed: () {
-                    setState(() => _showFilterPanel = false);
-                    _openDatePicker();
-                  },
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Utazási terv beállítása',
+                          style: TextStyle(
+                            fontSize: min.enabled ? 12.5 : 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          'Járatok, felszállóhelyek, átszállás és B-terv',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurface.withValues(alpha: 0.62),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: scheme.primary,
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ],
       ),
@@ -2343,32 +2628,37 @@ class _TimetableScreenState extends State<TimetableScreen>
         final monday = _mondayOfWeekOffset(pos.weekOffset);
         final visibleDaysCount = _daysForWeekOffset(pos.weekOffset);
         final clampedIdx = pos.dayIndex.clamp(0, visibleDaysCount - 1);
-        return LiquidBubbleTabBar(
-          key: const ValueKey<String>('timetable-weekday-selector-bar'),
-          padding: EdgeInsets.zero,
-          height: min.enabled ? 31 : 42,
-          fontSize: min.enabled ? 10.5 : 12,
-          itemPadding: min.enabled
-              ? const EdgeInsets.symmetric(horizontal: 3, vertical: 2)
-              : const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-          equalFlex: true,
-          liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
-          realGlassStyle: RealGlassBarStyle.frostedCapsuleTrack,
-          realGlassSegmentHorizontalPadding: 3.0,
-          pageController: _pageController,
-          pageOffset: mondayPage.toDouble(),
-          ignorePageController: _isAnimatingPageNotifier.value,
-          selectedIndex: clampedIdx,
-          onSelected: (idx) => _onSelectWeekdayPill(idx, pos.weekOffset),
-          items: List.generate(visibleDaysCount, (idx) {
-            final day = DateTime(monday.year, monday.month, monday.day + idx);
-            return LiquidBubbleTabItem(
-              key: ValueKey<String>('weekday-pill-$idx'),
-              label: _weekdayShortNames[idx],
-              subLabel: '${day.day}.',
-              isHighlighted: _isSameDay(day, _now()),
-            );
-          }),
+        return SizedBox(
+          width: double.infinity,
+          child: LiquidBubbleTabBar(
+            key: const ValueKey<String>('timetable-weekday-selector-bar'),
+            padding: EdgeInsets.zero,
+            height: isIOSPlatform ? 52.0 : (min.enabled ? 31 : 42),
+            fontSize: isIOSPlatform ? 13.0 : (min.enabled ? 10.5 : 12),
+            itemPadding: isIOSPlatform
+                ? const EdgeInsets.symmetric(horizontal: 4, vertical: 6.0)
+                : (min.enabled
+                    ? const EdgeInsets.symmetric(horizontal: 3, vertical: 2)
+                    : const EdgeInsets.symmetric(horizontal: 4, vertical: 3)),
+            equalFlex: true,
+            liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
+            realGlassStyle: RealGlassBarStyle.frostedCapsuleTrack,
+            realGlassSegmentHorizontalPadding: 3.0,
+            pageController: _pageController,
+            pageOffset: mondayPage.toDouble(),
+            ignorePageController: _isAnimatingPageNotifier.value,
+            selectedIndex: clampedIdx,
+            onSelected: (idx) => _onSelectWeekdayPill(idx, pos.weekOffset),
+            items: List.generate(visibleDaysCount, (idx) {
+              final day = DateTime(monday.year, monday.month, monday.day + idx);
+              return LiquidBubbleTabItem(
+                key: ValueKey<String>('weekday-pill-$idx'),
+                label: _weekdayShortNames[idx],
+                subLabel: '${day.day}.',
+                isHighlighted: _isSameDay(day, _now()),
+              );
+            }),
+          ),
         );
       },
     );
@@ -2399,6 +2689,10 @@ class _TimetableScreenState extends State<TimetableScreen>
         _inFlightWeekLoads.containsKey(weekOffset);
 
     final dayName = _weekdayFullNames[(day.weekday - 1).clamp(0, 6)];
+    final resolvedCommute =
+        CommutePlanService.instance.getCached(_commuteAccountKey).resolveForDate(day);
+    final morningCommuteLegs = resolvedCommute.schedule.morningLegs;
+    final afternoonCommuteLegs = resolvedCommute.schedule.afternoonAndCustomLegs;
 
     return [
       Padding(
@@ -2425,6 +2719,57 @@ class _TimetableScreenState extends State<TimetableScreen>
                 ),
               ),
             ),
+            TactileBounce(
+              onTap: () => showCommutePlanEditorModal(
+                context,
+                accountKey: _commuteAccountKey,
+                initialDate: day,
+                prefs: effectivePrefs,
+              ),
+              child: Container(
+                key: ValueKey<String>(
+                  'timetable-commute-header-btn-${day.year}-${day.month}-${day.day}',
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                margin: const EdgeInsets.only(right: 8),
+                decoration: BoxDecoration(
+                  color: resolvedCommute.schedule.legs.isNotEmpty
+                      ? scheme.primary.withValues(alpha: 0.14)
+                      : Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: resolvedCommute.schedule.legs.isNotEmpty
+                        ? scheme.primary.withValues(alpha: 0.34)
+                        : Colors.white.withValues(alpha: 0.12),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.directions_bus_rounded,
+                      size: 13,
+                      color: resolvedCommute.schedule.legs.isNotEmpty
+                          ? scheme.primary
+                          : scheme.onSurface.withValues(alpha: 0.68),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      resolvedCommute.schedule.legs.isNotEmpty
+                          ? 'Utazás (${resolvedCommute.schedule.legs.length})'
+                          : 'Utazás',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: resolvedCommute.schedule.legs.isNotEmpty
+                            ? scheme.primary
+                            : scheme.onSurface.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
             Text(
               uwuLabel(
                 '${dayLessons.length} óra',
@@ -2440,6 +2785,35 @@ class _TimetableScreenState extends State<TimetableScreen>
           ],
         ),
       ),
+      if (!isWeekFetching && morningCommuteLegs.isNotEmpty)
+        ...morningCommuteLegs.map(
+          (leg) => TimetableCommuteLegCard(
+            key: ValueKey<String>(
+              'commute-leg-${day.year}-${day.month}-${day.day}-${leg.id}',
+            ),
+            leg: leg,
+            fallbackBoardingStop: resolvedCommute.schedule.defaultBoardingStop,
+            isDateOverride: resolvedCommute.isDateOverride,
+            onTap: () => showCommuteLegDetailModal(
+              context,
+              accountKey: _commuteAccountKey,
+              day: day,
+              activeLeg: leg,
+              resolvedDay: resolvedCommute,
+              prefs: effectivePrefs,
+            ),
+            onBPlanTap: leg.alternatives.isNotEmpty
+                ? () => showCommuteLegDetailModal(
+                      context,
+                      accountKey: _commuteAccountKey,
+                      day: day,
+                      activeLeg: leg,
+                      resolvedDay: resolvedCommute,
+                      prefs: effectivePrefs,
+                    )
+                : null,
+          ),
+        ),
       if (dayLessons.isEmpty)
         isWeekFetching
             ? TimetableSkeletonList(
@@ -2452,7 +2826,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                 shrinkWrap: true,
               )
             : RepaintBoundary(
-                child: _buildEmptyLessonsCard(theme, scheme),
+                child: _buildEmptyLessonsCard(theme, scheme, day: day),
               )
       else if (dayLessons.isNotEmpty && _isSameDay(day, _now()))
         _buildTodayLessonsColumn(theme, day, rawDayLessons, dayLessons, dayTests)
@@ -2468,12 +2842,21 @@ class _TimetableScreenState extends State<TimetableScreen>
               : const <Test>[];
           final lessonOmission =
               KretaClient.findOmissionForLesson(lesson, widget.omissions);
+          final isLandscape = OledTheme.isLandscapeLayout(context);
+          final resolvedSelectedUid = _selectedLessonUid ??
+              dayLessons
+                  .firstWhere(
+                    (l) => !isInactivePlaceholderLesson(l),
+                    orElse: () => dayLessons.first,
+                  )
+                  .uid;
           return buildOledLessonCard(
             context,
             theme,
             lesson,
             _timeFormat,
             prefs: effectivePrefs,
+            heroPrefix: 'timetable_day_${day.year}_${day.month}_${day.day}',
             homework: hw,
             isHomeworkCompleted: hw != null && _isHomeworkCompleted(lesson, hw),
             onToggleHomework: hwKey.isNotEmpty
@@ -2481,8 +2864,41 @@ class _TimetableScreenState extends State<TimetableScreen>
                 : null,
             tests: lessonTests,
             omission: lessonOmission,
+            isSelected: isLandscape && resolvedSelectedUid == lesson.uid,
+            onTapOverride: isLandscape
+                ? () => setState(() => _selectedLessonUid = lesson.uid)
+                : null,
           );
         }),
+      if (!isWeekFetching && afternoonCommuteLegs.isNotEmpty)
+        ...afternoonCommuteLegs.map(
+          (leg) => TimetableCommuteLegCard(
+            key: ValueKey<String>(
+              'commute-leg-${day.year}-${day.month}-${day.day}-${leg.id}',
+            ),
+            leg: leg,
+            fallbackBoardingStop: resolvedCommute.schedule.defaultBoardingStop,
+            isDateOverride: resolvedCommute.isDateOverride,
+            onTap: () => showCommuteLegDetailModal(
+              context,
+              accountKey: _commuteAccountKey,
+              day: day,
+              activeLeg: leg,
+              resolvedDay: resolvedCommute,
+              prefs: effectivePrefs,
+            ),
+            onBPlanTap: leg.alternatives.isNotEmpty
+                ? () => showCommuteLegDetailModal(
+                      context,
+                      accountKey: _commuteAccountKey,
+                      day: day,
+                      activeLeg: leg,
+                      resolvedDay: resolvedCommute,
+                      prefs: effectivePrefs,
+                    )
+                : null,
+          ),
+        ),
     ];
   }
 
@@ -2524,15 +2940,17 @@ class _TimetableScreenState extends State<TimetableScreen>
           children: [
             for (final lesson in dayLessons) ...[
               if (breakPrevByNextUid.containsKey(lesson.uid))
-                _TimetableBreakSlot(
-                  key: ValueKey<String>(
-                    'break_${breakPrevByNextUid[lesson.uid]!.uid}_${lesson.uid}',
+                RepaintBoundary(
+                  child: _TimetableBreakSlot(
+                    key: ValueKey<String>(
+                      'break_${breakPrevByNextUid[lesson.uid]!.uid}_${lesson.uid}',
+                    ),
+                    breakStart: breakPrevByNextUid[lesson.uid]!.end.toLocal(),
+                    breakEnd: lesson.start.toLocal(),
+                    clockNotifier: _clockNotifier,
+                    clock: widget.clock,
+                    textTransform: uwu,
                   ),
-                  breakStart: breakPrevByNextUid[lesson.uid]!.end.toLocal(),
-                  breakEnd: lesson.start.toLocal(),
-                  clockNotifier: _clockNotifier,
-                  clock: widget.clock,
-                  textTransform: uwu,
                 ),
               Builder(
                 builder: (context) {
@@ -2548,12 +2966,22 @@ class _TimetableScreenState extends State<TimetableScreen>
                     lesson,
                     widget.omissions,
                   );
+                  final isLandscape = OledTheme.isLandscapeLayout(context);
+                  final resolvedSelectedUid = _selectedLessonUid ??
+                      dayLessons
+                          .firstWhere(
+                            (l) => !isInactivePlaceholderLesson(l),
+                            orElse: () => dayLessons.first,
+                          )
+                          .uid;
                   return buildOledLessonCard(
                     context,
                     theme,
                     lesson,
                     _timeFormat,
                     prefs: activePrefs,
+                    heroPrefix:
+                        'timetable_day_${day.year}_${day.month}_${day.day}',
                     homework: hw,
                     isHomeworkCompleted:
                         hw != null && _isHomeworkCompleted(lesson, hw),
@@ -2565,6 +2993,11 @@ class _TimetableScreenState extends State<TimetableScreen>
                     countdownInfo: countdownInfo,
                     nowOverride: now,
                     clock: widget.clock,
+                    isSelected:
+                        isLandscape && resolvedSelectedUid == lesson.uid,
+                    onTapOverride: isLandscape
+                        ? () => setState(() => _selectedLessonUid = lesson.uid)
+                        : null,
                   );
                 },
               ),
@@ -2699,7 +3132,6 @@ class _TimetableScreenState extends State<TimetableScreen>
     final isPlaceholder = isInactivePlaceholderLesson(lesson);
     final isCancelled = isLessonCancelled(lesson) && !isPlaceholder;
     final hasSub = isLessonSubstituted(lesson);
-    final heroTag = 'weekly_lesson_num_${lesson.uid}';
     final rawSubject = lesson.subject?.name ?? lesson.name;
     final subjectDisplay =
         effectivePrefs.resolveSubjectName(rawSubject, lesson.subject?.uid);
@@ -2736,18 +3168,22 @@ class _TimetableScreenState extends State<TimetableScreen>
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 3),
-      child: TactileBounce(
-        pressedScale: 0.97,
-        onTap: () => showLessonInspectionModal(
-          context,
-          lesson,
-          heroTag: heroTag,
-          prefs: effectivePrefs,
-          homework: homework,
-          tests: lessonTests,
-          omission: lessonOmission,
-        ),
-        child: Container(
+      child: Builder(
+        builder: (cardCtx) {
+          final weeklyHeroTag =
+              'timetable_weekly_${lesson.uid}_${lesson.start.millisecondsSinceEpoch}';
+          return TactileBounce(
+            pressedScale: 0.97,
+            onTap: () => showLessonInspectionModal(
+              cardCtx,
+              lesson,
+              heroTag: weeklyHeroTag,
+              prefs: effectivePrefs,
+              homework: homework,
+              tests: lessonTests,
+              omission: lessonOmission,
+            ),
+            child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
             color: isPlaceholder
@@ -2779,30 +3215,25 @@ class _TimetableScreenState extends State<TimetableScreen>
             children: [
               if (lesson.lessonNumber != null)
                 if (!isPlaceholder)
-                  Hero(
-                    tag: heroTag,
-                    createRectTween: createLinearHeroRectTween,
-                    flightShuttleBuilder: buildBoomerangBadgeHeroShuttle,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: Text(
-                        '${lesson.lessonNumber}. ',
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: isCancelled
-                              ? OledTheme.semanticForeground(
-                                  const Color(0xFFEF5350),
-                                  theme.brightness,
-                                )
-                              : hasSub
-                                  ? OledTheme.semanticForeground(
-                                      const Color(0xFFF59E0B),
-                                      theme.brightness,
-                                    )
-                                  : scheme.primary,
-                          fontWeight: FontWeight.w800,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+                  BoomerangBadgeHero(
+                    tag: weeklyHeroTag,
+                    child: Text(
+                      '${lesson.lessonNumber}. ',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: isCancelled
+                            ? OledTheme.semanticForeground(
+                                const Color(0xFFEF5350),
+                                theme.brightness,
+                              )
+                            : hasSub
+                                ? OledTheme.semanticForeground(
+                                    const Color(0xFFF59E0B),
+                                    theme.brightness,
+                                  )
+                                : scheme.primary,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   )
@@ -2869,11 +3300,116 @@ class _TimetableScreenState extends State<TimetableScreen>
             ],
           ),
         ),
+        );
+        },
       ),
     );
   }
 
-  Widget _buildEmptyLessonsCard(ThemeData theme, ColorScheme scheme) {
+  Widget _buildEmptyLessonsCard(
+    ThemeData theme,
+    ColorScheme scheme, {
+    DateTime? day,
+  }) {
+    if (day != null) {
+      final schedule = _schoolYearSchedule ??
+          SchoolYearScheduleService.buildNationalHungarianSchedule(
+            SchoolYearScheduleService.resolveSchoolYearStart(day),
+          );
+      final activeBreak =
+          SchoolYearScheduleService.resolveActiveBreakOn(schedule, day);
+      if (activeBreak != null) {
+        const breakAccent = Color(0xFF10B981);
+        final fg = OledTheme.semanticForeground(breakAccent, theme.brightness);
+        final nextSchoolStr =
+            SchoolYearScheduleService.formatHungarianDateWithWeekday(
+          activeBreak.nextSchoolDay,
+        );
+        return SoftGlassCard(
+          key: const ValueKey<String>('timetable-break-empty-card'),
+          prefs: widget.prefs,
+          padding: const EdgeInsets.all(18),
+          borderRadius: OledTheme.cardRadius,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: breakAccent.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: breakAccent.withValues(alpha: 0.30),
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.beach_access_rounded,
+                  color: fg,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      uwu(
+                        activeBreak.breakName.toUpperCase(),
+                        enabled: widget.prefs.uwuModeEnabled,
+                      ),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.7,
+                        color: fg,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      uwu(
+                        'Kellemes szünetet!',
+                        enabled: widget.prefs.uwuModeEnabled,
+                      ),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      uwu(
+                        'Még ${activeBreak.daysRemaining} nap van hátra a szünetből.',
+                        enabled: widget.prefs.uwuModeEnabled,
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurface.withValues(alpha: 0.78),
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      uwu(
+                        'Következő tanítási nap: $nextSchoolStr',
+                        enabled: widget.prefs.uwuModeEnabled,
+                      ),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: fg,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+    }
+
     return SoftGlassCard(
       prefs: widget.prefs,
       padding: const EdgeInsets.all(16),
@@ -2905,6 +3441,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     return TintaErrorState(
       error: error,
       prefs: widget.prefs,
+      compact: true,
       onRetry: () {
         final targetWeek = weekOffset ?? _resolvePage(_currentPage).weekOffset;
         unawaited(_ensureWeekLoaded(targetWeek, forceRefresh: true));
@@ -2957,7 +3494,7 @@ class _TimetableBreakSlot extends StatefulWidget {
 }
 
 class _TimetableBreakSlotState extends State<_TimetableBreakSlot>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _enterCtrl;
   late final Animation<double> _curved;
   late final Animation<double> _scaleAnim;
@@ -2974,6 +3511,7 @@ class _TimetableBreakSlotState extends State<_TimetableBreakSlot>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _isActive = _isInBreakAt(_sampleNow());
     _enterCtrl = AnimationController(
       vsync: this,
@@ -2987,6 +3525,25 @@ class _TimetableBreakSlotState extends State<_TimetableBreakSlot>
     );
     _scaleAnim = Tween<double>(begin: 0.96, end: 1.0).animate(_curved);
     widget.clockNotifier.addListener(_handleClockTick);
+    TintaLiquidGlassManager.appForeground.addListener(_onAppForegroundChanged);
+  }
+
+  void _onAppForegroundChanged() {
+    if (!mounted) return;
+    if (!TintaLiquidGlassManager.isAppForeground) {
+      _enterCtrl.stop();
+      return;
+    }
+    _syncBreakState();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _enterCtrl.stop();
+      return;
+    }
+    _syncBreakState();
   }
 
   @override
@@ -3002,6 +3559,7 @@ class _TimetableBreakSlotState extends State<_TimetableBreakSlot>
   void _handleClockTick() => _syncBreakState();
 
   void _syncBreakState() {
+    if (!TintaLiquidGlassManager.isAppForeground) return;
     final nextActive = _isInBreakAt(_sampleNow());
     if (nextActive == _isActive) return;
     _isActive = nextActive;
@@ -3014,6 +3572,10 @@ class _TimetableBreakSlotState extends State<_TimetableBreakSlot>
 
   @override
   void dispose() {
+    TintaLiquidGlassManager.appForeground.removeListener(
+      _onAppForegroundChanged,
+    );
+    WidgetsBinding.instance.removeObserver(this);
     widget.clockNotifier.removeListener(_handleClockTick);
     _enterCtrl.dispose();
     super.dispose();
@@ -3072,6 +3634,8 @@ Widget buildOledLessonCard(
   PeriodCountdownInfo? countdownInfo,
   DateTime? nowOverride,
   DateTime Function()? clock,
+  bool isSelected = false,
+  VoidCallback? onTapOverride,
 }) {
   final min = MinimalistTokens.of(prefs);
   final scheme = theme.colorScheme;
@@ -3130,18 +3694,13 @@ Widget buildOledLessonCard(
       : (isLightMode
           ? OledTheme.semanticBadgeBg(badgeAccent, theme.brightness)
           : badgeAccent.withValues(alpha: 0.14));
-  final badgeBorderColor = isPlaceholder
-      ? theme.dividerColor.withValues(alpha: 0.5)
-      : (isLightMode
-          ? OledTheme.semanticBadgeBorder(badgeAccent, theme.brightness)
-          : badgeAccent.withValues(alpha: 0.24));
   final badgeTextColor = isPlaceholder
       ? scheme.onSurface.withValues(alpha: 0.42)
       : badgeAccent;
 
   final heroTag = heroPrefix != null
       ? '${heroPrefix}_${lesson.uid}'
-      : 'lesson_num_${lesson.uid}';
+      : 'timetable_lesson_${lesson.uid}';
 
   final rawSubject = sanitizeKretaString(lesson.subject?.name ?? lesson.name);
   final subjectDisplay = prefs != null
@@ -3185,82 +3744,74 @@ Widget buildOledLessonCard(
   final metadataLine = metaParts.join(' • ');
 
   final resolvedCardPrefs = prefs ?? const UserProfilePrefs();
-  final isOledBorderless =
-      OledTheme.isOledBorderlessCardMode(resolvedCardPrefs, theme.brightness);
   final bool hasSemanticBorder =
       !isPlaceholder && (isCancelled || omissionColor != null || hasSubstitute || hasExam);
 
-  final Widget card = TactileBounce(
-    pressedScale: 0.97,
-    onTap: () => showLessonInspectionModal(
-      context,
-      lesson,
-      heroTag: heroTag,
-      prefs: prefs,
-      homework: showHomework ? homework : null,
-      isHomeworkCompleted: showHomework && isHomeworkCompleted,
-      tests: showExams ? tests : const <Test>[],
-      omission: effectiveOmission,
-    ),
-    child: ChristmasSnowCap(
-      enabled: prefs?.christmasModeEnabled == true,
-      child: SoftGlassCard(
-        prefs: resolvedCardPrefs,
-        padding: min.enabled
-            ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
-            : const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        color: isPlaceholder
-            ? theme.cardTheme.color?.withValues(alpha: 0.45)
-            : null,
-        borderRadius: min.enabled ? min.cardRadius : BorderRadius.circular(18),
-        border: (isOledBorderless && !hasSemanticBorder)
-            ? null
-            : Border.all(
-                color: isPlaceholder
-                    ? theme.dividerColor.withValues(alpha: 0.45)
-                    : isCancelled
-                        ? cancelledRed.withValues(alpha: 0.45)
-                        : omissionColor != null
-                            ? omissionColor.withValues(alpha: 0.56)
-                            : hasSubstitute
-                                ? substituteAmber.withValues(alpha: 0.45)
-                                : (hasExam
-                                    ? substituteAmber.withValues(alpha: 0.42)
-                                    : theme.dividerColor),
-                width: min.borderWidth,
+  final Widget card = Builder(
+    builder: (cardCtx) => TactileBounce(
+      pressedScale: 0.97,
+      onTap: onTapOverride ??
+          () => showLessonInspectionModal(
+                cardCtx,
+                lesson,
+                heroTag: heroTag,
+                prefs: prefs,
+                homework: showHomework ? homework : null,
+                isHomeworkCompleted: showHomework && isHomeworkCompleted,
+                tests: showExams ? tests : const <Test>[],
+                omission: effectiveOmission,
+                sourceRect: captureSourceRect(cardCtx),
               ),
+      child: SoftGlassCard(
+      prefs: resolvedCardPrefs,
+      padding: min.enabled
+          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+          : const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      color: isPlaceholder
+          ? theme.cardTheme.color?.withValues(alpha: 0.45)
+          : null,
+      borderRadius: min.enabled ? min.cardRadius : BorderRadius.circular(18),
+      border: isSelected
+          ? Border.all(
+              color: scheme.primary.withValues(alpha: 0.72),
+              width: 1.5,
+            )
+          : (hasSemanticBorder
+              ? Border.all(
+                  color: isCancelled
+                      ? cancelledRed.withValues(alpha: 0.36)
+                      : omissionColor != null
+                          ? omissionColor.withValues(alpha: 0.42)
+                          : substituteAmber.withValues(alpha: 0.36),
+                  width: min.borderWidth,
+                )
+              : null),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Hero(
+            BoomerangBadgeHero(
               tag: heroTag,
-              createRectTween: createLinearHeroRectTween,
-              flightShuttleBuilder: buildBoomerangBadgeHeroShuttle,
-              child: Material(
-                type: MaterialType.transparency,
-                child: PeriodCountdownBadge(
-                  label: lesson.lessonNumber != null
-                      ? '${lesson.lessonNumber}.'
-                      : '•',
-                  backgroundColor: badgeBg,
-                  textStyle: TextStyle(
-                    fontSize: min.enabled ? 11.5 : 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: badgeTextColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                  ringColor: ringColor,
-                  remainingFraction: countdownFraction,
-                  startTime: showsCountdownRing ? startLocal : null,
-                  endTime: showsCountdownRing ? endLocal : null,
-                  now: showsCountdownRing ? nowLocal : null,
-                  clock: showsCountdownRing ? clock : null,
-                  idleShape: BoxShape.circle,
-                  idleSize: min.enabled ? 28 : 38,
-                  outerSize: min.enabled ? 32 : 44,
-                  innerSize: min.enabled ? 24 : 34,
-                  border: Border.all(color: badgeBorderColor, width: 1.0),
+              child: PeriodCountdownBadge(
+                label: lesson.lessonNumber != null
+                    ? '${lesson.lessonNumber}.'
+                    : '•',
+                backgroundColor: badgeBg,
+                textStyle: TextStyle(
+                  fontSize: min.enabled ? 11.5 : (isAndroidPlatform ? 14.0 : 13.5),
+                  fontWeight: FontWeight.w800,
+                  color: badgeTextColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
+                ringColor: ringColor,
+                remainingFraction: countdownFraction,
+                startTime: showsCountdownRing ? startLocal : null,
+                endTime: showsCountdownRing ? endLocal : null,
+                now: showsCountdownRing ? nowLocal : null,
+                clock: showsCountdownRing ? clock : null,
+                idleShape: BoxShape.circle,
+                idleSize: min.enabled ? 28 : (isAndroidPlatform ? 44 : 34),
+                outerSize: min.enabled ? 32 : (isAndroidPlatform ? 44 : 40),
+                innerSize: min.enabled ? 24 : (isAndroidPlatform ? 32 : 30),
               ),
             ),
             SizedBox(width: min.enabled ? 9 : 12),
@@ -3308,11 +3859,6 @@ Widget buildOledLessonCard(
                             borderRadius: BorderRadius.circular(
                               min.enabled ? 5 : 7,
                             ),
-                            border: Border.all(
-                              color: isPlaceholder
-                                  ? theme.dividerColor
-                                  : cancelledRed.withValues(alpha: 0.28),
-                            ),
                           ),
                           child: Text(
                             uwuLabel(
@@ -3334,10 +3880,13 @@ Widget buildOledLessonCard(
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () => showTestInspectionModal(
-                              context,
+                              cardCtx,
                               tests.first,
-                              heroTag: 'lesson_exam_${tests.first.uid}',
+                              heroTag: heroPrefix != null
+                                  ? '${heroPrefix}_exam_${tests.first.uid}'
+                                  : 'timetable_exam_${tests.first.uid}',
                               prefs: prefs,
+                              sourceRect: captureSourceRect(cardCtx),
                             ),
                             child: Container(
                               padding: EdgeInsets.symmetric(
@@ -3345,12 +3894,9 @@ Widget buildOledLessonCard(
                                 vertical: min.enabled ? 1.5 : 2.5,
                               ),
                               decoration: BoxDecoration(
-                                color: substituteAmber.withValues(alpha: 0.15),
+                                color: substituteAmber.withValues(alpha: 0.14),
                                 borderRadius: BorderRadius.circular(
                                   min.enabled ? 5 : 7,
-                                ),
-                                border: Border.all(
-                                  color: substituteAmber.withValues(alpha: 0.45),
                                 ),
                               ),
                               child: Row(
@@ -3385,22 +3931,22 @@ Widget buildOledLessonCard(
                           GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: onToggleHomework,
-                            child: Opacity(
-                              opacity: isHomeworkCompleted ? 0.58 : 1.0,
-                              child: Container(
+                            child: () {
+                              final hwOpacityScale =
+                                  isHomeworkCompleted ? 0.58 : 1.0;
+                              final hwAccent = const Color(0xFF00BFA5)
+                                  .withValues(alpha: hwOpacityScale);
+                              return Container(
                                 padding: EdgeInsets.symmetric(
                                   horizontal: min.enabled ? 5 : 7,
                                   vertical: min.enabled ? 1.5 : 2.5,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF00BFA5)
-                                      .withValues(alpha: 0.14),
+                                  color: const Color(0xFF00BFA5).withValues(
+                                    alpha: 0.14 * hwOpacityScale,
+                                  ),
                                   borderRadius: BorderRadius.circular(
                                     min.enabled ? 5 : 7,
-                                  ),
-                                  border: Border.all(
-                                    color: const Color(0xFF00BFA5)
-                                        .withValues(alpha: 0.42),
                                   ),
                                 ),
                                 child: Row(
@@ -3411,7 +3957,7 @@ Widget buildOledLessonCard(
                                           ? Icons.check_circle_rounded
                                           : Icons.radio_button_unchecked_rounded,
                                       size: min.enabled ? 10 : 11.5,
-                                      color: const Color(0xFF00BFA5),
+                                      color: hwAccent,
                                     ),
                                     const SizedBox(width: 3),
                                     Text(
@@ -3422,7 +3968,7 @@ Widget buildOledLessonCard(
                                       style: TextStyle(
                                         fontSize: min.enabled ? 9 : 10,
                                         fontWeight: FontWeight.w700,
-                                        color: const Color(0xFF00BFA5),
+                                        color: hwAccent,
                                         decoration: isHomeworkCompleted
                                             ? TextDecoration.lineThrough
                                             : null,
@@ -3430,8 +3976,8 @@ Widget buildOledLessonCard(
                                     ),
                                   ],
                                 ),
-                              ),
-                            ),
+                              );
+                            }(),
                           ),
                         ],
                       ],
@@ -3485,12 +4031,9 @@ Widget buildOledLessonCard(
                           vertical: min.enabled ? 1.5 : 2.5,
                         ),
                         decoration: BoxDecoration(
-                          color: omissionColor.withValues(alpha: 0.15),
+                          color: omissionColor.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(
                             min.enabled ? 5 : 7,
-                          ),
-                          border: Border.all(
-                            color: omissionColor.withValues(alpha: 0.42),
                           ),
                         ),
                         child: Row(
@@ -3593,26 +4136,35 @@ Future<DateTime?> _showTintaCalendarPicker({
   );
 }
 
-/// Tracks pointer gesture angle (`|dx| > 2.0 * |dy|`) and vertical pull/scroll
+/// Tracks pointer gesture angle (`|dy| > |dx|`) and vertical pull/scroll
 /// state so vertical scrolling and pull-to-refresh on the Timetable screen
-/// never trigger accidental horizontal day switches.
+/// always take priority over horizontal day switches.
 class _TimetableGestureAxisLock {
   int? _activePointer;
   Offset? _pointerDownPos;
   bool _verticalLocked = false;
   bool _horizontalApproved = false;
   bool verticalScrollActive = false;
+  final ValueNotifier<bool> verticalLockedNotifier = ValueNotifier<bool>(false);
+
+  bool get isVerticalLocked => _verticalLocked || verticalScrollActive;
 
   bool get blockHorizontalDrag =>
       verticalScrollActive ||
       _verticalLocked ||
       (_pointerDownPos != null && !_horizontalApproved);
 
+  void _setVerticalLocked(bool locked) {
+    if (_verticalLocked == locked) return;
+    _verticalLocked = locked;
+    verticalLockedNotifier.value = locked;
+  }
+
   void onPointerDown(PointerDownEvent event) {
     if (_activePointer != null) return;
     _activePointer = event.pointer;
     _pointerDownPos = event.position;
-    _verticalLocked = false;
+    _setVerticalLocked(false);
     _horizontalApproved = false;
   }
 
@@ -3621,10 +4173,10 @@ class _TimetableGestureAxisLock {
     if (_verticalLocked || _horizontalApproved) return;
     final dx = (event.position.dx - _pointerDownPos!.dx).abs();
     final dy = (event.position.dy - _pointerDownPos!.dy).abs();
-    if (dx >= 18.0 && dx > 2.0 * dy) {
+    if (dy > dx && dy >= 6.0) {
+      _setVerticalLocked(true);
+    } else if (dx > dy && dx >= 14.0 && dx > 1.35 * dy) {
       _horizontalApproved = true;
-    } else if (dy >= 8.0 && dx <= 2.0 * dy) {
-      _verticalLocked = true;
     }
   }
 
@@ -3632,8 +4184,12 @@ class _TimetableGestureAxisLock {
     if (pointer != _activePointer) return;
     _activePointer = null;
     _pointerDownPos = null;
-    _verticalLocked = false;
+    _setVerticalLocked(false);
     _horizontalApproved = false;
+  }
+
+  void dispose() {
+    verticalLockedNotifier.dispose();
   }
 }
 
@@ -3660,6 +4216,14 @@ class _TimetableAngleLockedPagePhysics extends PageScrollPhysics {
 
   @override
   double get minFlingDistance => 36.0;
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) {
+    if (axisLock.isVerticalLocked) {
+      return false;
+    }
+    return super.shouldAcceptUserOffset(position);
+  }
 
   @override
   double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {

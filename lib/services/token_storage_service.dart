@@ -34,6 +34,108 @@ enum HorizontalSwipeTarget {
   }
 }
 
+/// Customizable bottom navigation bar destinations.
+enum BottomNavDestination {
+  home(
+    id: 'home',
+    label: 'Főoldal',
+    description: 'Áttekintés, közelgő órák és napi hírfolyam',
+    icon: Icons.home_outlined,
+    selectedIcon: Icons.home_rounded,
+  ),
+  grades(
+    id: 'grades',
+    label: 'Jegyek',
+    description: 'Tantárgyi átlagok és érdemjegyek',
+    icon: Icons.star_outline_rounded,
+    selectedIcon: Icons.star_rounded,
+  ),
+  timetable(
+    id: 'timetable',
+    label: 'Órarend',
+    description: 'Napi és heti órarend nézet',
+    icon: Icons.calendar_month_outlined,
+    selectedIcon: Icons.calendar_month_rounded,
+  ),
+  absences(
+    id: 'absences',
+    label: 'Hiányzások',
+    description: 'Mulasztott órák és késések összesítése',
+    icon: Icons.timer_outlined,
+    selectedIcon: Icons.timer_rounded,
+  ),
+  messages(
+    id: 'messages',
+    label: 'Üzenetek',
+    description: 'KRÉTA beérkezett és elküldött üzenetek',
+    icon: Icons.mail_outline_rounded,
+    selectedIcon: Icons.mail_rounded,
+  ),
+  homeworks(
+    id: 'homeworks',
+    label: 'Házik',
+    description: 'Aktív és elvégzett házi feladatok',
+    icon: Icons.menu_book_outlined,
+    selectedIcon: Icons.menu_book_rounded,
+  ),
+  scholarship(
+    id: 'scholarship',
+    label: 'Ösztöndíj',
+    description: 'Szakképzési ösztöndíj és átlag kalkulátor',
+    icon: Icons.account_balance_wallet_outlined,
+    selectedIcon: Icons.account_balance_wallet_rounded,
+  );
+
+  static const int minTabs = 2;
+  static const int maxTabs = 5;
+  static const List<BottomNavDestination> defaultTabs = <BottomNavDestination>[
+    BottomNavDestination.home,
+    BottomNavDestination.grades,
+    BottomNavDestination.timetable,
+    BottomNavDestination.absences,
+  ];
+
+  final String id;
+  final String label;
+  final String description;
+  final IconData icon;
+  final IconData selectedIcon;
+
+  const BottomNavDestination({
+    required this.id,
+    required this.label,
+    required this.description,
+    required this.icon,
+    required this.selectedIcon,
+  });
+
+  static BottomNavDestination? fromId(String? raw) {
+    final norm = raw?.trim();
+    if (norm == null || norm.isEmpty) return null;
+    for (final d in values) {
+      if (d.id == norm || d.name == norm) return d;
+    }
+    return null;
+  }
+
+  static List<BottomNavDestination> sanitize(
+    Iterable<BottomNavDestination> raw,
+  ) {
+    final seen = <BottomNavDestination>{};
+    final out = <BottomNavDestination>[];
+    for (final d in raw) {
+      if (seen.add(d)) {
+        out.add(d);
+        if (out.length >= maxTabs) break;
+      }
+    }
+    if (out.length < minTabs) {
+      return List<BottomNavDestination>.from(defaultTabs);
+    }
+    return out;
+  }
+}
+
 /// Physical-optics Liquid Glass rendering & spring physics presets selectable
 /// in Developer Options (`Fejlesztői beállítások`).
 enum LiquidGlassMode {
@@ -41,11 +143,11 @@ enum LiquidGlassMode {
     label: 'Classic Frost',
     subtitle: 'Alapértelmezett matt üveg',
     description:
-        'Kiegyensúlyozott matt üvegfelület, élénk alulcsillapított rugófizika és lágy felső peremfény.',
-    stiffnessX: 360.0,
-    dampingX: 24.5,
-    stiffnessY: 360.0,
-    dampingY: 24.5,
+        'Kiegyensúlyozott matt üvegfelület, simán csillapított rugófizika és lágy felső peremfény.',
+    stiffnessX: 380.0,
+    dampingX: 26.0,
+    stiffnessY: 380.0,
+    dampingY: 26.0,
     stretchMultiplier: 1.0,
   ),
   hydroMercury(
@@ -53,10 +155,10 @@ enum LiquidGlassMode {
     subtitle: 'Folyékony Higany',
     description:
         'Nagy felületi feszültségű higanycsepp fizika, élénk nyújtás és fémes peremtükröződés.',
-    stiffnessX: 410.0,
-    dampingX: 19.5,
+    stiffnessX: 400.0,
+    dampingX: 25.0,
     stiffnessY: 380.0,
-    dampingY: 21.0,
+    dampingY: 25.5,
     stretchMultiplier: 1.05,
   ),
   opticalPrism(
@@ -64,10 +166,10 @@ enum LiquidGlassMode {
     subtitle: 'Optikai Prizma',
     description:
         'Kristálytiszta üveg finom meleg-borostyán és jégkék kromatikus élszóródással.',
-    stiffnessX: 360.0,
-    dampingX: 24.0,
-    stiffnessY: 360.0,
-    dampingY: 24.0,
+    stiffnessX: 380.0,
+    dampingX: 26.0,
+    stiffnessY: 380.0,
+    dampingY: 26.0,
     stretchMultiplier: 1.02,
   ),
   smokedObsidian(
@@ -86,10 +188,10 @@ enum LiquidGlassMode {
     subtitle: 'Hidrogél',
     description:
         'Puha rugalmas zselé összenyomódás érintéspontból sugárzó koncentrikus fényhullámmal.',
-    stiffnessX: 330.0,
-    dampingX: 21.5,
-    stiffnessY: 330.0,
-    dampingY: 21.5,
+    stiffnessX: 360.0,
+    dampingX: 25.0,
+    stiffnessY: 360.0,
+    dampingY: 25.0,
     stretchMultiplier: 1.04,
   );
 
@@ -445,6 +547,11 @@ class UserProfilePrefs {
   final bool developerModeUnlocked;
   final bool uwuModeEnabled;
   final bool christmasModeEnabled;
+
+  /// Reactive card snow ("Reaktív hóesés a kártyákon"): snow accumulates along
+  /// the top edge of Home day cards and can be brushed off with a horizontal
+  /// swipe. Only applies while [christmasModeEnabled]; default `false`.
+  final bool christmasReactiveCardSnowEnabled;
   final String appIconPreset;
   final String backgroundPreset;
   final ModalCloseButtonMode modalCloseMode;
@@ -512,6 +619,7 @@ class UserProfilePrefs {
     this.developerModeUnlocked = false,
     this.uwuModeEnabled = false,
     this.christmasModeEnabled = false,
+    this.christmasReactiveCardSnowEnabled = false,
     this.appIconPreset = 'default',
     this.backgroundPreset = 'pure_oled',
     this.modalCloseMode = ModalCloseButtonMode.onlyX,
@@ -687,6 +795,14 @@ class UserProfilePrefs {
   UserProfilePrefs withDevRealLiquidGlassEnabled(bool enabled) =>
       withExtra('devRealLiquidGlassEnabled', enabled);
 
+  /// Developer Options flag simulating the 1st day of the month so the
+  /// Monthly Recap Play button appears in the Home header for testing.
+  bool get devMonthlyRecapSimulated =>
+      extras['devMonthlyRecapSimulated'] == true;
+
+  UserProfilePrefs withDevMonthlyRecapSimulated(bool enabled) =>
+      withExtra('devMonthlyRecapSimulated', enabled);
+
   /// Live-tuning optical parameters (`refraction`, `chromaticAberration`,
   /// `blur`, `lightIntensity`) persisted in JSON export/import with safe
   /// clamped bounds for `liquid_glass_renderer`'s [LiquidGlassSettings].
@@ -783,22 +899,30 @@ class UserProfilePrefs {
   }
 
   /// Enforces platform-native UI constraints (Liquid Glass always active on iOS,
-  /// Android-only visual overrides stripped) while allowing iOS background,
-  /// accent/tint color, and Liquid Glass style customization.
-  UserProfilePrefs effectiveForPlatform() {
+  /// Android-only visual overrides stripped) AND seasonal Christmas restrictions
+  /// (strictly December 1–31 unless forced via Developer Settings).
+  UserProfilePrefs effectiveForPlatform({DateTime? now}) {
+    final allowChristmas = isChristmasToggleAvailableAt(now: now);
+    final effectiveChristmas = christmasModeEnabled && allowChristmas;
+
     if (!isIOSPlatform) {
-      return this;
+      if (effectiveChristmas == christmasModeEnabled) return this;
+      return copyWith(christmasModeEnabled: false);
     }
     final sanitizedExtras = Map<String, dynamic>.from(extras);
     sanitizedExtras['minimalistModeEnabled'] = false;
     sanitizedExtras['customSkinEnabled'] = false;
     sanitizedExtras['fitymaModeEnabled'] = false;
+    sanitizedExtras['devRealLiquidGlassEnabled'] = false;
     final allowedIosIcon = appIconPreset == 'default' ||
         appIconPreset == 'icon_normal' ||
+        appIconPreset == 'classic' ||
+        appIconPreset == 'icon_classic' ||
         isChristmasIconId(appIconPreset);
     return copyWith(
       useDynamicColor: false,
       liquidGlassEnabled: true,
+      christmasModeEnabled: effectiveChristmas,
       clearCustomBackdropPath: true,
       appIconPreset: allowedIosIcon ? appIconPreset : 'default',
       extras: sanitizedExtras,
@@ -1038,6 +1162,105 @@ class UserProfilePrefs {
   UserProfilePrefs withHomeworkReminderHoursAfterSchool(int hours) =>
       withExtra('homeworkReminderHoursAfterSchool', hours.clamp(1, 6));
 
+  /// Optional test-only clock override for deterministic seasonal checks.
+  static DateTime? debugChristmasClockOverride;
+
+  /// Returns `true` strictly between December 1 and December 31 (inclusive).
+  static bool isChristmasSeason({DateTime? now}) {
+    final current = (now ?? debugChristmasClockOverride ?? DateTime.now()).toLocal();
+    return current.month == DateTime.december;
+  }
+
+  /// Developer Settings override that unlocks & forces Christmas Mode outside Dec 1–31.
+  bool get devForceChristmasModeEnabled =>
+      extras['devForceChristmasModeEnabled'] == true;
+
+  UserProfilePrefs withDevForceChristmasMode(bool enabled) {
+    final nextExtras = Map<String, dynamic>.from(extras)
+      ..['devForceChristmasModeEnabled'] = enabled;
+    return copyWith(
+      christmasModeEnabled: enabled
+          ? true
+          : (UserProfilePrefs.isChristmasSeason() ? christmasModeEnabled : false),
+      extras: nextExtras,
+    );
+  }
+
+  /// Whether Christmas Mode toggles and activation are allowed right now.
+  bool isChristmasToggleAvailableAt({DateTime? now}) =>
+      devForceChristmasModeEnabled || isChristmasSeason(now: now);
+
+  bool get isChristmasToggleAvailable => isChristmasToggleAvailableAt();
+
+  bool get effectiveChristmasModeEnabled =>
+      christmasModeEnabled && isChristmasToggleAvailable;
+
+  /// Developer Settings preview override for Home Screen break/holiday cards:
+  /// `'none'`, `'winter_break'`, `'christmas'`, or `'new_year'`.
+  String get devHomeCardPreviewMode =>
+      (extras['devHomeCardPreviewMode'] as String?)?.trim() ?? 'none';
+
+  UserProfilePrefs withDevHomeCardPreviewMode(String mode) =>
+      withExtra('devHomeCardPreviewMode', mode.trim().isEmpty ? 'none' : mode.trim());
+
+  /// Grades: whether class averages are shown alongside overall average,
+  /// subject rows, subject details, and grade trend charts (default `true`).
+  bool get showClassAverages => (extras['showClassAverages'] as bool?) ?? true;
+
+  UserProfilePrefs withShowClassAverages(bool enabled) =>
+      withExtra('showClassAverages', enabled);
+
+  /// Grades: "Meglepetés jegyek" — hides new grade values until tapped/swiped
+  /// open in a surprise reveal modal and strips spoilers from notifications.
+  bool get surpriseGradesEnabled => extras['surpriseGradesEnabled'] == true;
+
+  UserProfilePrefs withSurpriseGradesEnabled(bool enabled) =>
+      withExtra('surpriseGradesEnabled', enabled);
+
+  static const Map<int, String> defaultSurpriseGradeMessages = <int, String>{
+    5: 'Zseniális ötös! Csak így tovább! 🎉',
+    4: 'Szép munka, erős négyes! 👏',
+    3: 'Megvan a hármas, legközelebb még jobb lesz! 💪',
+    2: 'Megúsztad, legközelebb húzz bele! 📚',
+    1: 'Ajjaj... de semmi gond, ki fogod javítani! ❤️‍🩹',
+  };
+
+  /// Custom reveal messages per grade value (`1`–`5`) for Surprise Grades.
+  Map<int, String> get surpriseGradeMessages {
+    final result = Map<int, String>.from(defaultSurpriseGradeMessages);
+    final raw = extras['surpriseGradeMessages'];
+    if (raw is Map) {
+      for (final entry in raw.entries) {
+        final grade = int.tryParse(entry.key.toString().trim());
+        final text = entry.value?.toString().trim() ?? '';
+        if (grade != null && grade >= 1 && grade <= 5 && text.isNotEmpty) {
+          result[grade] = text;
+        }
+      }
+    }
+    return result;
+  }
+
+  String surpriseGradeMessageFor(int? gradeValue) {
+    if (gradeValue == null || gradeValue < 1 || gradeValue > 5) {
+      return 'Új értékelés érkezett!';
+    }
+    return surpriseGradeMessages[gradeValue] ??
+        defaultSurpriseGradeMessages[gradeValue] ??
+        'Új értékelés érkezett!';
+  }
+
+  UserProfilePrefs withSurpriseGradeMessages(Map<int, String> messages) {
+    final encoded = <String, String>{};
+    for (int g = 1; g <= 5; g++) {
+      final clean = (messages[g] ?? '').trim();
+      if (clean.isNotEmpty) {
+        encoded['$g'] = clean;
+      }
+    }
+    return withExtra('surpriseGradeMessages', encoded);
+  }
+
   /// Whether the user has explicitly toggled Christmas Mode on or off.
   /// When `false`, December seasonal auto-enable may activate Christmas Mode
   /// without ever overriding an explicit user opt-out.
@@ -1046,14 +1269,19 @@ class UserProfilePrefs {
 
   /// Updates [christmasModeEnabled], persists explicit user opt-in/opt-out,
   /// and automatically syncs the Christmas launcher icon:
-  /// - Turning ON saves the current non-Christmas icon to [previousNormalIcon]
-  ///   and switches to `icon_christmas_cookies_oled` (on pure OLED) or
-  ///   `icon_christmas_cookies_red` (unless a Christmas icon is already active).
+  /// - Outside December 1–31 (unless [devForceChristmasModeEnabled] is true),
+  ///   manual activation is blocked and [christmasModeEnabled] stays `false`.
+  /// - Turning ON in December saves the current non-Christmas icon to
+  ///   [previousNormalIcon] and switches to a Christmas icon.
   /// - Turning OFF restores [previousNormalIcon].
   UserProfilePrefs withChristmasMode(
     bool enabled, {
     bool userExplicit = true,
+    DateTime? now,
   }) {
+    if (enabled && !isChristmasToggleAvailableAt(now: now)) {
+      return copyWith(christmasModeEnabled: false);
+    }
     final nextExtras = Map<String, dynamic>.from(extras);
     if (userExplicit) {
       nextExtras['christmasModeUserToggled'] = true;
@@ -1088,13 +1316,18 @@ class UserProfilePrefs {
   }
 
   /// Gracefully enables Christmas Mode during December if the user hasn't
-  /// explicitly turned it off (or set a manual preference).
+  /// explicitly turned it off, and strictly disables it outside December 1–31
+  /// (unless Developer Settings forces it for testing).
   UserProfilePrefs applySeasonalChristmasDefault({DateTime? now}) {
-    final current = now ?? DateTime.now();
-    if (current.month == DateTime.december &&
-        !christmasModeEnabled &&
-        !christmasModeUserToggled) {
-      return withChristmasMode(true, userExplicit: false);
+    final inSeason = isChristmasSeason(now: now);
+    if (!inSeason && !devForceChristmasModeEnabled) {
+      if (christmasModeEnabled) {
+        return copyWith(christmasModeEnabled: false);
+      }
+      return this;
+    }
+    if (inSeason && !christmasModeEnabled && !christmasModeUserToggled) {
+      return withChristmasMode(true, userExplicit: false, now: now);
     }
     return this;
   }
@@ -1106,6 +1339,31 @@ class UserProfilePrefs {
 
   UserProfilePrefs withHorizontalSwipeTarget(HorizontalSwipeTarget target) =>
       withExtra('horizontalSwipeTarget', target.key);
+
+  /// Active bottom navigation bar destinations (min 2, max 5, ordered).
+  List<BottomNavDestination> get bottomNavDestinations {
+    final raw = extras['bottomNavDestinations'];
+    if (raw is List) {
+      final parsed = raw
+          .map((e) => BottomNavDestination.fromId(e?.toString()))
+          .whereType<BottomNavDestination>()
+          .toList(growable: false);
+      if (parsed.length >= BottomNavDestination.minTabs) {
+        return BottomNavDestination.sanitize(parsed);
+      }
+    }
+    return BottomNavDestination.defaultTabs;
+  }
+
+  UserProfilePrefs withBottomNavDestinations(
+    List<BottomNavDestination> destinations,
+  ) {
+    final sanitized = BottomNavDestination.sanitize(destinations);
+    return withExtra(
+      'bottomNavDestinations',
+      sanitized.map((d) => d.id).toList(growable: false),
+    );
+  }
 
   /// Grades: whether the vocational Scholarship Calculator (`Ösztöndíj kalkulátor`)
   /// is enabled. When disabled, replaced with a clean overall average & grade
@@ -1408,6 +1666,7 @@ class UserProfilePrefs {
     bool? developerModeUnlocked,
     bool? uwuModeEnabled,
     bool? christmasModeEnabled,
+    bool? christmasReactiveCardSnowEnabled,
     String? appIconPreset,
     String? backgroundPreset,
     ModalCloseButtonMode? modalCloseMode,
@@ -1485,6 +1744,8 @@ class UserProfilePrefs {
           developerModeUnlocked ?? this.developerModeUnlocked,
       uwuModeEnabled: nextUwu,
       christmasModeEnabled: christmasModeEnabled ?? this.christmasModeEnabled,
+      christmasReactiveCardSnowEnabled: christmasReactiveCardSnowEnabled ??
+          this.christmasReactiveCardSnowEnabled,
       appIconPreset: appIconPreset ?? this.appIconPreset,
       backgroundPreset: backgroundPreset ?? this.backgroundPreset,
       modalCloseMode: modalCloseMode ?? this.modalCloseMode,
@@ -1551,6 +1812,7 @@ class UserProfilePrefs {
       'developerModeUnlocked': developerModeUnlocked,
       'uwuModeEnabled': uwuModeEnabled,
       'christmasModeEnabled': christmasModeEnabled,
+      'christmasReactiveCardSnowEnabled': christmasReactiveCardSnowEnabled,
       'appIconPreset': appIconPreset,
       'backgroundPreset': backgroundPreset,
       'modalCloseMode': modalCloseMode.name,
@@ -1693,6 +1955,8 @@ class UserProfilePrefs {
       developerModeUnlocked: json['developerModeUnlocked'] == true,
       uwuModeEnabled: json['uwuModeEnabled'] == true,
       christmasModeEnabled: json['christmasModeEnabled'] == true,
+      christmasReactiveCardSnowEnabled:
+          json['christmasReactiveCardSnowEnabled'] == true,
       appIconPreset: (json['appIconPreset'] as String?) ?? 'default',
       backgroundPreset: (json['backgroundPreset'] as String?) ?? 'pure_oled',
       modalCloseMode: modalCloseMode,
@@ -2001,6 +2265,8 @@ class TokenStorageService {
   static const _keyDeveloperModeUnlocked = 'kreta_dev_mode_unlocked';
   static const _keyUwuModeEnabled = 'kreta_uwu_mode_enabled';
   static const _keyChristmasModeEnabled = 'kreta_christmas_mode_enabled';
+  static const _keyChristmasReactiveCardSnow =
+      'kreta_christmas_reactive_card_snow';
   static const _keyAppIconPreset = 'kreta_app_icon_preset';
   static const _keyBackgroundPreset = 'kreta_background_preset';
   static const _keyModalCloseMode = 'kreta_modal_close_mode';
@@ -3110,6 +3376,9 @@ class TokenStorageService {
     } catch (_) {}
   }
 
+  static const String sharedPrefsBottomNavKey =
+      'tinta_bottom_nav_destinations_v1';
+
   /// Persists [prefs] immediately into [SharedPreferences] so UI rebuilds and
   /// restarts see updates synchronously without awaiting slow secure-storage I/O.
   static Future<void> saveProfilePrefsToSharedPrefs(
@@ -3119,6 +3388,10 @@ class TokenStorageService {
       final sp = await _safeSharedPrefs();
       if (sp == null) return;
       await sp.setBool(sharedPrefsMommyUnlockedKey, prefs.mommyModeUnlocked);
+      await sp.setStringList(
+        sharedPrefsBottomNavKey,
+        prefs.bottomNavDestinations.map((d) => d.id).toList(growable: false),
+      );
       await sp.setString(sharedPrefsProfileKey, jsonEncode(prefs.toJson()));
     } catch (_) {
       // Ignore in headless unit tests where platform channels are unmocked.
@@ -3141,6 +3414,18 @@ class TokenStorageService {
         loaded = UserProfilePrefs.fromJson(Map<String, dynamic>.from(decoded));
       }
       if (loaded == null) return null;
+      if (loaded.extras['bottomNavDestinations'] == null) {
+        final navIds = sp.getStringList(sharedPrefsBottomNavKey);
+        if (navIds != null && navIds.isNotEmpty) {
+          final parsedNav = navIds
+              .map(BottomNavDestination.fromId)
+              .whereType<BottomNavDestination>()
+              .toList(growable: false);
+          if (parsedNav.length >= BottomNavDestination.minTabs) {
+            loaded = loaded.withBottomNavDestinations(parsedNav);
+          }
+        }
+      }
       if (!unlockedFlag &&
           (loaded.mommyModeUnlocked ||
               loaded.extras['devMommyModeEnabled'] == true)) {
@@ -3187,6 +3472,8 @@ class TokenStorageService {
     final devUnlocked = values[_keyDeveloperModeUnlocked] == 'true';
     final uwuEnabled = values[_keyUwuModeEnabled] == 'true';
     final christmasEnabled = values[_keyChristmasModeEnabled] == 'true';
+    final christmasReactiveCardSnow =
+        values[_keyChristmasReactiveCardSnow] == 'true';
     final appIconPreset = values[_keyAppIconPreset] ?? 'default';
     final backgroundPreset = values[_keyBackgroundPreset] ?? 'pure_oled';
     final modalCloseName = values[_keyModalCloseMode];
@@ -3331,6 +3618,7 @@ class TokenStorageService {
       developerModeUnlocked: devUnlocked,
       uwuModeEnabled: uwuEnabled,
       christmasModeEnabled: christmasEnabled,
+      christmasReactiveCardSnowEnabled: christmasReactiveCardSnow,
       appIconPreset: appIconPreset,
       backgroundPreset: backgroundPreset,
       modalCloseMode: modalCloseMode,
@@ -3436,6 +3724,10 @@ class TokenStorageService {
         ),
         MapEntry(_keyUwuModeEnabled, prefs.uwuModeEnabled.toString()),
         MapEntry(_keyChristmasModeEnabled, prefs.christmasModeEnabled.toString()),
+        MapEntry(
+          _keyChristmasReactiveCardSnow,
+          prefs.christmasReactiveCardSnowEnabled.toString(),
+        ),
         MapEntry(_keyAppIconPreset, prefs.appIconPreset),
         MapEntry(_keyBackgroundPreset, prefs.backgroundPreset),
         MapEntry(_keyModalCloseMode, prefs.modalCloseMode.name),

@@ -562,7 +562,7 @@ void main() {
       );
       expect(
         find.byKey(const ValueKey<String>('appearance-live-activity-preview')),
-        findsOneWidget,
+        findsNothing,
       );
 
       // 2 primary Christmas icons visible, removed lights icon absent

@@ -90,6 +90,7 @@ class GradeStreakConfig {
   final Set<String> dismissedBreakGradeKeys;
   final int devBonusStreak;
   final int devBonusFreezes;
+  final int maxStreak;
   final DateTime? resetBaselineAt;
 
   const GradeStreakConfig({
@@ -99,6 +100,7 @@ class GradeStreakConfig {
     this.dismissedBreakGradeKeys = const <String>{},
     this.devBonusStreak = 0,
     this.devBonusFreezes = 0,
+    this.maxStreak = 0,
     this.resetBaselineAt,
   });
 
@@ -121,6 +123,7 @@ class GradeStreakConfig {
     Set<String>? dismissedBreakGradeKeys,
     int? devBonusStreak,
     int? devBonusFreezes,
+    int? maxStreak,
     DateTime? resetBaselineAt,
     bool clearResetBaseline = false,
   }) {
@@ -132,6 +135,7 @@ class GradeStreakConfig {
           dismissedBreakGradeKeys ?? this.dismissedBreakGradeKeys,
       devBonusStreak: devBonusStreak ?? this.devBonusStreak,
       devBonusFreezes: devBonusFreezes ?? this.devBonusFreezes,
+      maxStreak: maxStreak ?? this.maxStreak,
       resetBaselineAt:
           clearResetBaseline ? null : (resetBaselineAt ?? this.resetBaselineAt),
     );
@@ -147,6 +151,7 @@ class GradeStreakConfig {
             dismissedBreakGradeKeys.toList(growable: false),
         'devBonusStreak': devBonusStreak,
         'devBonusFreezes': devBonusFreezes,
+        'maxStreak': maxStreak,
         if (resetBaselineAt != null)
           'resetBaselineAt': resetBaselineAt!.toUtc().toIso8601String(),
       };
@@ -178,6 +183,7 @@ class GradeStreakConfig {
       dismissedBreakGradeKeys: parseSet(json['dismissedBreakGradeKeys']),
       devBonusStreak: (json['devBonusStreak'] as num?)?.toInt() ?? 0,
       devBonusFreezes: (json['devBonusFreezes'] as num?)?.toInt() ?? 0,
+      maxStreak: (json['maxStreak'] as num?)?.toInt() ?? 0,
       resetBaselineAt: json['resetBaselineAt'] != null
           ? DateTime.tryParse(json['resetBaselineAt'].toString())
           : null,
@@ -262,6 +268,7 @@ class GradeStreakService {
         if (decoded is Map<String, dynamic>) {
           final parsed = GradeStreakConfig.fromJson(decoded);
           _cache[key] = parsed;
+          Future.microtask(() => revision.value++);
           return parsed;
         }
       }
@@ -279,6 +286,21 @@ class GradeStreakService {
       final sp = await SharedPreferences.getInstance();
       await sp.setString(key, jsonEncode(config.toJson()));
     } catch (_) {}
+  }
+
+  /// Automatically persists [recomputedMaxStreak] when the stored record is
+  /// `0` or out of sync with the full chronological grade history.
+  Future<void> syncMaxStreakIfNeeded(
+    String accountKey,
+    int recomputedMaxStreak,
+  ) async {
+    final current = await loadConfig(accountKey);
+    if (recomputedMaxStreak > 0 && current.maxStreak != recomputedMaxStreak) {
+      await saveConfig(
+        accountKey,
+        current.copyWith(maxStreak: recomputedMaxStreak),
+      );
+    }
   }
 
   /// Counts completed school weeks in the current school year with 0 absences
@@ -380,6 +402,8 @@ class GradeStreakService {
 
     int streak = 0;
     int best = 0;
+    int fullHistoryStreak = 0;
+    int fullHistoryBest = 0;
     int usedFreezes = 0;
     final timeline = <StreakTimelineEntry>[];
     StreakTimelineEntry? lastUnfrozenBreak;
@@ -406,13 +430,6 @@ class GradeStreakService {
       weightedSums[subjKey] = nextSum;
       totalWeights[subjKey] = nextWeight;
 
-      // Respect Developer Options "Reset Streak" baseline for streak counting
-      // while keeping subject running averages accurate.
-      if (config.resetBaselineAt != null &&
-          !g.recordedAt.isAfter(config.resetBaselineAt!)) {
-        continue;
-      }
-
       final rule = config.ruleForSubject(g.subject.uid, g.subject.name);
       final bool isPositive;
       switch (rule) {
@@ -438,6 +455,22 @@ class GradeStreakService {
       }
 
       final gKey = gradeKey(g);
+      if (isPositive) {
+        fullHistoryStreak++;
+        if (fullHistoryStreak > fullHistoryBest) {
+          fullHistoryBest = fullHistoryStreak;
+        }
+      } else if (!config.frozenGradeKeys.contains(gKey)) {
+        fullHistoryStreak = 0;
+      }
+
+      // Respect Developer Options "Reset Streak" baseline for active streak
+      // counting while preserving full chronological history for Rekord.
+      if (config.resetBaselineAt != null &&
+          !g.recordedAt.isAfter(config.resetBaselineAt!)) {
+        continue;
+      }
+
       StreakStepOutcome outcome;
       if (isPositive) {
         streak++;
@@ -485,7 +518,8 @@ class GradeStreakService {
     }
 
     final effectiveCurrent = math.max(0, streak + config.devBonusStreak);
-    final effectiveBest = math.max(best, effectiveCurrent);
+    final historicalBest = math.max(fullHistoryBest, best);
+    final effectiveBest = math.max(historicalBest, effectiveCurrent);
     final totalEarned =
         math.max(0, flawless.totalFlawlessWeeks + config.devBonusFreezes);
     final availableFreezes = math.max(0, totalEarned - usedFreezes);
@@ -503,6 +537,100 @@ class GradeStreakService {
       restorableBreakEntry: lastUnfrozenBreak,
       streakBeforeRestorableBreak: streakBeforeLastBreak,
     );
+  }
+
+  /// Strictly calculates the longest consecutive streak achieved within the
+  /// `[windowStart, windowEnd]` calendar month window (using full chronological
+  /// subject averages up to [windowEnd] so `positiveImpact` has accurate
+  /// `avgBefore`, while resetting the streak counter at [windowStart]).
+  static int computeMonthlyPeakStreak({
+    required List<Grade> allGrades,
+    required DateTime windowStart,
+    required DateTime windowEnd,
+    required GradeStreakConfig config,
+    UserProfilePrefs? prefs,
+  }) {
+    final allow200 = prefs?.calcAllow200Weight ?? true;
+    final numericGrades = allGrades
+        .where((g) => g.numericValue != null && g.numericValue! >= 1 && g.numericValue! <= 5)
+        .toList()
+      ..sort((a, b) {
+        final c1 = a.recordedAt.compareTo(b.recordedAt);
+        if (c1 != 0) return c1;
+        final c2 = a.recordDate.compareTo(b.recordDate);
+        if (c2 != 0) return c2;
+        return a.uid.compareTo(b.uid);
+      });
+
+    final weightedSums = <String, double>{};
+    final totalWeights = <String, double>{};
+    int monthStreak = 0;
+    int monthBest = 0;
+
+    for (final g in numericGrades) {
+      final localDt = g.recordedAt.toLocal();
+      if (localDt.isAfter(windowEnd)) break;
+
+      final subjKey = g.subject.uid.trim().isNotEmpty
+          ? g.subject.uid.trim()
+          : g.subject.name.trim().toLowerCase();
+      final rawW = (g.weightPercentage ?? 100).toDouble();
+      final weight = rawW <= 0
+          ? 100.0
+          : (!allow200 && rawW > 100.0 ? 100.0 : rawW);
+      final value = g.numericValue!.toDouble();
+
+      final prevSum = weightedSums[subjKey] ?? 0.0;
+      final prevWeight = totalWeights[subjKey] ?? 0.0;
+      final double? avgBefore = prevWeight > 0 ? prevSum / prevWeight : null;
+
+      final nextSum = prevSum + value * weight;
+      final nextWeight = prevWeight + weight;
+      final avgAfter = nextSum / nextWeight;
+
+      weightedSums[subjKey] = nextSum;
+      totalWeights[subjKey] = nextWeight;
+
+      if (localDt.isBefore(windowStart)) {
+        continue;
+      }
+
+      final rule = config.ruleForSubject(g.subject.uid, g.subject.name);
+      final bool isPositive;
+      switch (rule) {
+        case StreakRuleMode.positiveImpact:
+          if (avgBefore == null) {
+            isPositive = g.numericValue! >= 4;
+          } else {
+            final raisesAverage = avgAfter > avgBefore + 1e-6;
+            final keepsPerfectFive =
+                avgBefore >= 4.999 && g.numericValue == 5;
+            isPositive = raisesAverage || keepsPerfectFive;
+          }
+          break;
+        case StreakRuleMode.minGrade5:
+          isPositive = g.numericValue! >= 5;
+          break;
+        case StreakRuleMode.minGrade4:
+          isPositive = g.numericValue! >= 4;
+          break;
+        case StreakRuleMode.minGrade3:
+          isPositive = g.numericValue! >= 3;
+          break;
+      }
+
+      final gKey = gradeKey(g);
+      if (isPositive) {
+        monthStreak++;
+        if (monthStreak > monthBest) {
+          monthBest = monthStreak;
+        }
+      } else if (!config.frozenGradeKeys.contains(gKey)) {
+        monthStreak = 0;
+      }
+    }
+
+    return monthBest;
   }
 
   /// Applies a `Szériamentő` token to [gradeKey] so the breaking grade no

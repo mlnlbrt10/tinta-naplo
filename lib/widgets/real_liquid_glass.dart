@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
@@ -463,7 +462,7 @@ class RealGlassActionButton extends StatelessWidget {
           width: width,
           height: height,
           useOwnLayer: useOwnLayer,
-          quality: RealLiquidGlassTheme.resolveQuality(),
+          quality: lgw.GlassQuality.standard,
           stretch: RealLiquidGlassTheme.buttonStretch,
           interactionScale: RealLiquidGlassTheme.buttonInteractionScale,
           shape: lgw.LiquidRoundedSuperellipse(borderRadius: borderRadius),
@@ -539,7 +538,7 @@ class RealGlassChip extends StatelessWidget {
           },
           enabled: onTap != null || onDeleted != null,
           useOwnLayer: true,
-          quality: RealLiquidGlassTheme.resolveQuality(),
+          quality: lgw.GlassQuality.standard,
           stretch: RealLiquidGlassTheme.buttonStretch,
           interactionScale: RealLiquidGlassTheme.buttonInteractionScale,
           shape: const lgw.LiquidRoundedSuperellipse(borderRadius: 999),
@@ -635,7 +634,7 @@ class RealGlassStepperButton extends StatelessWidget {
           width: size,
           height: size,
           useOwnLayer: true,
-          quality: RealLiquidGlassTheme.resolveQuality(),
+          quality: lgw.GlassQuality.standard,
           stretch: RealLiquidGlassTheme.buttonStretch,
           interactionScale: RealLiquidGlassTheme.buttonInteractionScale,
           shape: const lgw.LiquidOval(),
@@ -723,7 +722,7 @@ class RealGlassDialog extends StatelessWidget {
                               'real-glass-dialog-surface',
                             ),
                             useOwnLayer: true,
-                            quality: RealLiquidGlassTheme.resolveQuality(),
+                            quality: lgw.GlassQuality.standard,
                             shape: lgw.LiquidRoundedSuperellipse(
                               borderRadius: borderRadius,
                             ),

@@ -652,8 +652,8 @@ void main() {
         final fizInitDy = tester.getTopLeft(fizCard).dy;
         expect(bioInitDy, lessThan(fizInitDy));
 
-        // Tap 'Átlag ↑ (Javítandó)': Fizika (2.0) moves to slot 0 while Biológia (5.0) moves to slot 2
-        await tester.tap(find.text('Átlag ↑ (Javítandó)'));
+        // Tap 'Legrosszabb': Fizika (2.0) moves to slot 0 while Biológia (5.0) moves to slot 2
+        await tester.tap(find.text('Legrosszabb'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(tester.takeException(), isNull);

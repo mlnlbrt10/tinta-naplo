@@ -4,6 +4,7 @@ import '../services/token_storage_service.dart';
 import '../theme/minimalist_tokens.dart';
 import '../theme/oled_theme.dart';
 import 'glass_card.dart';
+import 'tinta_liquid_glass.dart';
 
 /// Shared dark-glass skeleton shimmer placeholder matching the exact `Főoldal`
 /// hero lesson card, filter chip bar, and circular-badge activity feed cards.
@@ -29,6 +30,8 @@ class _HomeSkeletonFeedState extends State<HomeSkeletonFeed>
     super.initState();
     _lifecycleState = WidgetsBinding.instance.lifecycleState;
     WidgetsBinding.instance.addObserver(this);
+    TintaLiquidGlassManager.backgroundEffectsPaused.addListener(_syncTicker);
+    TintaLiquidGlassManager.appForeground.addListener(_syncTicker);
     _shimmerController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1350),
@@ -40,7 +43,9 @@ class _HomeSkeletonFeedState extends State<HomeSkeletonFeed>
     final tickerEnabled = TickerMode.valuesOf(context).enabled;
     final routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     final appActive =
-        _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
+        (_lifecycleState == null || _lifecycleState == AppLifecycleState.resumed) &&
+        TintaLiquidGlassManager.isAppForeground &&
+        !TintaLiquidGlassManager.isBackgroundEffectsPaused;
     final shouldAnimate = tickerEnabled && routeIsCurrent && appActive;
     if (shouldAnimate && !_shimmerController.isAnimating) {
       _shimmerController.repeat();
@@ -58,11 +63,19 @@ class _HomeSkeletonFeedState extends State<HomeSkeletonFeed>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycleState = state;
+    if (state != AppLifecycleState.resumed) {
+      if (_shimmerController.isAnimating) {
+        _shimmerController.stop(canceled: false);
+      }
+      return;
+    }
     _syncTicker();
   }
 
   @override
   void dispose() {
+    TintaLiquidGlassManager.backgroundEffectsPaused.removeListener(_syncTicker);
+    TintaLiquidGlassManager.appForeground.removeListener(_syncTicker);
     WidgetsBinding.instance.removeObserver(this);
     _shimmerController.dispose();
     super.dispose();
@@ -362,6 +375,10 @@ mixin _ShimmerSweepMixin<T extends StatefulWidget>
   void initShimmer() {
     _lifecycleState = WidgetsBinding.instance.lifecycleState;
     WidgetsBinding.instance.addObserver(this);
+    TintaLiquidGlassManager.backgroundEffectsPaused.addListener(
+      syncShimmerTicker,
+    );
+    TintaLiquidGlassManager.appForeground.addListener(syncShimmerTicker);
     shimmerController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1350),
@@ -373,7 +390,9 @@ mixin _ShimmerSweepMixin<T extends StatefulWidget>
     final tickerEnabled = TickerMode.valuesOf(context).enabled;
     final routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     final appActive =
-        _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
+        (_lifecycleState == null || _lifecycleState == AppLifecycleState.resumed) &&
+        TintaLiquidGlassManager.isAppForeground &&
+        !TintaLiquidGlassManager.isBackgroundEffectsPaused;
     final shouldAnimate = tickerEnabled && routeIsCurrent && appActive;
     if (shouldAnimate && !shimmerController.isAnimating) {
       shimmerController.repeat();
@@ -391,10 +410,20 @@ mixin _ShimmerSweepMixin<T extends StatefulWidget>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycleState = state;
+    if (state != AppLifecycleState.resumed) {
+      if (shimmerController.isAnimating) {
+        shimmerController.stop(canceled: false);
+      }
+      return;
+    }
     syncShimmerTicker();
   }
 
   void disposeShimmer() {
+    TintaLiquidGlassManager.backgroundEffectsPaused.removeListener(
+      syncShimmerTicker,
+    );
+    TintaLiquidGlassManager.appForeground.removeListener(syncShimmerTicker);
     WidgetsBinding.instance.removeObserver(this);
     shimmerController.dispose();
   }

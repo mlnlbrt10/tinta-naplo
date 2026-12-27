@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,8 @@ import 'package:tinta_naplo/services/kreta_client.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
 import 'package:tinta_naplo/widgets/animation_helpers.dart';
+import 'package:tinta_naplo/widgets/christmas_snowfall_overlay.dart';
+import 'package:tinta_naplo/widgets/expandable_profile_card.dart';
 import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
 import 'package:tinta_naplo/widgets/native_ios_glass.dart';
 import 'package:tinta_naplo/widgets/tinta_liquid_glass.dart';
@@ -57,11 +60,12 @@ void main() {
   });
 
   group('Native SwiftUI iOS 26 Glass Source & Xcode Project Verification', () {
-    test('All 4 SwiftUI glass files exist, use iOS 26 APIs safely, and have balanced delimiters',
+    test('All native iOS 26 UIKit & SwiftUI glass files exist, use iOS 26 APIs safely, and have balanced delimiters',
         () {
       const swiftFiles = <String>[
         'ios/Runner/NativeLiquidGlassView.swift',
         'ios/Runner/NativeIosGlassTabBar.swift',
+        'ios/Runner/NativeGlassTabBar.swift',
         'ios/Runner/NativeIosGlassSegmentedBar.swift',
         'ios/Runner/NativeIosGlassControls.swift',
       ];
@@ -69,17 +73,9 @@ void main() {
         final file = File(path);
         expect(file.existsSync(), isTrue, reason: '$path must exist');
         final src = file.readAsStringSync();
-        expect(src, contains('import SwiftUI'));
-        expect(src, contains('UIHostingController'));
         expect(src, contains('backgroundColor = .clear'));
         expect(src, contains('isOpaque = false'));
-        expect(src, contains('#if compiler(>=6.2)'));
-        expect(src, contains('if #available(iOS 26.0, *)'));
-        expect(src, contains('.ultraThinMaterial'));
-        if (!path.endsWith('NativeIosGlassControls.swift') ||
-            src.contains('GlassEffectContainer')) {
-          expect(src, contains('.glassEffect('));
-        }
+        expect(src, contains('didMoveToWindow()'));
         // Simple brace & paren balance sanity check.
         var braces = 0;
         var parens = 0;
@@ -95,14 +91,34 @@ void main() {
       }
 
       expect(
-        File('ios/Runner/NativeIosGlassTabBar.swift').readAsStringSync(),
+        File('ios/Runner/NativeLiquidGlassView.swift').readAsStringSync(),
         allOf(
-          contains('GlassEffectContainer'),
-          contains('@Namespace'),
-          contains('.glassEffectID('),
-          contains('.zIndex(0)'),
-          contains('.zIndex(2)'),
-          contains('.foregroundStyle('),
+          contains('UIVisualEffectView'),
+          contains('UIGlassEffect(style: .regular)'),
+          contains('#if compiler(>=6.2)'),
+          contains('if #available(iOS 26.0, *)'),
+          contains('UIBlurEffect'),
+        ),
+      );
+      expect(
+        File('ios/Runner/NativeIosGlassTabBar.swift').readAsStringSync(),
+        allOf(<Matcher>[
+          contains('UITabBar'),
+          contains('UITabBarItem'),
+          contains('UITabBarDelegate'),
+          contains('house.fill'),
+          contains('star.fill'),
+          contains('calendar'),
+          contains('clock.fill'),
+          contains('envelope.fill'),
+        ]),
+      );
+      expect(
+        File('ios/Runner/NativeGlassTabBar.swift').readAsStringSync(),
+        allOf(
+          contains('UITabBar'),
+          contains('UITabBarItem'),
+          contains('UITabBarDelegate'),
         ),
       );
       expect(
@@ -111,6 +127,7 @@ void main() {
           contains('GlassEffectContainer'),
           contains('@Namespace'),
           contains('.glassEffectID('),
+          contains('glassRefreshID'),
           contains('.zIndex(0)'),
           contains('.zIndex(2)'),
           contains('.foregroundStyle('),
@@ -122,6 +139,7 @@ void main() {
           contains('Toggle('),
           contains('Slider('),
           contains('GlassEffectContainer'),
+          contains('glassRefreshID'),
         ),
       );
       for (final path in swiftFiles) {
@@ -303,6 +321,13 @@ void main() {
       'HomeScreen, TimetableScreen, and GradesScreen render NativeIosGlass widgets on iOS with zero BackdropFilter and working selection',
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
       (tester) async {
+        tester.view.physicalSize = const Size(375, 812);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
         final prefs = const UserProfilePrefs(
           liquidGlassEnabled: true,
         ).withDevRealLiquidGlassEnabled(true);
@@ -326,7 +351,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.byKey(const ValueKey<String>('home-messages-native-btn')),
+          find.byKey(const ValueKey<String>('grade-streak-header-pill')),
           findsOneWidget,
         );
         expect(find.byType(lgw.GlassTabBar), findsNothing);
@@ -389,9 +414,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
 
         expect(
-          find.byKey(const ValueKey<String>('native-ios-grades-calc-btn')),
+          find.byKey(const ValueKey<String>('grades-average-calculator-btn')),
           findsOneWidget,
         );
+        expect(find.byType(FloatingActionButton), findsNothing);
         expect(find.byType(BackdropFilter), findsNothing);
 
         await tester.pump(const Duration(seconds: 20));
@@ -499,5 +525,375 @@ void main() {
         );
       },
     );
+
+    test('Native glass files are crystal-clear (un-tinted), segmented bar morphs via selectionNamespace, and iOS alternate icons + springs match specs',
+        () {
+      const glassFiles = <String>[
+        'ios/Runner/NativeLiquidGlassView.swift',
+        'ios/Runner/NativeGlassTabBar.swift',
+        'ios/Runner/NativeIosGlassTabBar.swift',
+        'ios/Runner/NativeIosGlassSegmentedBar.swift',
+        'ios/Runner/NativeIosGlassControls.swift',
+      ];
+      for (final path in glassFiles) {
+        final src = File(path).readAsStringSync();
+        expect(
+          src,
+          isNot(contains('.regular.tint(')),
+          reason: '$path must use pure un-tinted Liquid Glass',
+        );
+      }
+
+      final segSrc =
+          File('ios/Runner/NativeIosGlassSegmentedBar.swift').readAsStringSync();
+      expect(segSrc, contains('@Namespace private var selectionNamespace'));
+      expect(
+        segSrc,
+        contains('.glassEffectID("selected_pill", in: selectionNamespace)'),
+      );
+      expect(
+        segSrc,
+        contains('withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78))'),
+      );
+      expect(segSrc, contains('glassRefreshID'));
+
+      // Verify Info.plist & project.pbxproj wire both Christmas icons + classic identically.
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      final pbx = File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();
+      for (final key in const <String>[
+        'icon_classic',
+        'icon_christmas_cookies_oled',
+        'icon_christmas_cookies_red',
+      ]) {
+        expect(plist, contains('<key>$key</key>'));
+        expect(pbx, contains('$key@2x.png in Resources'));
+        expect(pbx, contains('$key@3x.png in Resources'));
+        expect(File('ios/Runner/AlternateIcons/$key@2x.png').existsSync(), isTrue);
+        expect(File('ios/Runner/AlternateIcons/$key@3x.png').existsSync(), isTrue);
+      }
+
+      // Verify critically-tuned spring parameters (1.0, 380.0, 26.0).
+      expect(kLiquidPillSpring.mass, 1.0);
+      expect(kLiquidPillSpring.stiffness, 380.0);
+      expect(kLiquidPillSpring.damping, 26.0);
+    });
+
+    testWidgets(
+      'GradesScreen iOS header hosts compact NativeIosGlassButton calculator pill with no FAB, Home filter bar has no icons, and Profile boomerang stays legible mid-dismiss',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 932);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        NativeIosLiquidGlassSurface.useNativeIosPlatformViewOverride = true;
+        addTearDown(() {
+          NativeIosLiquidGlassSurface.useNativeIosPlatformViewOverride = null;
+        });
+
+        final prefs = const UserProfilePrefs(
+          liquidGlassEnabled: true,
+        ).withExtra('demoModeEnabled', true);
+
+        // 1. Grades average calculator button is a compact NativeIosGlassButton capsule pill in the header row (no FAB)
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: prefs,
+            child: GradesScreen(
+              allGrades: const <Grade>[],
+              prefs: prefs,
+              onPrefsChanged: (_) {},
+              onRefresh: () async {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(find.byType(FloatingActionButton), findsNothing);
+        final calcBtnFinder =
+            find.byKey(const ValueKey<String>('grades-average-calculator-btn'));
+        expect(calcBtnFinder, findsOneWidget);
+        final calcBtn = tester.widget<NativeIosGlassButton>(calcBtnFinder);
+        expect(calcBtn.shape, NativeIosGlassButtonShape.capsule);
+        final calcRect = tester.getRect(calcBtnFinder);
+        expect(calcRect.height, closeTo(34.0, 1.0));
+        expect(calcRect.top, lessThan(400.0));
+
+        // 2. Home top filter bar sends text labels ONLY (no leading icons)
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: prefs,
+            child: HomeScreen(
+              initialSession: _iosDemoSession(),
+              kretaClient: KretaClient(),
+              prefs: prefs,
+              onPrefsChanged: (_) {},
+              onLogout: () async {},
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+
+        final segBars = tester
+            .widgetList<NativeIosGlassSegmentedBar>(
+              find.byType(NativeIosGlassSegmentedBar),
+            )
+            .where((bar) => bar.items.any((i) => i.label == 'Számonkérések'))
+            .toList();
+        expect(segBars, isNotEmpty);
+        for (final item in segBars.first.items) {
+          expect(item.sfSymbol, isNull);
+          expect(item.fallbackIcon, isNull);
+        }
+
+        // 3. Profile sheet opens and closes via unified boomerang without premature fade-out
+        await tester.tap(find.byType(ProfileTopBarAvatar));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          find.byKey(const ValueKey<String>('profile-floating-sheet-surface')),
+          findsOneWidget,
+        );
+        await tester.pumpAndSettle();
+
+        // Dismiss via top-left scrim tap and verify content stays visible mid-dismiss
+        await tester.tapAt(const Offset(24, 48));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+        final surfaceFinder =
+            find.byKey(const ValueKey<String>('profile-floating-sheet-surface'));
+        expect(surfaceFinder, findsOneWidget);
+        final opacityWidgets = tester.widgetList<Opacity>(
+          find.ancestor(of: surfaceFinder, matching: find.byType(Opacity)),
+        );
+        for (final op in opacityWidgets) {
+          expect(op.opacity, greaterThan(0.9));
+        }
+
+        await tester.pumpAndSettle();
+        expect(surfaceFinder, findsNothing);
+
+        await tester.pump(const Duration(seconds: 20));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 20));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'iOS root Stack renders snowfall strictly BELOW child/UiKitViews and anchors bottom nav flush at bottom: 0',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final prefs = const UserProfilePrefs(
+          liquidGlassEnabled: true,
+          christmasModeEnabled: true,
+        ).withExtra('demoModeEnabled', true);
+
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: prefs,
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(390, 844),
+                padding: EdgeInsets.only(top: 47, bottom: 34),
+              ),
+              child: HomeScreen(
+                initialSession: _iosDemoSession(),
+                kretaClient: KretaClient(),
+                prefs: prefs,
+                onPrefsChanged: (_) {},
+                onLogout: () async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+
+        // 1. Verify bottom nav Positioned is anchored flush at bottom: 0.
+        final posWidget = tester.widget<Positioned>(
+          find.byKey(const ValueKey<String>('ios-bottom-nav-positioned')),
+        );
+        expect(posWidget.bottom, equals(0.0));
+        expect(posWidget.left, equals(0.0));
+        expect(posWidget.right, equals(0.0));
+        expect(posWidget.height, equals(54.0 + 34.0));
+
+        // 2. Verify snowfall foreground CustomPaint is strictly BEFORE (below)
+        //    the Scaffold/UiKitView subtree in ChristmasSnowOverlay's Stack.
+        final snowOverlayFinder = find.byType(ChristmasSnowOverlay);
+        expect(snowOverlayFinder, findsOneWidget);
+        final stackWidget = tester.widget<Stack>(
+          find.descendant(
+            of: snowOverlayFinder,
+            matching: find.byType(Stack),
+          ).first,
+        );
+        final children = stackWidget.children;
+        final fgSnowIdx = children.indexWhere((w) {
+          if (w is Positioned) {
+            return find
+                .descendant(
+                  of: find.byWidget(w),
+                  matching: find.byKey(
+                    const ValueKey<String>('christmas-snow-foreground-layer'),
+                  ),
+                )
+                .evaluate()
+                .isNotEmpty;
+          }
+          return false;
+        });
+        final childIdx = children.indexWhere(
+          (w) => w.key == const ValueKey<String>('christmas-snow-scroll-listener'),
+        );
+        expect(fgSnowIdx, greaterThanOrEqualTo(0));
+        expect(childIdx, greaterThan(fgSnowIdx));
+
+        await tester.pump(const Duration(seconds: 20));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 20));
+      },
+    );
+
+    testWidgets(
+      'AdaptiveBackgroundScaffold + buildAdaptiveTransparentAppBar pins frosted BackdropFilter header on iOS',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (tester) async {
+        const prefs = UserProfilePrefs(
+          themeStyle: AppThemeStyle.oledPureBlack,
+          liquidGlassEnabled: true,
+        );
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: prefs,
+            child: Builder(
+              builder: (context) => AdaptiveBackgroundScaffold(
+                prefs: prefs,
+                appBar: buildAdaptiveTransparentAppBar(
+                  context,
+                  title: 'Megjelenés és témák',
+                ),
+                body: ListView(
+                  children: const [
+                    SizedBox(height: 1200, child: Text('Content')),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final backdropFinder = find.byType(BackdropFilter);
+        expect(backdropFinder, findsOneWidget);
+        final backdrop = tester.widget<BackdropFilter>(backdropFinder);
+        expect(
+          backdrop.filter,
+          equals(ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22)),
+        );
+      },
+    );
+
+    testWidgets(
+      'iOS FrostedBottomSheetSurface anchors flush to bottom of screen with internal safe area padding',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (tester) async {
+        tester.view.physicalSize = const Size(375, 812);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        const prefs = UserProfilePrefs(liquidGlassEnabled: true);
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(375, 812),
+              padding: EdgeInsets.only(top: 47, bottom: 34),
+              viewPadding: EdgeInsets.only(top: 47, bottom: 34),
+            ),
+            child: _wrapIos(
+              prefs: prefs,
+              child: Builder(
+                builder: (context) => Center(
+                  child: ElevatedButton(
+                    onPressed: () {
+                      showFloatingGlassSheet<void>(
+                        context: context,
+                        prefs: prefs,
+                        builder: (_) => const FrostedBottomSheetSurface(
+                          key: ValueKey<String>('ios-flush-sheet'),
+                          prefs: prefs,
+                          padding: EdgeInsets.fromLTRB(16, 8, 16, 12),
+                          child: SizedBox(
+                            height: 120,
+                            child: Text('Flush Content'),
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Open Sheet'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.text('Open Sheet'));
+        await tester.pumpAndSettle();
+
+        final cardRect = tester.getRect(
+          find
+              .descendant(
+                of: find.byKey(const ValueKey<String>('ios-flush-sheet')),
+                matching: find.byType(Material),
+              )
+              .first,
+        );
+        expect(cardRect.bottom, closeTo(812.0, 0.5));
+        expect(cardRect.left, closeTo(0.0, 0.5));
+        expect(cardRect.right, closeTo(375.0, 0.5));
+
+        final innerTextRect = tester.getRect(find.text('Flush Content'));
+        expect(812.0 - innerTextRect.bottom, greaterThanOrEqualTo(34.0));
+      },
+    );
+
+    test('iOS AlternateIcons PNGs are valid 100% opaque RGB PNGs at 120x120 and 180x180', () {
+      const pngSig = <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+      for (final name in const <String>[
+        'icon_classic',
+        'icon_christmas_cookies_oled',
+        'icon_christmas_cookies_red',
+      ]) {
+        for (final pair in const <(String, int)>[('@2x', 120), ('@3x', 180)]) {
+          final file = File('ios/Runner/AlternateIcons/$name${pair.$1}.png');
+          expect(file.existsSync(), isTrue);
+          final bytes = file.readAsBytesSync();
+          expect(bytes.sublist(0, 8), equals(pngSig));
+          final bd = ByteData.sublistView(bytes);
+          final w = bd.getUint32(16);
+          final h = bd.getUint32(20);
+          final bitDepth = bytes[24];
+          final colorType = bytes[25];
+          expect(w, equals(pair.$2));
+          expect(h, equals(pair.$2));
+          expect(bitDepth, equals(8));
+          expect(colorType, equals(2)); // 8-bit RGB, zero alpha
+        }
+      }
+    });
   });
 }

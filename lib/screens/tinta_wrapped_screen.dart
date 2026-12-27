@@ -11,9 +11,10 @@ import '../widgets/animation_helpers.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/tinta_toast.dart';
 
-/// Full-screen Spotify-Wrapped-style interactive story experience for both
-/// `Félévi Wrapped` and `Év végi Wrapped`, featuring tap left/right navigation,
-/// animated top progress bars, kinetic OLED typography, and PNG summary export.
+/// Full-screen interactive story experience for `Tinta Napló Wrapped`
+/// (Félévi / Év végi) and `Havi Összefoglaló`, featuring tap left/right
+/// navigation, animated progress bars, Student Personality Archetype finale,
+/// and PNG summary card export.
 class TintaWrappedScreen extends StatefulWidget {
   final TintaWrappedStats stats;
   final UserProfilePrefs prefs;
@@ -30,12 +31,14 @@ class TintaWrappedScreen extends StatefulWidget {
 
 class _TintaWrappedScreenState extends State<TintaWrappedScreen>
     with TickerProviderStateMixin {
-  static const int _slideCount = 6;
-  static const Duration _slideDuration = Duration(milliseconds: 6500);
+  static const Duration _slideDuration = Duration(milliseconds: 6800);
 
   int _currentSlide = 0;
   bool _isSharing = false;
   final GlobalKey _summaryCardKey = GlobalKey();
+
+  bool get _isMonthly => widget.stats.period == TintaWrappedPeriod.monthly;
+  int get _slideCount => _isMonthly ? 6 : 7;
 
   late final AnimationController _progressCtrl = AnimationController(
     vsync: this,
@@ -48,13 +51,23 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
       }
     });
 
-  static const List<List<Color>> _slidePalettes = <List<Color>>[
+  static const List<List<Color>> _wrappedPalettes = <List<Color>>[
     <Color>[Color(0xFF06B6D4), Color(0xFF3B82F6)], // Intro
     <Color>[Color(0xFF10B981), Color(0xFF22C55E)], // Best & Most Improved
     <Color>[Color(0xFFF97316), Color(0xFFEC4899)], // Distribution & Streak
-    <Color>[Color(0xFF38BDF8), Color(0xFF818CF8)], // Attendance & Punctuality
+    <Color>[Color(0xFF38BDF8), Color(0xFF818CF8)], // Workload & Attendance
     <Color>[Color(0xFFA855F7), Color(0xFFF43F5E)], // Fun Highlights
+    <Color>[Color(0xFFEC4899), Color(0xFF8B5CF6)], // Student Archetype
     <Color>[Color(0xFF0EA5E9), Color(0xFF6366F1)], // Shareable Summary
+  ];
+
+  static const List<List<Color>> _monthlyPalettes = <List<Color>>[
+    <Color>[Color(0xFF06B6D4), Color(0xFF3B82F6)], // Monthly Intro
+    <Color>[Color(0xFF10B981), Color(0xFF22C55E)], // Best Subject & Workload
+    <Color>[Color(0xFFF97316), Color(0xFFEC4899)], // Distribution & Streak
+    <Color>[Color(0xFF38BDF8), Color(0xFF818CF8)], // Attendance
+    <Color>[Color(0xFFEC4899), Color(0xFF8B5CF6)], // Monthly Archetype
+    <Color>[Color(0xFF0EA5E9), Color(0xFF6366F1)], // Monthly Summary Card
   ];
 
   @override
@@ -120,13 +133,18 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
       final ts = DateTime.now().millisecondsSinceEpoch;
       final ok = await TintaWrappedService.shareSummaryCardPng(
         bytes,
-        fileName: 'tinta_wrapped_${widget.stats.period.key}_$ts.png',
+        fileName: 'tinta_naplo_wrapped_${widget.stats.period.key}_$ts.png',
         shareText:
-            '${widget.stats.period.title} (${widget.stats.schoolYearLabel}) • Tinta Napló',
+            '${widget.stats.period.title} (${widget.stats.periodDisplayLabel}) • Tinta Napló',
       );
       if (!mounted) return;
       if (ok) {
-        TintaToast.success(context, 'Wrapped kártya készen áll a megosztásra!');
+        TintaToast.success(
+          context,
+          _isMonthly
+              ? 'Havi Összefoglaló kártya készen áll a megosztásra!'
+              : 'Tinta Napló Wrapped kártya készen áll a megosztásra!',
+        );
       } else {
         TintaToast.info(
           context,
@@ -146,7 +164,8 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
 
   @override
   Widget build(BuildContext context) {
-    final palette = _slidePalettes[_currentSlide];
+    final palettes = _isMonthly ? _monthlyPalettes : _wrappedPalettes;
+    final palette = palettes[_currentSlide.clamp(0, palettes.length - 1)];
     final topPad = MediaQuery.paddingOf(context).top;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
     final uwuOn = widget.prefs.uwuModeEnabled;
@@ -159,7 +178,6 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
         body: Stack(
           fit: StackFit.expand,
           children: [
-            // Animated OLED ambient radial background matching the current slide
             AnimatedContainer(
               duration: const Duration(milliseconds: 520),
               curve: Curves.easeOutCubic,
@@ -176,8 +194,6 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
                 ),
               ),
             ),
-
-            // Left/Right tap navigation + long-press pause gesture surface
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onLongPressStart: (_) => _progressCtrl.stop(canceled: false),
@@ -257,7 +273,9 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
                               ),
                             ),
                             child: Text(
-                              '${widget.stats.period.badge} • ${widget.stats.schoolYearLabel}',
+                              _isMonthly
+                                  ? widget.stats.periodDisplayLabel.toUpperCase()
+                                  : '${widget.stats.periodDisplayLabel} • ${widget.stats.period.badge}',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 10.5,
@@ -300,8 +318,6 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
                           ),
                         ],
                       ),
-
-                      // Slide content with smooth kinetic transition
                       Expanded(
                         child: AnimatedSwitcher(
                           duration: const Duration(milliseconds: 380),
@@ -325,8 +341,6 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
                           ),
                         ),
                       ),
-
-                      // Footer navigation hint
                       if (_currentSlide < _slideCount - 1)
                         Padding(
                           padding: EdgeInsets.only(top: topPad > 0 ? 6 : 8),
@@ -357,6 +371,22 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
   Widget _buildSlide(int idx, List<Color> palette) {
     final s = widget.stats;
     final uwuOn = widget.prefs.uwuModeEnabled;
+    if (_isMonthly) {
+      switch (idx) {
+        case 0:
+          return _buildIntroSlide(s, palette, uwuOn);
+        case 1:
+          return _buildMonthlyHighlightsSlide(s, palette, uwuOn);
+        case 2:
+          return _buildDistributionAndStreakSlide(s, palette, uwuOn);
+        case 3:
+          return _buildWorkloadAndAttendanceSlide(s, palette, uwuOn);
+        case 4:
+          return _buildArchetypeSlide(s, palette, uwuOn);
+        default:
+          return _buildSummaryShareSlide(s, palette, uwuOn);
+      }
+    }
     switch (idx) {
       case 0:
         return _buildIntroSlide(s, palette, uwuOn);
@@ -365,20 +395,33 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
       case 2:
         return _buildDistributionAndStreakSlide(s, palette, uwuOn);
       case 3:
-        return _buildAttendanceSlide(s, palette, uwuOn);
+        return _buildWorkloadAndAttendanceSlide(s, palette, uwuOn);
       case 4:
         return _buildFunHighlightsSlide(s, palette, uwuOn);
+      case 5:
+        return _buildArchetypeSlide(s, palette, uwuOn);
       default:
         return _buildSummaryShareSlide(s, palette, uwuOn);
     }
   }
 
-  // Slide 1: Intro — Total grades received this term/year
+  String _formatDelta(double delta) {
+    final formatted = delta.abs().toStringAsFixed(2).replaceAll('.', ',');
+    return delta >= 0 ? '+$formatted' : '-$formatted';
+  }
+
+  // Slide 1: Intro - Total grades received + weighted average & delta
   Widget _buildIntroSlide(
     TintaWrappedStats s,
     List<Color> palette,
     bool uwuOn,
   ) {
+    final delta = s.averageDelta;
+    final hasDelta = delta != null && delta.abs() >= 0.01;
+    final deltaColor = (delta ?? 0) >= 0
+        ? const Color(0xFF22C55E)
+        : const Color(0xFFEF4444);
+
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -394,18 +437,28 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
         ),
         const SizedBox(height: 10),
         Text(
-          uwuLabel(s.period.title, enabled: uwuOn),
+          uwuLabel(
+            _isMonthly
+                ? 'Havi Összefoglaló\n${s.periodDisplayLabel}'
+                : s.period.title,
+            enabled: uwuOn,
+          ),
           style: const TextStyle(
             color: Colors.white,
-            fontSize: 38,
+            fontSize: 36,
             fontWeight: FontWeight.w900,
-            height: 1.05,
+            height: 1.08,
             letterSpacing: -1.1,
           ),
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 26),
         Text(
-          uwuLabel('Összesen ennyi jegyet gyűjtöttél:', enabled: uwuOn),
+          uwuLabel(
+            _isMonthly
+                ? 'Ennyi jegyet szereztél az előző hónapban:'
+                : 'Összesen ennyi jegyet gyűjtöttél:',
+            enabled: uwuOn,
+          ),
           style: TextStyle(
             color: Colors.white.withValues(alpha: 0.72),
             fontSize: 16,
@@ -438,16 +491,43 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
             ),
-            child: Text(
-              uwuLabel(
-                'Összesített átlagod: ${s.overallAverage!.toStringAsFixed(2).replaceAll('.', ',')}',
-                enabled: uwuOn,
-              ),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  uwuLabel(
+                    'Súlyozott átlag: ${s.overallAverage!.toStringAsFixed(2).replaceAll('.', ',')}',
+                    enabled: uwuOn,
+                  ),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (hasDelta) ...[
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: deltaColor.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      _formatDelta(delta),
+                      style: TextStyle(
+                        color: deltaColor,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
@@ -455,7 +535,62 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
     );
   }
 
-  // Slide 2: Best & Most Improved Subject
+  // Monthly Slide 2: Best Subject, Exams & Homeworks
+  Widget _buildMonthlyHighlightsSlide(
+    TintaWrappedStats s,
+    List<Color> palette,
+    bool uwuOn,
+  ) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          uwuLabel('HÓNAP CSÚCSPONTJAI', enabled: uwuOn),
+          style: TextStyle(
+            color: palette[0],
+            fontSize: 13,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.4,
+          ),
+        ),
+        const SizedBox(height: 18),
+        _WrappedGlassTile(
+          accent: palette[0],
+          icon: Icons.workspace_premium_rounded,
+          eyebrow: uwuLabel('Legjobb tantárgyad', enabled: uwuOn),
+          headline: s.bestSubjectName,
+          detail: s.bestSubjectAverage != null
+              ? 'Havi átlag: ${s.bestSubjectAverage!.toStringAsFixed(2).replaceAll('.', ',')}'
+              : 'Nincs elég adat',
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: _WrappedMiniStat(
+                value: '${s.totalExamsCount} db',
+                label: uwuLabel('Számonkérés', enabled: uwuOn),
+                color: const Color(0xFFF59E0B),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _WrappedMiniStat(
+                value: s.totalHomeworksCount > 0
+                    ? '${s.completedHomeworksCount}/${s.totalHomeworksCount}'
+                    : '${s.completedHomeworksCount} db',
+                label: uwuLabel('Kész házi', enabled: uwuOn),
+                color: const Color(0xFF00BFA5),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // Slide 2 (Wrapped): Best & Most Improved Subject
   Widget _buildSubjectsSlide(
     TintaWrappedStats s,
     List<Color> palette,
@@ -502,7 +637,7 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
     );
   }
 
-  // Slide 3: Grade Distribution & Highest Streak
+  // Slide 3: Grade Distribution (strictly 0% fill for 0 count!) & Highest Streak
   Widget _buildDistributionAndStreakSlide(
     TintaWrappedStats s,
     List<Color> palette,
@@ -510,7 +645,7 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
   ) {
     final maxCount = [
       for (int g = 5; g >= 1; g--) s.gradeCounts[g] ?? 0,
-    ].fold<int>(1, (a, b) => a > b ? a : b);
+    ].fold<int>(0, (a, b) => a > b ? a : b);
 
     const gradeColors = <int, Color>{
       5: Color(0xFF22C55E),
@@ -535,66 +670,80 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
         ),
         const SizedBox(height: 16),
         for (int grade = 5; grade >= 1; grade--) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 24,
-                  child: Text(
-                    '$grade',
-                    style: TextStyle(
-                      color: gradeColors[grade],
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: Container(
-                      height: 18,
-                      color: Colors.white.withValues(alpha: 0.08),
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor:
-                            ((s.gradeCounts[grade] ?? 0) / maxCount)
-                                .clamp(0.03, 1.0),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: gradeColors[grade],
-                            borderRadius: BorderRadius.circular(999),
-                          ),
+          Builder(
+            builder: (_) {
+              final count = s.gradeCounts[grade] ?? 0;
+              final double fillFraction = (count <= 0 || maxCount <= 0)
+                  ? 0.0
+                  : (count / maxCount).clamp(0.04, 1.0);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: Text(
+                        '$grade',
+                        style: TextStyle(
+                          color: gradeColors[grade],
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
                         ),
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                SizedBox(
-                  width: 34,
-                  child: Text(
-                    '${s.gradeCounts[grade] ?? 0}',
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      fontFeatures: [FontFeature.tabularFigures()],
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          height: 18,
+                          color: Colors.white.withValues(alpha: 0.08),
+                          alignment: Alignment.centerLeft,
+                          child: fillFraction <= 0.0
+                              ? const SizedBox.shrink()
+                              : FractionallySizedBox(
+                                  key: ValueKey<String>(
+                                    'wrapped-grade-bar-$grade',
+                                  ),
+                                  widthFactor: fillFraction,
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: gradeColors[grade],
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      width: 34,
+                      child: Text(
+                        '$count',
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
         ],
         const SizedBox(height: 18),
         _WrappedGlassTile(
           accent: const Color(0xFFF97316),
           icon: Icons.local_fire_department_rounded,
-          eyebrow: uwuLabel('Legnagyobb szériád', enabled: uwuOn),
+          eyebrow: uwuLabel(
+            _isMonthly ? 'Legnagyobb havi széria' : 'Legnagyobb szériád',
+            enabled: uwuOn,
+          ),
           headline: '${s.highestStreak} jegy zsinórban',
           detail: uwuLabel(
             'Elérhető Szériamentő: ${s.availableFreezes} db',
@@ -605,8 +754,8 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
     );
   }
 
-  // Slide 4: Attendance / Punctuality
-  Widget _buildAttendanceSlide(
+  // Slide 4: Workload (Exams & Homeworks) & Attendance / Punctuality
+  Widget _buildWorkloadAndAttendanceSlide(
     TintaWrappedStats s,
     List<Color> palette,
     bool uwuOn,
@@ -616,7 +765,7 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          uwuLabel('JELENLÉT & PONTOSSÁG', enabled: uwuOn),
+          uwuLabel('JELENLÉT & TELJESÍTMÉNY', enabled: uwuOn),
           style: TextStyle(
             color: palette[0],
             fontSize: 13,
@@ -629,7 +778,7 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
           '~${s.estimatedTotalLessons}',
           style: const TextStyle(
             color: Colors.white,
-            fontSize: 64,
+            fontSize: 60,
             fontWeight: FontWeight.w900,
             height: 1.0,
             letterSpacing: -1.6,
@@ -644,7 +793,7 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
             fontWeight: FontWeight.w600,
           ),
         ),
-        const SizedBox(height: 22),
+        const SizedBox(height: 20),
         Row(
           children: [
             Expanded(
@@ -657,8 +806,8 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
             const SizedBox(width: 10),
             Expanded(
               child: _WrappedMiniStat(
-                value: '${s.lateMinutes} p',
-                label: uwuLabel('Összes késés', enabled: uwuOn),
+                value: '${s.lateCount} (${s.lateMinutes}p)',
+                label: uwuLabel('Késés', enabled: uwuOn),
                 color: const Color(0xFFF59E0B),
               ),
             ),
@@ -672,11 +821,35 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
             ),
           ],
         ),
+        if (!_isMonthly) ...[
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _WrappedMiniStat(
+                  value: '${s.totalExamsCount} db',
+                  label: uwuLabel('Számonkérés', enabled: uwuOn),
+                  color: const Color(0xFFA855F7),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _WrappedMiniStat(
+                  value: s.totalHomeworksCount > 0
+                      ? '${s.completedHomeworksCount}/${s.totalHomeworksCount}'
+                      : '${s.completedHomeworksCount} db',
+                  label: uwuLabel('Kész házi', enabled: uwuOn),
+                  color: const Color(0xFF00BFA5),
+                ),
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
 
-  // Slide 5: Fun Highlights
+  // Slide 5 (Wrapped): Fun Highlights
   Widget _buildFunHighlightsSlide(
     TintaWrappedStats s,
     List<Color> palette,
@@ -732,7 +905,131 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
     );
   }
 
-  // Slide 6: Final Shareable Summary Card
+  // Finale Insight Slide: Student Personality Archetype ("Tanulói személyiségtípus")
+  Widget _buildArchetypeSlide(
+    TintaWrappedStats s,
+    List<Color> palette,
+    bool uwuOn,
+  ) {
+    final arch = s.archetype;
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          uwuLabel('TANULÓI SZEMÉLYISÉGTÍPUS', enabled: uwuOn),
+          style: TextStyle(
+            color: arch.accentColor,
+            fontSize: 13,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.4,
+          ),
+        ),
+        const SizedBox(height: 18),
+        Container(
+          key: const ValueKey<String>('tinta-wrapped-archetype-card'),
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(26),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                arch.accentColor.withValues(alpha: 0.28),
+                Colors.white.withValues(alpha: 0.06),
+              ],
+            ),
+            border: Border.all(
+              color: arch.accentColor.withValues(alpha: 0.55),
+              width: 1.3,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: arch.accentColor.withValues(alpha: 0.20),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Text(
+                      arch.emoji,
+                      style: const TextStyle(fontSize: 30),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          uwuLabel(arch.title, enabled: uwuOn),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900,
+                            height: 1.12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text(
+                uwuLabel(arch.subtitle, enabled: uwuOn),
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.85),
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.35,
+                ),
+              ),
+              const SizedBox(height: 16),
+              for (final trait in arch.traits) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Icon(
+                          Icons.check_circle_outline_rounded,
+                          size: 15,
+                          color: arch.accentColor,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          uwuLabel(trait, enabled: uwuOn),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            height: 1.32,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // Final Shareable Summary Card
   Widget _buildSummaryShareSlide(
     TintaWrappedStats s,
     List<Color> palette,
@@ -740,170 +1037,207 @@ class _TintaWrappedScreenState extends State<TintaWrappedScreen>
   ) {
     final avgText = s.overallAverage != null
         ? s.overallAverage!.toStringAsFixed(2).replaceAll('.', ',')
-        : '—';
+        : '-';
 
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        RepaintBoundary(
-          key: _summaryCardKey,
-          child: Container(
-            key: const ValueKey<String>('tinta-wrapped-summary-card'),
-            padding: const EdgeInsets.all(22),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(28),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  palette[0].withValues(alpha: 0.34),
-                  const Color(0xFF0C101B),
-                  palette[1].withValues(alpha: 0.28),
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 10),
+          RepaintBoundary(
+            key: _summaryCardKey,
+            child: Container(
+              key: const ValueKey<String>('tinta-wrapped-summary-card'),
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(28),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    palette[0].withValues(alpha: 0.34),
+                    const Color(0xFF0C101B),
+                    palette[1].withValues(alpha: 0.28),
+                  ],
+                ),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.22),
+                  width: 1.2,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _isMonthly
+                        ? s.periodDisplayLabel.toUpperCase()
+                        : '${s.schoolYearLabel} • ${s.period.badge}',
+                    style: TextStyle(
+                      color: palette[0],
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _isMonthly
+                        ? '${s.studentName} • Havi Összefoglaló'
+                        : '${s.studentName} • Tinta Napló Wrapped',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: s.archetype.accentColor.withValues(alpha: 0.20),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: s.archetype.accentColor.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      '${s.archetype.emoji} ${s.archetype.title}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _WrappedMiniStat(
+                          value: avgText,
+                          label: 'Átlag',
+                          color: const Color(0xFF22C55E),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _WrappedMiniStat(
+                          value: '${s.totalGradesCount}',
+                          label: 'Jegy',
+                          color: palette[0],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _WrappedMiniStat(
+                          value: '🔥 ${s.highestStreak}',
+                          label: 'Max széria',
+                          color: const Color(0xFFF97316),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _SummaryDetailRow(
+                    label: 'Legjobb tantárgy',
+                    value: s.bestSubjectAverage != null
+                        ? '${s.bestSubjectName}\u00A0(${s.bestSubjectAverage!.toStringAsFixed(2).replaceAll('.', ',')})'
+                        : s.bestSubjectName,
+                  ),
+                  const SizedBox(height: 8),
+                  _SummaryDetailRow(
+                    label: 'Ötösök száma',
+                    value: '${s.fivesCount} db',
+                  ),
+                  const SizedBox(height: 8),
+                  _SummaryDetailRow(
+                    label: 'Megírt számonkérések',
+                    value: '${s.totalExamsCount} db',
+                  ),
+                  const SizedBox(height: 8),
+                  _SummaryDetailRow(
+                    label: 'Kész házi feladatok',
+                    value: s.totalHomeworksCount > 0
+                        ? '${s.completedHomeworksCount} / ${s.totalHomeworksCount} db'
+                        : '${s.completedHomeworksCount} db',
+                  ),
+                  const SizedBox(height: 8),
+                  _SummaryDetailRow(
+                    label: 'Összes hiányzás',
+                    value: '${s.missedHours} óra',
+                  ),
+                  const SizedBox(height: 8),
+                  _SummaryDetailRow(
+                    label: 'Hibátlan hetek',
+                    value: '${s.flawlessWeeks} hét',
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Készült a Tinta Naplóban',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.45),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ],
               ),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.22),
-                width: 1.2,
+            ),
+          ),
+          const SizedBox(height: 18),
+          TactileBounce(
+            key: const ValueKey<String>('tinta-wrapped-share-btn'),
+            pressedScale: 0.96,
+            onTap: _isSharing ? null : _exportAndShareSummaryCard,
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 15),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                gradient: LinearGradient(colors: palette),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (_isSharing)
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: Colors.white,
+                      ),
+                    )
+                  else
+                    const Icon(
+                      Icons.ios_share_rounded,
+                      color: Colors.white,
+                      size: 19,
+                    ),
+                  const SizedBox(width: 8),
+                  Text(
+                    uwuLabel(
+                      _isSharing ? 'Exportálás...' : 'Megosztás képként',
+                      enabled: uwuOn,
+                    ),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ],
               ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      'TINTA WRAPPED',
-                      style: TextStyle(
-                        color: palette[0],
-                        fontSize: 12,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.5,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      s.schoolYearLabel,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.72),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '${s.studentName} • ${s.period.title}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _WrappedMiniStat(
-                        value: avgText,
-                        label: 'Átlag',
-                        color: const Color(0xFF22C55E),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _WrappedMiniStat(
-                        value: '${s.totalGradesCount}',
-                        label: 'Jegy',
-                        color: palette[0],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _WrappedMiniStat(
-                        value: '🔥 ${s.highestStreak}',
-                        label: 'Max széria',
-                        color: const Color(0xFFF97316),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _SummaryDetailRow(
-                  label: 'Legjobb tárgy',
-                  value: s.bestSubjectAverage != null
-                      ? '${s.bestSubjectName} (${s.bestSubjectAverage!.toStringAsFixed(2).replaceAll('.', ',')})'
-                      : s.bestSubjectName,
-                ),
-                const SizedBox(height: 6),
-                _SummaryDetailRow(
-                  label: 'Ötösök száma',
-                  value: '${s.fivesCount} db',
-                ),
-                const SizedBox(height: 6),
-                _SummaryDetailRow(
-                  label: 'Hibátlan hetek',
-                  value: '${s.flawlessWeeks} hét',
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'Készült a Tinta Naplóban',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.45),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
           ),
-        ),
-        const SizedBox(height: 18),
-        TactileBounce(
-          key: const ValueKey<String>('tinta-wrapped-share-btn'),
-          pressedScale: 0.96,
-          onTap: _isSharing ? null : _exportAndShareSummaryCard,
-          child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 15),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              gradient: LinearGradient(colors: palette),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (_isSharing)
-                  const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.2,
-                      color: Colors.white,
-                    ),
-                  )
-                else
-                  const Icon(Icons.ios_share_rounded,
-                      color: Colors.white, size: 19),
-                const SizedBox(width: 8),
-                Text(
-                  uwuLabel(
-                    _isSharing ? 'Exportálás...' : 'Megosztás képként',
-                    enabled: uwuOn,
-                  ),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -1099,26 +1433,30 @@ class _WrappedMiniStat extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: color,
-              fontSize: 20,
-              fontWeight: FontWeight.w900,
-              fontFeatures: const [FontFeature.tabularFigures()],
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: TextStyle(
+                color: color,
+                fontSize: 20,
+                fontWeight: FontWeight.w900,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
           const SizedBox(height: 3),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.72),
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.72),
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],
@@ -1138,28 +1476,45 @@ class _SummaryDetailRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final allowNaturalWrap = value.length > 26;
+    final valueText = Text(
+      value,
+      textAlign: TextAlign.right,
+      maxLines: allowNaturalWrap ? 2 : 1,
+      softWrap: allowNaturalWrap,
+      overflow: allowNaturalWrap ? TextOverflow.ellipsis : TextOverflow.visible,
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w800,
+      ),
+    );
     return Row(
+      crossAxisAlignment:
+          allowNaturalWrap ? CrossAxisAlignment.start : CrossAxisAlignment.center,
       children: [
         Text(
           label,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.fade,
           style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.65),
+            color: Colors.white.withValues(alpha: 0.68),
             fontSize: 13,
             fontWeight: FontWeight.w600,
           ),
         ),
-        const Spacer(),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-            ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: allowNaturalWrap
+                ? valueText
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: valueText,
+                  ),
           ),
         ),
       ],

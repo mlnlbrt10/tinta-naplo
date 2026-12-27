@@ -15,7 +15,6 @@ import 'package:tinta_naplo/services/dynamic_icon_service.dart';
 import 'package:tinta_naplo/services/github_updater_service.dart';
 import 'package:tinta_naplo/services/home_widget_sync_service.dart';
 import 'package:tinta_naplo/services/kreta_client.dart';
-import 'package:tinta_naplo/services/kreta_notification_service.dart';
 import 'package:tinta_naplo/services/menetrend_service.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/services/wear_sync_service.dart';
@@ -165,9 +164,7 @@ void main() {
 
     for (final ch in [
       wearChannel,
-      widgetChannel,
       calendarChannel,
-      notifChannel,
       iconChannel,
       transitChannel,
     ]) {
@@ -176,6 +173,12 @@ void main() {
         fail('Unexpected Android MethodChannel call on iOS: ${ch.name}/${call.method}');
       });
     }
+    final iosLiveActivityCalls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(widgetChannel, (call) async {
+      iosLiveActivityCalls.add(call.method);
+      return true;
+    });
     addTearDown(() {
       for (final ch in [
         wearChannel,
@@ -199,16 +202,16 @@ void main() {
     );
     expect((await wear.getConnectionStatus()).isConnected, isFalse);
 
+    // iOS now bridges Live Activity directly via HomeWidgetSyncService!
     final widgetSync = HomeWidgetSyncService.forTest(widgetChannel);
     widgetSync.initialize();
-    expect(await widgetSync.setLiveActivityEnabled(true), isFalse);
-    expect(await widgetSync.canPostPromotedNotifications(), isFalse);
+    expect(await widgetSync.setLiveActivityEnabled(true), isTrue);
+    expect(iosLiveActivityCalls, contains('setLiveActivityEnabled'));
 
     final calendar = CalendarSyncService(channel: calendarChannel);
     expect(await calendar.hasCalendarPermissions(), isFalse);
     expect(await calendar.getAvailableCalendars(), isEmpty);
 
-    await KretaNotificationService.instance.syncBackgroundSchedule();
     await DynamicIconService.setAppIcon('classic');
     await MenetrendService.openInMenetrendGo(prefs: const UserProfilePrefs());
   });
@@ -291,7 +294,10 @@ void main() {
 
     // Android-only sections hidden on iOS
     expect(find.text('Naptár szinkronizálás'), findsNothing);
-    expect(find.text('Alaptéma, Színek, Háttér és Liquid Glass'), findsOneWidget);
+    expect(
+      find.text('Alaptéma, színek, karácsonyi mód és ikonok'),
+      findsOneWidget,
+    );
 
     // Open Megjelenés és témák -> pushed subscreen
     await tester.tap(find.text('Megjelenés és témák'));
@@ -337,12 +343,32 @@ void main() {
     }
 
     await expectVisibleAfterScroll('seed-color-custom-hex-btn');
-    await expectVisibleAfterScroll('appearance-liquid-glass-mode-row');
-    await expectVisibleAfterScroll('appearance-backdrop-effect-row');
-    await expectVisibleAfterScroll('appearance-animated-backdrop-row');
     await expectVisibleAfterScroll('appearance-swipe-target-row');
     await expectVisibleAfterScroll('appearance-modal-close-mode-row');
-    // Android-only switches remain hidden on iOS
+    await expectVisibleAfterScroll('app-icon-option-default');
+    await expectVisibleAfterScroll('app-icon-option-classic');
+    await expectVisibleAfterScroll('app-icon-option-icon_christmas_cookies_oled');
+    await expectVisibleAfterScroll('app-icon-option-icon_christmas_cookies_red');
+    // Android-only switches & Liquid Glass controls remain completely hidden on iOS
+    expect(find.text('Liquid Glass & Háttér'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('appearance-liquid-glass-switch')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('appearance-liquid-glass-mode-row')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('appearance-backdrop-effect-row')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('appearance-animated-backdrop-row')),
+      findsNothing,
+    );
+    expect(find.text('Áttetszőség'), findsNothing);
+    expect(find.text('Elmosás erőssége'), findsNothing);
     expect(find.text('OLED Fekete'), findsNothing);
     expect(find.text('Minimalista mód'), findsNothing);
     expect(find.text('Material You (Rendszerszín követése)'), findsNothing);
@@ -383,6 +409,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
+      find.byKey(const ValueKey<String>('dev-real-liquid-glass-card')),
+      findsNothing,
+    );
+    expect(
       find.byKey(const ValueKey<String>('dev-hub-tile-integrations')),
       findsNothing,
     );
@@ -394,7 +424,7 @@ void main() {
     final appearanceTile = find.byKey(
       const ValueKey<String>('dev-hub-tile-appearance'),
     );
-    await tester.ensureVisible(appearanceTile);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -320));
     await tester.pumpAndSettle();
     await tester.tap(appearanceTile);
     await tester.pumpAndSettle();

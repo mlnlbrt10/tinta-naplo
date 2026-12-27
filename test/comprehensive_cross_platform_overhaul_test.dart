@@ -120,11 +120,10 @@ void main() {
       final swiftSource =
           File('ios/Runner/NativeLiquidGlassView.swift').readAsStringSync();
       expect(swiftSource, contains('FlutterPlatformViewFactory'));
-      expect(swiftSource, contains('GlassEffectContainer'));
-      expect(swiftSource, contains('.glassEffect('));
-      expect(swiftSource, contains('UIHostingController'));
+      expect(swiftSource, contains('UIVisualEffectView'));
+      expect(swiftSource, contains('UIGlassEffect'));
       expect(swiftSource, contains('isUserInteractionEnabled = false'));
-      expect(swiftSource, contains('.ultraThinMaterial'));
+      expect(swiftSource, contains('UIBlurEffect'));
 
       final pbxproj =
           File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();

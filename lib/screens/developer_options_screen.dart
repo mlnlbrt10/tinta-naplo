@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:kreta_api/kreta_api.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/kreta_auth_config.dart';
 import '../providers/app_providers.dart';
@@ -33,6 +34,7 @@ import '../widgets/christmas_snowfall_overlay.dart';
 import '../widgets/glass_card.dart';
 import '../widgets/grade_streak_widgets.dart';
 import '../widgets/real_liquid_glass.dart';
+import '../widgets/surprise_grade_reveal_modal.dart';
 import '../widgets/tinta_liquid_glass.dart';
 import '../widgets/tinta_toast.dart';
 import 'tinta_wrapped_screen.dart';
@@ -246,9 +248,105 @@ class DeveloperOptionsMenuList extends StatelessWidget {
     }
   }
 
+  void _launchSurpriseGradeDemo(
+    BuildContext context,
+    int gradeValue,
+  ) {
+    final now = DateTime.now();
+    final sampleGrade = Grade(
+      uid: 'dev_surprise_demo_${gradeValue}_${now.millisecondsSinceEpoch}',
+      recordDate: now,
+      creationDate: now,
+      topic: 'Témazáró dolgozat (Demó)',
+      strValue: '$gradeValue',
+      shortStrValue: '$gradeValue',
+      numericValue: gradeValue,
+      weightPercentage: 200,
+      teacher: 'Tinta Napló',
+      classGroup: UidObj(uid: ''),
+      sortIndex: 0,
+      valueType: NameUidDesc.EMPTY,
+      subject: Subject(
+        uid: 'demo_math',
+        name: 'Matematika',
+        category: NameUidDesc.EMPTY,
+        sortIndex: 0,
+      ),
+      type: NameUidDesc(
+        uid: 'evkozi_jegy_ertekeles',
+        name: 'evkozi_jegy_ertekeles',
+        description: 'Évközi jegy/értékelés',
+      ),
+    );
+    showSurpriseGradeRevealModal(
+      context,
+      grade: sampleGrade,
+      prefs: prefs,
+      showDetailsButton: false,
+    );
+  }
+
+  Future<void> _triggerSimulatedGradeNotification(BuildContext context) async {
+    HapticFeedback.mediumImpact();
+    try {
+      final result = await KretaNotificationService.instance
+          .sendTestNotification(
+        KretaNotificationCategory.newGrade,
+        gradeValue: 5,
+        subjectOverride: 'Matematika',
+        surpriseGradesOverride: prefs.surpriseGradesEnabled,
+      );
+      if (!context.mounted) return;
+      TintaToast.success(
+        context,
+        uwu(
+          prefs.surpriseGradesEnabled
+              ? 'Meglepetés jegy értesítés elküldve: ${result.title}'
+              : 'Teszt jegy értesítés elküldve: ${result.title}',
+        ),
+      );
+    } catch (_) {
+      if (!context.mounted) return;
+      TintaToast.error(
+        context,
+        uwu('Nem sikerült elküldeni a teszt értesítést'),
+      );
+    }
+  }
+
+  Future<void> _triggerTestLiveActivity(BuildContext context) async {
+    HapticFeedback.mediumImpact();
+    final accent = Theme.of(context).colorScheme.primary;
+    final ok = await HomeWidgetSyncService.instance.triggerTestLiveActivity(
+      prefs: prefs,
+      themeAccent: accent,
+    );
+    if (!context.mounted) return;
+    if (ok) {
+      TintaToast.success(
+        context,
+        uwu(
+          isIOSPlatform
+              ? 'Teszt iOS Live Activity elindítva!'
+              : 'Teszt Live Activity elindítva!',
+        ),
+      );
+    } else {
+      TintaToast.info(
+        context,
+        uwu(
+          isIOSPlatform
+              ? 'Engedélyezd a Live Activities funkciót az iOS beállításokban.'
+              : 'Nem sikerült elindítani a teszt Live Activity-t.',
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final appearanceActive = prefs.uwuModeEnabled ||
         prefs.devMommyModeEnabled ||
         prefs.customSkinEnabled ||
@@ -300,6 +398,7 @@ class DeveloperOptionsMenuList extends StatelessWidget {
                 context,
                 DeveloperSystemCacheSubPage(
                   initialPrefs: prefs,
+                  onPrefsChanged: onPrefsChanged,
                   tokenStorage: tokenStorage,
                 ),
               ),
@@ -390,11 +489,13 @@ class DeveloperOptionsMenuList extends StatelessWidget {
           subtitle: uwu('Valódi Liquid Glass shader, CSS skin, háttérkép és demó mód'),
           initiallyExpanded: true,
           children: [
-            _DevRealLiquidGlassToggleCard(
-              prefs: prefs,
-              onPrefsChanged: onPrefsChanged,
-            ),
-            const SizedBox(height: 10),
+            if (!isIOSPlatform) ...[
+              _DevRealLiquidGlassToggleCard(
+                prefs: prefs,
+                onPrefsChanged: onPrefsChanged,
+              ),
+              const SizedBox(height: 10),
+            ],
             Material(
               color: scheme.primary.withValues(alpha: 0.10),
               shape: RoundedRectangleBorder(
@@ -462,21 +563,199 @@ class DeveloperOptionsMenuList extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 10),
-            _DeveloperCategoryCard(
-              key: const ValueKey<String>('dev-hub-tile-demo'),
-              prefs: prefs,
-              icon: Icons.auto_awesome_rounded,
-              accent: const Color(0xFF22C55E),
-              title: uwu('Demó mód és Tesztadatok'),
-              subtitle: uwu('Kovács Bence elszigetelt bemutató adatkészlet'),
-              statusBadge: prefs.demoModeEnabled ? 'Aktív' : null,
-              onTap: () => _pushSubPage(
-                context,
-                DeveloperDemoModeSubPage(
-                  initialPrefs: prefs,
-                  onPrefsChanged: onPrefsChanged,
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // 3b. Funkció Demók és Tesztek (1-tap test suite)
+        _DevCollapsibleSection(
+          key: const ValueKey<String>('dev-section-feature-demos'),
+          prefs: prefs,
+          icon: Icons.rocket_launch_rounded,
+          accent: const Color(0xFFEC4899),
+          title: uwu('Funkció Demók és Tesztek'),
+          subtitle: uwu(
+            'Meglepetés jegyek, szünet/ünnep kártyák, karácsony, értesítés, Live Activity',
+          ),
+          initiallyExpanded: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    uwu('Meglepetés jegy felfedés teszt (1–5)'),
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    uwu('Koppints egy jegyre a felfedő animáció kipróbálásához:'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 12,
+                      color: scheme.onSurface.withValues(alpha: 0.65),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [1, 2, 3, 4, 5].map((g) {
+                      final col = OledTheme.gradeColor(g, prefs);
+                      final fg = OledTheme.semanticForeground(
+                        col,
+                        theme.brightness,
+                      );
+                      return Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: InkWell(
+                            key: ValueKey<String>(
+                              'dev-test-surprise-grade-$g',
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => _launchSurpriseGradeDemo(context, g),
+                            child: Container(
+                              height: 40,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: OledTheme.tonalBadgeBackground(
+                                  col,
+                                  theme.brightness,
+                                ),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: col.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: Text(
+                                '$g',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                  color: fg,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 16),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    uwu('Főoldali szünet / ünnep kártya előnézet'),
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    uwu(
+                      'Felülírja a Főoldal következő óra kártyáját előnézethez:',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 12,
+                      color: scheme.onSurface.withValues(alpha: 0.65),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final opt in const <(String, String)>[
+                        ('none', 'Normál'),
+                        ('winter_break', 'Téli szünet'),
+                        ('christmas', 'Karácsony'),
+                        ('new_year', 'Újév'),
+                      ])
+                        ChoiceChip(
+                          key: ValueKey<String>(
+                            'dev-home-card-preview-${opt.$1}',
+                          ),
+                          label: Text(
+                            uwu(opt.$2),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          selected: prefs.devHomeCardPreviewMode == opt.$1,
+                          onSelected: (_) {
+                            HapticFeedback.selectionClick();
+                            onPrefsChanged(
+                              prefs.withDevHomeCardPreviewMode(opt.$1),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 16),
+            TintaSwitchListTile(
+              key: const ValueKey<String>('dev-force-christmas-mode-switch'),
+              contentPadding: EdgeInsets.zero,
+              activeThumbColor: OledTheme.christmasRedDark,
+              title: Text(
+                uwu('Karácsonyi mód kényszerítése (teszt)'),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13.5,
                 ),
+              ),
+              subtitle: Text(
+                uwu(
+                  'Feloldja a dec. 1–31. korlátozást és aktiválja a karácsonyi módot',
+                ),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: scheme.onSurface.withValues(alpha: 0.65),
+                ),
+              ),
+              value: prefs.devForceChristmasModeEnabled,
+              onChanged: (val) {
+                HapticFeedback.mediumImpact();
+                onPrefsChanged(prefs.withDevForceChristmasMode(val));
+              },
+            ),
+            const Divider(height: 16),
+            OutlinedButton.icon(
+              key: const ValueKey<String>(
+                'dev-simulate-grade-notification-btn',
+              ),
+              onPressed: () => _triggerSimulatedGradeNotification(context),
+              icon: const Icon(
+                Icons.notifications_active_rounded,
+                size: 18,
+              ),
+              label: Text(
+                uwu('Szimulált új jegy értesítés küldése'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              key: const ValueKey<String>('dev-test-live-activity-btn'),
+              onPressed: () => _triggerTestLiveActivity(context),
+              icon: const Icon(Icons.bolt_rounded, size: 18),
+              label: Text(
+                uwu(
+                  isIOSPlatform
+                      ? 'Teszt iOS Live Activity indítása'
+                      : 'Teszt Live Activity indítása',
+                ),
+                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
           ],
@@ -1260,16 +1539,20 @@ class _DevRealLiquidGlassToggleCard extends StatelessWidget {
                       color: fgAccent,
                     ),
                     const SizedBox(width: 5),
-                    Text(
-                      uwu(
-                        isSupported
-                            ? 'Impeller Shader: Aktív'
-                            : 'FakeGlass Fallback (Impeller nem támogatott)',
-                      ),
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: fgAccent,
+                    Flexible(
+                      child: Text(
+                        uwu(
+                          isSupported
+                              ? 'Impeller Shader: Aktív'
+                              : 'FakeGlass Fallback (Impeller nem támogatott)',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: fgAccent,
+                        ),
                       ),
                     ),
                   ],
@@ -4489,11 +4772,13 @@ class _DeveloperIntegrationsSubPageState
 // =============================================================================
 class DeveloperSystemCacheSubPage extends StatefulWidget {
   final UserProfilePrefs initialPrefs;
+  final ValueChanged<UserProfilePrefs>? onPrefsChanged;
   final TokenStorageService? tokenStorage;
 
   const DeveloperSystemCacheSubPage({
     super.key,
     required this.initialPrefs,
+    this.onPrefsChanged,
     this.tokenStorage,
   });
 
@@ -4504,10 +4789,14 @@ class DeveloperSystemCacheSubPage extends StatefulWidget {
 
 class _DeveloperSystemCacheSubPageState
     extends State<DeveloperSystemCacheSubPage> {
+  static const String _testToolsUnlockPrefKey = 'tinta_dev_test_tools_unlocked';
+
   String _version = GitHubUpdaterService.fallbackAppVersion;
   String _buildNumber = GitHubUpdaterService.fallbackBuildNumber;
   bool _clearingCache = false;
   bool _resettingGlow = false;
+  bool _testToolsUnlocked = false;
+  final TextEditingController _passwordCtrl = TextEditingController();
 
   TokenStorageService get _storage =>
       widget.tokenStorage ?? const TokenStorageService();
@@ -4516,6 +4805,45 @@ class _DeveloperSystemCacheSubPageState
   void initState() {
     super.initState();
     _loadVersion();
+    _loadTestToolsUnlockState();
+  }
+
+  @override
+  void dispose() {
+    _passwordCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadTestToolsUnlockState() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final unlocked = sp.getBool(_testToolsUnlockPrefKey) ?? false;
+      if (!mounted) return;
+      if (unlocked != _testToolsUnlocked) {
+        setState(() => _testToolsUnlocked = unlocked);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _tryUnlockTestTools() async {
+    final entered = _passwordCtrl.text.trim().toLowerCase();
+    if (entered == 'milu') {
+      HapticFeedback.mediumImpact();
+      try {
+        final sp = await SharedPreferences.getInstance();
+        await sp.setBool(_testToolsUnlockPrefKey, true);
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() {
+        _testToolsUnlocked = true;
+        _passwordCtrl.clear();
+      });
+      TintaToast.success(context, uwu('Teszteszközök feloldva'));
+    } else {
+      HapticFeedback.lightImpact();
+      if (!mounted) return;
+      TintaToast.error(context, uwu('Hibás jelszó'));
+    }
   }
 
   Future<void> _loadVersion() async {
@@ -4577,257 +4905,344 @@ class _DeveloperSystemCacheSubPageState
 
   @override
   Widget build(BuildContext context) {
-    final activePrefs =
-        AppProvidersScope.maybeOf(context)?.settings.prefs ?? widget.initialPrefs;
-    final theme = Theme.of(context);
+    final scope = AppProvidersScope.maybeOf(context);
 
-    return AdaptiveBackgroundScaffold(
-      prefs: activePrefs,
-      appBar: buildAdaptiveTransparentAppBar(
-        context,
-        title: uwu('Rendszer, Cache és Naplók'),
-      ),
-      body: ListView(
-        physics: const BouncingScrollPhysics(
-          parent: AlwaysScrollableScrollPhysics(),
+    Widget buildBody(UserProfilePrefs activePrefs) {
+      final theme = Theme.of(context);
+
+      return AdaptiveBackgroundScaffold(
+        prefs: activePrefs,
+        appBar: buildAdaptiveTransparentAppBar(
+          context,
+          title: uwu('Rendszer, Cache és Naplók'),
         ),
-        padding: EdgeInsets.fromLTRB(
-          16,
-          adaptiveAppBarTopPadding(context),
-          16,
-          36,
-        ),
-        children: [
-          const _DevSectionHeader('Alkalmazás és Rendszer Telemetria', icon: Icons.analytics_outlined),
-          SoftGlassCard(
-            prefs: activePrefs,
-            padding: const EdgeInsets.all(18),
-            borderRadius: OledTheme.largeRadius,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  uwu('Alkalmazás és Rendszer Telemetria'),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w900,
+        body: ListView(
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            adaptiveAppBarTopPadding(context),
+            16,
+            36,
+          ),
+          children: [
+            const _DevSectionHeader('Alkalmazás és Rendszer Telemetria', icon: Icons.analytics_outlined),
+            SoftGlassCard(
+              prefs: activePrefs,
+              padding: const EdgeInsets.all(18),
+              borderRadius: OledTheme.largeRadius,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    uwu('Alkalmazás és Rendszer Telemetria'),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                _DevInfoRow('Verzió', 'v$_version (+$_buildNumber)'),
-                _DevInfoRow('Platform', Platform.operatingSystem),
-                _DevInfoRow('OS verzió', Platform.operatingSystemVersion),
-                _DevInfoRow(
-                  'CPU magok',
-                  '${Platform.numberOfProcessors} logikai szál',
-                ),
-                _DevInfoRow('Téma', activePrefs.themeStyle.name),
-                _DevInfoRow(
-                  'Aktív módok',
-                  [
-                    if (activePrefs.minimalistModeEnabled) 'Minimalista',
-                    if (activePrefs.demoModeEnabled) 'Demó',
-                    if (activePrefs.uwuModeEnabled) 'UwU',
-                    if (!activePrefs.minimalistModeEnabled &&
-                        !activePrefs.demoModeEnabled &&
-                        !activePrefs.uwuModeEnabled)
-                      'Alapértelmezett',
-                  ].join(', '),
-                ),
-                if (!isIOSPlatform) ...[
-                  const SizedBox(height: 14),
-                  TactileBounce(
-                    onTap: () {
-                      final apkName =
-                          GitHubUpdaterService.apkFileNameForTag('v$_version');
-                      GitHubUpdaterService.showFrostedUpdateDialog(
-                        context,
-                        currentVersion: _version,
-                        release: GitHubReleaseInfo(
-                          tagName: 'v$_version',
-                          title: 'Tinta Napló v$_version - Frissítő Előnézet',
-                          releaseNotes:
-                              '• 120Hz-es fizikai animációk és Hero átmenetek\n'
-                                  '• MenetrendGO reggeli/délutáni helyreállítás és Szünet visszaszámláló\n'
-                                  '• Többoldalas Fejlesztői Központ, elszigetelt Demó mód és Minimalista javítások\n'
-                                  '• Közvetlen GitHub Releases APK letöltés és telepítés ($apkName)',
-                          htmlUrl: GitHubUpdaterService.repoUrl,
-                          apkDownloadUrl:
-                              '${GitHubUpdaterService.repoUrl}/releases/latest/download/$apkName',
-                        ),
-                      );
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 12,
-                        horizontal: 14,
-                      ),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(color: theme.dividerColor),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(
-                            Icons.preview_rounded,
-                            size: 18,
-                            color: OledTheme.uwuPastelLavender,
+                  const SizedBox(height: 12),
+                  _DevInfoRow('Verzió', 'v$_version (+$_buildNumber)'),
+                  _DevInfoRow('Platform', Platform.operatingSystem),
+                  _DevInfoRow('OS verzió', Platform.operatingSystemVersion),
+                  _DevInfoRow(
+                    'CPU magok',
+                    '${Platform.numberOfProcessors} logikai szál',
+                  ),
+                  _DevInfoRow('Téma', activePrefs.themeStyle.name),
+                  _DevInfoRow(
+                    'Aktív módok',
+                    [
+                      if (activePrefs.minimalistModeEnabled) 'Minimalista',
+                      if (activePrefs.demoModeEnabled) 'Demó',
+                      if (activePrefs.uwuModeEnabled) 'UwU',
+                      if (!activePrefs.minimalistModeEnabled &&
+                          !activePrefs.demoModeEnabled &&
+                          !activePrefs.uwuModeEnabled)
+                        'Alapértelmezett',
+                    ].join(', '),
+                  ),
+                  if (!isIOSPlatform) ...[
+                    const SizedBox(height: 14),
+                    TactileBounce(
+                      onTap: () {
+                        final apkName =
+                            GitHubUpdaterService.apkFileNameForTag('v$_version');
+                        GitHubUpdaterService.showFrostedUpdateDialog(
+                          context,
+                          currentVersion: _version,
+                          release: GitHubReleaseInfo(
+                            tagName: 'v$_version',
+                            title: 'Tinta Napló v$_version - Frissítő Előnézet',
+                            releaseNotes:
+                                '• 120Hz-es fizikai animációk és Hero átmenetek\n'
+                                    '• MenetrendGO reggeli/délutáni helyreállítás és Szünet visszaszámláló\n'
+                                    '• Többoldalas Fejlesztői Központ, elszigetelt Demó mód és Minimalista javítások\n'
+                                    '• Közvetlen GitHub Releases APK letöltés és telepítés ($apkName)',
+                            htmlUrl: GitHubUpdaterService.repoUrl,
+                            apkDownloadUrl:
+                                '${GitHubUpdaterService.repoUrl}/releases/latest/download/$apkName',
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            uwu('OTA Frissítő ablak előnézete'),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13,
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                          horizontal: 14,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(color: theme.dividerColor),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.preview_rounded,
+                              size: 18,
+                              color: OledTheme.uwuPastelLavender,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              uwu('OTA Frissítő ablak előnézete'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            const _DevSectionHeader('Gyorsítótár és Karbantartás', icon: Icons.cleaning_services_outlined),
+            SoftGlassCard(
+              prefs: activePrefs,
+              padding: const EdgeInsets.all(18),
+              borderRadius: OledTheme.largeRadius,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    uwu('Gyorsítótár és Állapot Visszaállítás'),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  RealGlassActionButton(
+                    prefs: activePrefs,
+                    expandWidth: true,
+                    borderRadius: 16,
+                    tintColor: Theme.of(context).colorScheme.primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    onTap: _clearingCache ? null : _clearDashboardCache,
+                    fallback: FilledButton.tonalIcon(
+                      onPressed: _clearingCache ? null : _clearDashboardCache,
+                      icon: _clearingCache
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.cleaning_services_rounded, size: 18),
+                      label: Text(
+                        uwuLabel(
+                          'Helyi dashboard cache törlése',
+                          enabled: activePrefs.uwuModeEnabled,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (_clearingCache)
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        else
+                          Icon(Icons.cleaning_services_rounded,
+                              size: 18,
+                              color: Theme.of(context).colorScheme.primary),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            uwuLabel(
+                              'Helyi dashboard cache törlése',
+                              enabled: activePrefs.uwuModeEnabled,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.onSurface,
                             ),
                           ),
-                        ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  RealGlassActionButton(
+                    prefs: activePrefs,
+                    expandWidth: true,
+                    borderRadius: 16,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    onTap: _resettingGlow
+                        ? null
+                        : () => _resetGradeGlowBaseline(activePrefs),
+                    fallback: OutlinedButton.icon(
+                      onPressed: _resettingGlow
+                          ? null
+                          : () => _resetGradeGlowBaseline(activePrefs),
+                      icon: _resettingGlow
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.auto_awesome_rounded, size: 18),
+                      label: Text(
+                        uwuLabel(
+                          'Új jegy ragyogás alaphelyzetbe állítása',
+                          enabled: activePrefs.uwuModeEnabled,
+                        ),
                       ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (_resettingGlow)
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        else
+                          Icon(Icons.auto_awesome_rounded,
+                              size: 18,
+                              color: Theme.of(context).colorScheme.primary),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            uwuLabel(
+                              'Új jegy ragyogás alaphelyzetbe állítása',
+                              enabled: activePrefs.uwuModeEnabled,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
-              ],
+              ),
             ),
-          ),
-          const SizedBox(height: 16),
-          const _DevSectionHeader('Gyorsítótár és Karbantartás', icon: Icons.cleaning_services_outlined),
-          SoftGlassCard(
-            prefs: activePrefs,
-            padding: const EdgeInsets.all(18),
-            borderRadius: OledTheme.largeRadius,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  uwu('Gyorsítótár és Állapot Visszaállítás'),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                RealGlassActionButton(
-                  prefs: activePrefs,
-                  expandWidth: true,
-                  borderRadius: 16,
-                  tintColor: Theme.of(context).colorScheme.primary,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 11,
-                  ),
-                  onTap: _clearingCache ? null : _clearDashboardCache,
-                  fallback: FilledButton.tonalIcon(
-                    onPressed: _clearingCache ? null : _clearDashboardCache,
-                    icon: _clearingCache
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.cleaning_services_rounded, size: 18),
-                    label: Text(
-                      uwuLabel(
-                        'Helyi dashboard cache törlése',
-                        enabled: activePrefs.uwuModeEnabled,
+            const SizedBox(height: 16),
+            const _DevSectionHeader(
+              'Fejlesztői Teszteszközök',
+              icon: Icons.lock_outline_rounded,
+            ),
+            if (!_testToolsUnlocked)
+              SoftGlassCard(
+                prefs: activePrefs,
+                padding: const EdgeInsets.all(18),
+                borderRadius: OledTheme.largeRadius,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      uwu('Teszteszközök feloldása'),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
                       ),
                     ),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (_clearingCache)
-                        const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      else
-                        Icon(Icons.cleaning_services_rounded,
-                            size: 18,
-                            color: Theme.of(context).colorScheme.primary),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          uwuLabel(
-                            'Helyi dashboard cache törlése',
-                            enabled: activePrefs.uwuModeEnabled,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: Theme.of(context).colorScheme.onSurface,
-                          ),
-                        ),
+                    const SizedBox(height: 6),
+                    Text(
+                      uwu(
+                        'Add meg a fejlesztői jelszót a Demó mód és Tesztadatok aloldal eléréséhez.',
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                RealGlassActionButton(
-                  prefs: activePrefs,
-                  expandWidth: true,
-                  borderRadius: 16,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 11,
-                  ),
-                  onTap: _resettingGlow
-                      ? null
-                      : () => _resetGradeGlowBaseline(activePrefs),
-                  fallback: OutlinedButton.icon(
-                    onPressed: _resettingGlow
-                        ? null
-                        : () => _resetGradeGlowBaseline(activePrefs),
-                    icon: _resettingGlow
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.auto_awesome_rounded, size: 18),
-                    label: Text(
-                      uwuLabel(
-                        'Új jegy ragyogás alaphelyzetbe állítása',
-                        enabled: activePrefs.uwuModeEnabled,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.68),
                       ),
                     ),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (_resettingGlow)
-                        const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      else
-                        Icon(Icons.auto_awesome_rounded,
-                            size: 18,
-                            color: Theme.of(context).colorScheme.primary),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          uwuLabel(
-                            'Új jegy ragyogás alaphelyzetbe állítása',
-                            enabled: activePrefs.uwuModeEnabled,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: Theme.of(context).colorScheme.onSurface,
-                          ),
-                        ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const ValueKey<String>(
+                        'dev-test-tools-password-input',
                       ),
-                    ],
-                  ),
+                      controller: _passwordCtrl,
+                      obscureText: true,
+                      onSubmitted: (_) => _tryUnlockTestTools(),
+                      decoration: InputDecoration(
+                        hintText: uwu('Jelszó'),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton.tonalIcon(
+                      key: const ValueKey<String>('dev-test-tools-unlock-btn'),
+                      onPressed: _tryUnlockTestTools,
+                      icon: const Icon(Icons.lock_open_rounded, size: 18),
+                      label: Text(uwu('Feloldás')),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+              )
+            else
+              _DeveloperCategoryCard(
+                key: const ValueKey<String>('dev-hub-tile-demo'),
+                prefs: activePrefs,
+                icon: Icons.science_rounded,
+                accent: const Color(0xFF22C55E),
+                title: uwu('Demó mód és Tesztadatok'),
+                subtitle: uwu(
+                  'Elszigetelt minta profil, jegyek, órarend és tesztadatok',
+                ),
+                statusBadge: activePrefs.demoModeEnabled ? 'Aktív' : null,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  Navigator.of(context).push(
+                    SmoothSharedAxisRoute(
+                      page: DeveloperDemoModeSubPage(
+                        initialPrefs: activePrefs,
+                        onPrefsChanged: widget.onPrefsChanged ?? (_) {},
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      );
+    }
+
+    if (scope != null) {
+      return ListenableBuilder(
+        listenable: scope.settings,
+        builder: (_, __) => buildBody(scope.settings.prefs),
+      );
+    }
+    return buildBody(widget.initialPrefs);
   }
 }
 

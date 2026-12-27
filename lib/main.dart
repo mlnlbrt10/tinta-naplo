@@ -25,6 +25,9 @@ import 'widgets/real_liquid_glass.dart';
 import 'widgets/tinta_liquid_glass.dart';
 import 'widgets/tinta_toast.dart';
 
+export 'widgets/tinta_liquid_glass.dart'
+    show TintaRouteObserver, appRouteObserver;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!isIOSPlatform) {
@@ -113,6 +116,7 @@ class _TintaNaploAppState extends State<TintaNaploApp>
   int _activeMainTabIndex = 0;
   DateTime? _lastWatchSyncFeedbackAt;
   Brightness? _lastAppliedOverlayBrightness;
+  Timer? _predictiveBackResetTimer;
 
   /// Bumped on every state change so routes created via named navigation
   /// (e.g. `/login`) always render the up-to-date root content.
@@ -142,15 +146,17 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     _settingsProvider.onSwitchAccount = _handleSwitchAccount;
     _settingsProvider.onAddAccount = _handleAddAccount;
     _settingsProvider.onRemoveAccount = _handleRemoveAccount;
-    if (isAndroidPlatform) {
-      TokenStorageService.externalSessionFallbackLoader =
-          WearSyncService.instance.loadCachedSessionFromNative;
+    if (isAndroidPlatform || isIOSPlatform) {
       HomeWidgetSyncService.instance.initialize();
       unawaited(
         KretaNotificationService.instance
             .syncBackgroundSchedule()
             .catchError((_) {}),
       );
+    }
+    if (isAndroidPlatform) {
+      TokenStorageService.externalSessionFallbackLoader =
+          WearSyncService.instance.loadCachedSessionFromNative;
       WearSyncService.instance.initialize(
         onWatchAuthRequested: () {
           unawaited(_handleWatchAuthRequested());
@@ -174,9 +180,44 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     // Immediately pause all snow/backdrop/shader tickers on inactive/paused so
     // Android's system app-exit transition stays locked at 120fps with zero
     // synchronous disk I/O or GPU contention.
-    TintaLiquidGlassManager.setAppForeground(
-      state == AppLifecycleState.resumed,
-    );
+    if (state == AppLifecycleState.resumed) {
+      _predictiveBackResetTimer?.cancel();
+      _predictiveBackResetTimer = null;
+      TintaLiquidGlassManager.forceGlassRebindAndResume();
+      return;
+    }
+    TintaLiquidGlassManager.setAppForeground(false);
+  }
+
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
+    _predictiveBackResetTimer?.cancel();
+    _predictiveBackResetTimer = null;
+    TintaLiquidGlassManager.setPredictiveBackActive(true);
+    return super.handleStartBackGesture(backEvent);
+  }
+
+  @override
+  void handleCancelBackGesture() {
+    _predictiveBackResetTimer?.cancel();
+    _predictiveBackResetTimer = null;
+    TintaLiquidGlassManager.setPredictiveBackActive(false);
+    super.handleCancelBackGesture();
+  }
+
+  @override
+  void handleCommitBackGesture() {
+    _predictiveBackResetTimer?.cancel();
+    _predictiveBackResetTimer = null;
+    if (_navigatorKey.currentState?.canPop() ?? false) {
+      _predictiveBackResetTimer = Timer(
+        const Duration(milliseconds: 360),
+        () => TintaLiquidGlassManager.setPredictiveBackActive(false),
+      );
+    } else {
+      TintaLiquidGlassManager.setAppForeground(false);
+    }
+    super.handleCommitBackGesture();
   }
 
   @override
@@ -233,6 +274,7 @@ class _TintaNaploAppState extends State<TintaNaploApp>
 
   @override
   void dispose() {
+    _predictiveBackResetTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     TokenStorageService.sessionNotifier.removeListener(_onGlobalSessionChanged);
     if (isAndroidPlatform) {
@@ -831,6 +873,7 @@ class _TintaNaploAppState extends State<TintaNaploApp>
               return MaterialApp(
                 navigatorKey: _navigatorKey,
                 scaffoldMessengerKey: _scaffoldMessengerKey,
+                navigatorObservers: <NavigatorObserver>[appRouteObserver],
                 title: uwu('Tinta Napló'),
                 debugShowCheckedModeBanner: false,
                 theme: activeTheme,
@@ -988,6 +1031,10 @@ class _TintaNaploAppState extends State<TintaNaploApp>
           return LoginScreen(
             prefs: _prefs,
             onLaunchWebAuth: () => _launchWebViewLogin(navContext),
+            onEnterDemoMode: () {
+              final next = _prefs.withDemoMode(true);
+              _updatePrefs(next);
+            },
           );
         },
       );

@@ -234,9 +234,9 @@ class _StaticDashboardKretaClient extends KretaClient {
 }
 
 void main() {
-  group('PART A: Borderless OLED Dark Cards & Clean Visual Hierarchy', () {
+  group('PART A: Calm OLED Dark Cards & Clean Visual Hierarchy', () {
     testWidgets(
-      'SoftGlassCard removes 1px outline on OLED Pure Black dark mode (Liquid Glass OFF) using elevated surface contrast',
+      'SoftGlassCard uses calm #111413 OLED surface with subtle 1px #1E2321 hairline border (Liquid Glass OFF)',
       (tester) async {
         const oledFlatPrefs = UserProfilePrefs(
           themeStyle: AppThemeStyle.oledPureBlack,
@@ -244,7 +244,7 @@ void main() {
         );
         final theme = OledTheme.buildTheme(prefs: oledFlatPrefs);
         expect(theme.scaffoldBackgroundColor, Colors.black);
-        expect(theme.colorScheme.surfaceContainer, const Color(0xFF151619));
+        expect(theme.colorScheme.surfaceContainer, const Color(0xFF111413));
 
         await tester.pumpWidget(
           MaterialApp(
@@ -266,8 +266,10 @@ void main() {
           ),
         );
         final deco = container.decoration! as BoxDecoration;
-        expect(deco.color, const Color(0xFF151619));
-        expect(deco.border, isNull);
+        expect(deco.color, const Color(0xFF111413));
+        expect(deco.border, isNotNull);
+        expect((deco.border! as Border).top.color, const Color(0xFF1E2321));
+        expect((deco.border! as Border).top.width, closeTo(1.0, 0.01));
       },
     );
   });
@@ -312,7 +314,14 @@ void main() {
         final img2 = File('${tempDir.path}/second.png')
           ..writeAsBytesSync(const [137, 80, 78, 71]);
         addTearDown(() {
-          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+          PaintingBinding.instance.imageCache.clear();
+          if (tempDir.existsSync()) {
+            try {
+              tempDir.deleteSync(recursive: true);
+            } on FileSystemException {
+              // Windows may hold a brief handle on decoded temp images during teardown.
+            }
+          }
         });
 
         String capturedBody = '';
@@ -633,7 +642,7 @@ void main() {
 
   group('PART B.7 & B.8: Swipe Gesture Target & Bouncy Edge Overscroll', () {
     testWidgets(
-      'Main tabs PageView uses BouncingScrollPhysics and switches bottom tabs when horizontalSwipeTarget == mainTabs',
+      'Main tabs PageView enforces NeverScrollableScrollPhysics so horizontal gestures never desync or fight inner sub-tab/day swipes',
       (tester) async {
         SharedPreferences.setMockInitialValues({});
         FlutterSecureStorage.setMockInitialValues({});
@@ -689,13 +698,12 @@ void main() {
         );
         expect(mainPagerFinder, findsOneWidget);
         final pager = tester.widget<PageView>(mainPagerFinder);
-        expect(pager.physics, isA<PageScrollPhysics>());
-        expect((pager.physics! as PageScrollPhysics).parent, isA<BouncingScrollPhysics>());
+        expect(pager.physics, isA<NeverScrollableScrollPhysics>());
 
-        // Dragging left switches from Főoldal (0) to Jegyek (1)
+        // Dragging left on root PageView must NOT switch tabs (bottom nav owns tab switches)
         await tester.drag(mainPagerFinder, const Offset(-320, 0));
         await tester.pumpAndSettle();
-        expect(find.text('Összesített súlyozott átlag'), findsOneWidget);
+        expect(find.text('Összesített súlyozott átlag'), findsNothing);
       },
     );
   });

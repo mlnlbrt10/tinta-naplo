@@ -195,72 +195,6 @@ class MenetrendLoadingPlaceholderCard extends StatelessWidget {
   }
 }
 
-Widget _buildMenetrendHeroShuttle(
-  BuildContext flightContext,
-  Animation<double> animation,
-  HeroFlightDirection flightDirection,
-  BuildContext fromHeroContext,
-  BuildContext toHeroContext,
-) {
-  final fromRender = fromHeroContext.findRenderObject() as RenderBox?;
-  final toRender = toHeroContext.findRenderObject() as RenderBox?;
-  final fromSize = (fromRender != null && fromRender.hasSize)
-      ? fromRender.size
-      : (flightDirection == HeroFlightDirection.push
-          ? const Size(210, 26)
-          : const Size(48, 48));
-  final toSize = (toRender != null && toRender.hasSize)
-      ? toRender.size
-      : (flightDirection == HeroFlightDirection.push
-          ? const Size(48, 48)
-          : const Size(210, 26));
-
-  final fromHero = fromHeroContext.widget as Hero;
-  final toHero = toHeroContext.widget as Hero;
-  final isPush = flightDirection == HeroFlightDirection.push;
-
-  final progress = CurvedAnimation(
-    parent: animation,
-    curve: Curves.easeInOutCubic,
-  );
-  final fromOpacity = isPush ? ReverseAnimation(progress) : progress;
-  final toOpacity = isPush ? progress : ReverseAnimation(progress);
-
-  // Scale both hero snapshots strictly inside bounded SizedBoxes via FittedBox
-  // so exit/pop transitions never compress inner Row children below min width.
-  return Material(
-    type: MaterialType.transparency,
-    child: Stack(
-      fit: StackFit.expand,
-      alignment: Alignment.centerLeft,
-      children: [
-        FadeTransition(
-          opacity: fromOpacity,
-          child: FittedBox(
-            fit: BoxFit.contain,
-            alignment: Alignment.centerLeft,
-            child: SizedBox.fromSize(
-              size: fromSize,
-              child: fromHero.child,
-            ),
-          ),
-        ),
-        FadeTransition(
-          opacity: toOpacity,
-          child: FittedBox(
-            fit: BoxFit.contain,
-            alignment: Alignment.centerLeft,
-            child: SizedBox.fromSize(
-              size: toSize,
-              child: toHero.child,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
 class _TransitStatusInfo {
   final Color color;
   final String label;
@@ -468,33 +402,25 @@ class MenetrendHeroCard extends StatelessWidget {
                       if (trip.legs.length <= 1) ...[
                         ConstrainedBox(
                           constraints: BoxConstraints(maxWidth: maxBadgeW),
-                          child: Hero(
-                            tag: 'menetrend_hero_card',
-                            createRectTween: createLinearHeroRectTween,
-                            flightShuttleBuilder: _buildMenetrendHeroShuttle,
-                            child: Material(
-                              type: MaterialType.transparency,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: primary.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    safeLine,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w900,
-                                      color: primary,
-                                    ),
-                                  ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: primary.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                safeLine,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: primary,
                                 ),
                               ),
                             ),
@@ -502,24 +428,16 @@ class MenetrendHeroCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                       ] else ...[
-                        Hero(
-                          tag: 'menetrend_hero_card',
-                          createRectTween: createLinearHeroRectTween,
-                          flightShuttleBuilder: _buildMenetrendHeroShuttle,
-                          child: Material(
-                            type: MaterialType.transparency,
-                            child: Container(
-                              padding: const EdgeInsets.all(7),
-                              decoration: BoxDecoration(
-                                color: primary.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(11),
-                              ),
-                              child: Icon(
-                                _iconForMode(trip.mode),
-                                size: 18,
-                                color: primary,
-                              ),
-                            ),
+                        Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: primary.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Icon(
+                            _iconForMode(trip.mode),
+                            size: 18,
+                            color: primary,
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -885,39 +803,30 @@ class _MenetrendDetailsModalSheetState
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                                    Hero(
-                                      tag: 'menetrend_hero_card',
-                                      createRectTween: createLinearHeroRectTween,
-                                      flightShuttleBuilder:
-                                          _buildMenetrendHeroShuttle,
-                                      child: Material(
-                                        type: MaterialType.transparency,
-                                        child: Container(
-                                          width: 48,
-                                          height: 48,
-                                          alignment: Alignment.center,
-                                          decoration: BoxDecoration(
-                                            color: primary.withValues(
-                                              alpha: 0.16,
-                                            ),
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                              color: primary.withValues(
-                                                alpha: 0.28,
-                                              ),
-                                              width: 1.2,
-                                            ),
-                                          ),
-                                          child: Icon(
-                                            trip.mode ==
-                                                    MenetrendTransportMode.rail
-                                                ? Icons.train_rounded
-                                                : Icons
-                                                    .directions_bus_filled_rounded,
-                                            color: primary,
-                                            size: 22,
-                                          ),
+                                    Container(
+                                      width: 48,
+                                      height: 48,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: primary.withValues(
+                                          alpha: 0.16,
                                         ),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: primary.withValues(
+                                            alpha: 0.28,
+                                          ),
+                                          width: 1.2,
+                                        ),
+                                      ),
+                                      child: Icon(
+                                        trip.mode ==
+                                                MenetrendTransportMode.rail
+                                            ? Icons.train_rounded
+                                            : Icons
+                                                .directions_bus_filled_rounded,
+                                        color: primary,
+                                        size: 22,
                                       ),
                                     ),
                                     const SizedBox(width: 14),

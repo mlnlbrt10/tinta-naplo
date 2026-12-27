@@ -70,12 +70,13 @@ class TintaPullToRefresh extends StatefulWidget {
 }
 
 class _TintaPullToRefreshState extends State<TintaPullToRefresh>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   final ValueNotifier<_TintaRefreshVisualState> _visual =
       ValueNotifier<_TintaRefreshVisualState>(_TintaRefreshVisualState.idle);
 
   late final AnimationController _retractController;
   late final AnimationController _pulseController;
+  AppLifecycleState? _lifecycleState;
 
   bool _armed = false;
   bool _isDragging = false;
@@ -88,9 +89,40 @@ class _TintaPullToRefreshState extends State<TintaPullToRefresh>
   double _retractFromPull = 0.0;
   double _retractFromVisibility = 0.0;
 
+  bool get _isAppForeground =>
+      (_lifecycleState == null || _lifecycleState == AppLifecycleState.resumed) &&
+      TintaLiquidGlassManager.isAppForeground;
+
+  void _pauseAnimationsForExit() {
+    if (_pulseController.isAnimating) {
+      _pulseController.stop(canceled: false);
+    }
+    if (_retractController.isAnimating) {
+      _retractController.stop(canceled: false);
+    }
+    if (!_isRefreshing && _visual.value != _TintaRefreshVisualState.idle) {
+      _pullExtent = 0.0;
+      _visual.value = _TintaRefreshVisualState.idle;
+    }
+  }
+
+  void _onAppForegroundChanged() {
+    if (!mounted) return;
+    if (!TintaLiquidGlassManager.isAppForeground) {
+      _pauseAnimationsForExit();
+      return;
+    }
+    if (_isRefreshing && !_pulseController.isAnimating) {
+      _pulseController.repeat();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _lifecycleState = WidgetsBinding.instance.lifecycleState;
+    WidgetsBinding.instance.addObserver(this);
+    TintaLiquidGlassManager.appForeground.addListener(_onAppForegroundChanged);
     _retractController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 240),
@@ -102,7 +134,23 @@ class _TintaPullToRefreshState extends State<TintaPullToRefresh>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
+    if (state != AppLifecycleState.resumed) {
+      _pauseAnimationsForExit();
+      return;
+    }
+    if (_isRefreshing && !_pulseController.isAnimating) {
+      _pulseController.repeat();
+    }
+  }
+
+  @override
   void dispose() {
+    TintaLiquidGlassManager.appForeground.removeListener(
+      _onAppForegroundChanged,
+    );
+    WidgetsBinding.instance.removeObserver(this);
     _retractController.removeListener(_onRetractTick);
     _retractController.dispose();
     _pulseController.dispose();
@@ -180,7 +228,9 @@ class _TintaPullToRefreshState extends State<TintaPullToRefresh>
       pullExtent: widget.displacement,
       visibility: 1.0,
     );
-    _pulseController.repeat();
+    if (_isAppForeground) {
+      _pulseController.repeat();
+    }
 
     try {
       await widget.onRefresh();
@@ -235,7 +285,18 @@ class _TintaPullToRefreshState extends State<TintaPullToRefresh>
     }
 
     if (notification is ScrollUpdateNotification) {
-      if (_isRefreshing || !_armed || !_isDragging) return false;
+      if (_isRefreshing) return false;
+      if (!widget.triggerOnEdgeOnly &&
+          (!_armed || !_isDragging) &&
+          notification.dragDetails != null &&
+          metrics.pixels < metrics.minScrollExtent - 0.5) {
+        _armed = true;
+        _isDragging = true;
+        _pullingDepth = notification.depth;
+        _clampingPull = 0.0;
+        _triggeredHaptic = false;
+      }
+      if (!_armed || !_isDragging) return false;
 
       if (notification.dragDetails == null) {
         // Finger lifted; BouncingScrollPhysics entered ballistic return.
@@ -263,7 +324,19 @@ class _TintaPullToRefreshState extends State<TintaPullToRefresh>
     }
 
     if (notification is OverscrollNotification) {
-      if (_isRefreshing || !_armed || !_isDragging) return false;
+      if (_isRefreshing) return false;
+      if (!widget.triggerOnEdgeOnly &&
+          (!_armed || !_isDragging) &&
+          notification.dragDetails != null &&
+          notification.overscroll < 0.0 &&
+          metrics.pixels <= metrics.minScrollExtent + 2.0) {
+        _armed = true;
+        _isDragging = true;
+        _pullingDepth = notification.depth;
+        _clampingPull = 0.0;
+        _triggeredHaptic = false;
+      }
+      if (!_armed || !_isDragging) return false;
 
       if (notification.dragDetails == null) {
         if (_pullingDepth == null || notification.depth == _pullingDepth) {
@@ -428,21 +501,6 @@ class _TintaPullCapsule extends StatelessWidget {
           color: borderColor,
           width: (isArmed || isRefreshing) ? 1.15 : 0.9,
         ),
-        boxShadow: min.enabled
-            ? null
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.10),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6),
-                ),
-                if (isArmed || isRefreshing)
-                  BoxShadow(
-                    color: scheme.primary.withValues(alpha: isDark ? 0.22 : 0.14),
-                    blurRadius: 14,
-                    spreadRadius: -2,
-                  ),
-              ],
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -557,26 +615,20 @@ class _TintaPullCapsule extends StatelessWidget {
           ),
         );
       } else {
-        surfacedPill = ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: OpticalBackdropGlass(
-            blurSigma: 14.0 * vis,
-            zoomFactor: 1.0 + 0.032 * vis,
-            child: Container(
-              key: const ValueKey<String>('tinta-pull-to-refresh-capsule'),
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 13),
-              decoration: BoxDecoration(
-                color: bgColor.withValues(alpha: bgColor.a * vis),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: borderColor.withValues(alpha: borderColor.a * vis),
-                  width: (isArmed || isRefreshing) ? 1.15 : 0.9,
-                ),
-              ),
-              child: Opacity(opacity: vis, child: pillContentRow),
+        surfacedPill = Container(
+          key: const ValueKey<String>('tinta-pull-to-refresh-capsule'),
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 13),
+          decoration: BoxDecoration(
+            color: (isDark ? const Color(0xFF121514) : bgColor)
+                .withValues(alpha: (0.94 * vis).clamp(0.0, 1.0)),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: borderColor.withValues(alpha: borderColor.a * vis),
+              width: (isArmed || isRefreshing) ? 1.15 : 0.9,
             ),
           ),
+          child: Opacity(opacity: vis, child: pillContentRow),
         );
       }
     } else {

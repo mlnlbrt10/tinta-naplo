@@ -653,26 +653,32 @@ void main() {
           expect(find.text(label), findsOneWidget);
         }
 
-        // Scroll UP back to Késés card, edit its title, then Reset to default
+        // Open Késés progressive-disclosure sheet, edit its title, then Reset to default
+        final lateCustomizeFinder = find.byKey(
+          const ValueKey<String>('notification-customize-lateArrival'),
+        );
+        await tester.scrollUntilVisible(
+          lateCustomizeFinder,
+          120,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(lateCustomizeFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(lateCustomizeFinder);
+        await tester.pumpAndSettle();
+
         final lateTitleFinder = find.byKey(
           const ValueKey<String>('notification-title-lateArrival'),
         );
-        await tester.scrollUntilVisible(
-          lateTitleFinder,
-          -260,
-          scrollable: listScrollable,
-        );
+        expect(lateTitleFinder, findsOneWidget);
         await tester.enterText(lateTitleFinder, 'Egyedi késés: {subject}');
         await tester.pumpAndSettle();
 
         final lateResetFinder = find.byKey(
           const ValueKey<String>('notification-reset-lateArrival'),
         );
-        await tester.scrollUntilVisible(
-          lateResetFinder,
-          160,
-          scrollable: listScrollable,
-        );
+        await tester.ensureVisible(lateResetFinder);
+        await tester.pumpAndSettle();
         await tester.tap(lateResetFinder);
         await tester.pumpAndSettle();
 
@@ -682,14 +688,25 @@ void main() {
           KretaNotificationCategory.lateArrival.defaultTitle,
         );
 
-        // Scroll UP back to Új jegy test button and trigger test alert
-        final newGradeTestBtn = find.byKey(
-          const ValueKey<String>('notification-test-newGrade'),
+        // Close sheet, then open Új jegy sheet and trigger test alert
+        await tester.tap(find.byIcon(Icons.close_rounded).first);
+        await tester.pumpAndSettle();
+
+        final newGradeCustomizeFinder = find.byKey(
+          const ValueKey<String>('notification-customize-newGrade'),
         );
         await tester.scrollUntilVisible(
-          newGradeTestBtn,
-          -300,
+          newGradeCustomizeFinder,
+          -200,
           scrollable: listScrollable,
+        );
+        await tester.ensureVisible(newGradeCustomizeFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(newGradeCustomizeFinder);
+        await tester.pumpAndSettle();
+
+        final newGradeTestBtn = find.byKey(
+          const ValueKey<String>('notification-test-newGrade'),
         );
         await tester.ensureVisible(newGradeTestBtn);
         await tester.pumpAndSettle();
@@ -809,7 +826,7 @@ void main() {
       expect(compact.tabBarHeight, lessThan(normal.tabBarHeight));
     });
 
-    testWidgets('GradesScreen uses mini FAB and compact density in Minimalist Mode', (tester) async {
+    testWidgets('GradesScreen uses compact calculator pill button and compact density in Minimalist Mode', (tester) async {
       SharedPreferences.setMockInitialValues({});
       const minPrefs = UserProfilePrefs(
         extras: <String, dynamic>{'minimalistModeEnabled': true},
@@ -831,10 +848,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final fab = tester.widget<FloatingActionButton>(
-        find.byType(FloatingActionButton),
+      expect(find.byType(FloatingActionButton), findsNothing);
+      final calcBtn = find.byKey(
+        const ValueKey<String>('grades-average-calculator-btn'),
       );
-      expect(fab.mini, isTrue);
+      expect(calcBtn, findsOneWidget);
+      expect(tester.getSize(calcBtn).height, lessThanOrEqualTo(36.0));
     });
   });
 
@@ -1103,7 +1122,7 @@ void main() {
         );
         expect(scrollViewFinder, findsOneWidget);
 
-        final scrollView = tester.widget<SingleChildScrollView>(scrollViewFinder);
+        final scrollView = tester.widget<ListView>(scrollViewFinder);
         final ctrl = scrollView.controller!;
         expect(ctrl.offset, 0.0);
         expect(ctrl.position.maxScrollExtent, greaterThan(120.0));
@@ -2014,6 +2033,15 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Open progressive-disclosure template editor modal for Új jegy
+        final newGradeCustomize = find.byKey(
+          const ValueKey<String>('notification-customize-newGrade'),
+        );
+        await tester.ensureVisible(newGradeCustomize);
+        await tester.pumpAndSettle();
+        await tester.tap(newGradeCustomize);
+        await tester.pumpAndSettle();
+
         expect(
           find.byKey(const ValueKey<String>('notification-preview-newGrade')),
           findsOneWidget,
@@ -2036,20 +2064,15 @@ void main() {
         expect(bodyField, findsOneWidget);
 
         // Select grade 1, tap a quick preset & test multi-subject live Hungarian preview
-        final verticalScroll = find.byType(Scrollable).first;
         final gradeTab1 = find.byKey(
           const ValueKey<String>('notification-grade-tab-1'),
         );
         await tester.ensureVisible(gradeTab1);
+        await tester.pumpAndSettle();
         await tester.tap(gradeTab1);
         await tester.pumpAndSettle();
         final presetBadBoy = find.byKey(
           const ValueKey<String>('notification-preset-newGrade-bad boy'),
-        );
-        await tester.scrollUntilVisible(
-          presetBadBoy,
-          160,
-          scrollable: verticalScroll,
         );
         await tester.ensureVisible(presetBadBoy);
         await tester.pumpAndSettle();
@@ -2058,11 +2081,6 @@ void main() {
 
         final previewCard = find.byKey(
           const ValueKey<String>('notification-preview-newGrade'),
-        );
-        await tester.scrollUntilVisible(
-          previewCard,
-          -160,
-          scrollable: verticalScroll,
         );
         await tester.ensureVisible(previewCard);
         await tester.pumpAndSettle();

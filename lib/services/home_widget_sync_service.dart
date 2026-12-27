@@ -54,7 +54,7 @@ class HomeWidgetSyncService {
   /// Binds incoming native-to-Flutter callbacks (e.g., widget/notification tap
   /// on a warm instance opening `Órarend` or `Házik`). Safe to call repeatedly.
   void initialize() {
-    if (!isAndroidPlatform || _initialized) return;
+    if ((!isAndroidPlatform && !isIOSPlatform) || _initialized) return;
     _initialized = true;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'openTimetableTab') {
@@ -369,7 +369,7 @@ class HomeWidgetSyncService {
     Map<String, Object?> payload, {
     bool preserveExistingLessonsIfEmpty = true,
   }) async {
-    if (!isAndroidPlatform) return false;
+    if (!isAndroidPlatform && !isIOSPlatform) return false;
     try {
       final ok = await _channel.invokeMethod<bool>(
         'syncTimetableData',
@@ -389,14 +389,13 @@ class HomeWidgetSyncService {
     }
   }
 
-  /// Toggles `"Élő tevékenység (Now Bar)"`, requesting `POST_NOTIFICATIONS` on
-  /// Android 13+ when turning ON, persisting `"live_activity_enabled"` in
-  /// `"tinta_home_widget_prefs"`, and triggering `ACTION_TINTA_LIVE_UPDATE`.
+  /// Toggles `"Live Activity"` on Android (Now Bar / Live Updates) and iOS
+  /// (ActivityKit / Dynamic Island), persisting the toggle and refreshing immediately.
   Future<bool> setLiveActivityEnabled(
     bool enabled, {
     bool requestPermissionIfNeeded = true,
   }) async {
-    if (!isAndroidPlatform) return false;
+    if (!isAndroidPlatform && !isIOSPlatform) return false;
     try {
       final result = await _channel.invokeMethod<bool>(
         'setLiveActivityEnabled',
@@ -413,9 +412,9 @@ class HomeWidgetSyncService {
     }
   }
 
-  /// Triggers an immediate diagnostic refresh broadcast (`ACTION_TINTA_LIVE_UPDATE`).
+  /// Triggers an immediate refresh of the active Live Activity (Android & iOS).
   Future<bool> refreshLiveUpdateNow() async {
-    if (!isAndroidPlatform) return false;
+    if (!isAndroidPlatform && !isIOSPlatform) return false;
     try {
       final ok = await _channel.invokeMethod<bool>('refreshLiveUpdateNow');
       return ok ?? true;
@@ -426,10 +425,64 @@ class HomeWidgetSyncService {
     }
   }
 
-  /// Checks whether the app may post Android 16+ promoted ongoing Live
-  /// Updates / Samsung Now Bar notifications (`NotificationManager.canPostPromotedNotifications`).
+  /// Triggers a one-tap test Live Activity (iOS ActivityKit Dynamic Island /
+  /// Lock Screen or Android Now Bar live notification) for Developer Settings.
+  Future<bool> triggerTestLiveActivity({
+    UserProfilePrefs? prefs,
+    Color? themeAccent,
+  }) async {
+    final accentArgb = prefs != null
+        ? resolveAccentColorArgb(prefs, themePrimary: themeAccent)
+        : (themeAccent?.toARGB32() ?? defaultAccentColorArgb);
+    if (isIOSPlatform) {
+      try {
+        final ok = await _channel.invokeMethod<bool>(
+          'triggerTestLiveActivity',
+          <String, Object?>{'accentColorArgb': accentArgb},
+        );
+        return ok ?? false;
+      } on MissingPluginException {
+        return false;
+      } on PlatformException {
+        return false;
+      }
+    }
+    if (isAndroidPlatform) {
+      final now = DateTime.now();
+      final testLesson = Lesson(
+        uid: 'dev_test_live_${now.millisecondsSinceEpoch}',
+        date: DateUtils.dateOnly(now).toIso8601String().substring(0, 10),
+        start: now.subtract(const Duration(minutes: 10)),
+        end: now.add(const Duration(minutes: 35)),
+        name: 'Matematika (Teszt)',
+        lessonNumber: 3,
+        roomName: 'B-204',
+        teacher: 'Tinta Napló',
+        type: NameUidDesc.EMPTY,
+        state: NameUidDesc.EMPTY,
+        canStudentEditHomework: false,
+        isHomeworkComplete: false,
+        attachments: const <NameUid>[],
+        isDigitalLesson: false,
+        digitalSupportDeviceTypeList: const <String>[],
+        createdAt: now,
+        lastModifiedAt: now,
+      );
+      await syncFromLessons(
+        <Lesson>[testLesson],
+        prefs: (prefs ?? const UserProfilePrefs()).withLiveActivityEnabled(true),
+        themeAccent: themeAccent,
+        mergeWithExisting: false,
+        nowOverride: now,
+      );
+      return refreshLiveUpdateNow();
+    }
+    return false;
+  }
+
+  /// Checks whether the app may post promoted live notifications / Live Activities.
   Future<bool> canPostPromotedNotifications() async {
-    if (!isAndroidPlatform) return false;
+    if (!isAndroidPlatform && !isIOSPlatform) return false;
     try {
       final ok = await _channel.invokeMethod<bool>(
         'canPostPromotedNotifications',

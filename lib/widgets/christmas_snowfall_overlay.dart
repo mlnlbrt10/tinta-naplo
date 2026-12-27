@@ -1,10 +1,14 @@
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
+import '../utils/platform_support.dart';
 import 'animated_backdrops.dart';
 import 'christmas_snow_overlay.dart';
 
@@ -26,9 +30,9 @@ class AppIconPresetInfo {
   static const String defaultIconAsset = 'assets/images/tinta_icon.png';
   static const String classicIconAsset = 'assets/images/tinta_icon_classic.png';
   static const String christmasCookiesOledIconAsset =
-      'assets/icons/icon_christmas_cookies_oled.png';
+      'assets/icons/xmas_oled.png';
   static const String christmasCookiesRedIconAsset =
-      'assets/icons/icon_christmas_cookies_red.png';
+      'assets/icons/xmas_red.png';
   static const String fitymaIconAsset = 'assets/images/fityma-icon.png';
 
   static const AppIconPresetInfo fitymaPreset = AppIconPresetInfo(
@@ -397,11 +401,15 @@ class AppBrandIconBadge extends StatelessWidget {
 class ChristmasAndBackgroundOverlay extends StatefulWidget {
   final UserProfilePrefs prefs;
   final Widget child;
+  final ValueListenable<bool>? snowPausedListenable;
+  final ValueListenable<int>? snowResumeEpochListenable;
 
   const ChristmasAndBackgroundOverlay({
     super.key,
     required this.prefs,
     required this.child,
+    this.snowPausedListenable,
+    this.snowResumeEpochListenable,
   });
 
   /// Returns true when the active theme and preferences render an ambient
@@ -721,6 +729,8 @@ class _ChristmasAndBackgroundOverlayState
     return ChristmasSnowOverlay(
       enabled: activePrefs.christmasModeEnabled,
       backdrop: backdropWidget,
+      pausedListenable: widget.snowPausedListenable,
+      resumeEpochListenable: widget.snowResumeEpochListenable,
       child: contentChild,
     );
   }
@@ -750,12 +760,238 @@ class _AdaptiveScaffoldBodyScope extends InheritedWidget {
       false;
 }
 
+/// True alpha-dissolve top scroll mask (`ShaderMask` with [BlendMode.dstIn])
+/// using a vertical [LinearGradient] from `Colors.transparent` to
+/// `Colors.white` (`stop: ~0.045`, ~`28dp` soft dissolve zone).
+/// Bypasses compositing layer cost completely when [fadeFactor] `<= 0.001`.
+class TopScrollAlphaFadeMask extends StatelessWidget {
+  final Widget child;
+  final double fadeFactor;
+  final double dissolveHeight;
+  final double solidHeight;
+
+  const TopScrollAlphaFadeMask({
+    super.key,
+    required this.child,
+    required this.fadeFactor,
+    this.dissolveHeight = 28.0,
+    this.solidHeight = 0.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final clamped = fadeFactor.clamp(0.0, 1.0);
+    return _ConditionalShaderMask(
+      active: clamped > 0.001,
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (Rect bounds) => buildTopScrollAlphaShader(
+        bounds,
+        fadeFactor: clamped,
+        dissolveHeight: dissolveHeight,
+        solidHeight: solidHeight,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Builds the vertical alpha-dissolve [Shader] for [TopScrollAlphaFadeMask] and
+/// [SliverTopAlphaFade].
+Shader buildTopScrollAlphaShader(
+  Rect bounds, {
+  required double fadeFactor,
+  double dissolveHeight = 28.0,
+  double solidHeight = 0.0,
+}) {
+  if (bounds.height <= 0.5) {
+    return const LinearGradient(
+      colors: <Color>[Colors.white, Colors.white],
+    ).createShader(bounds);
+  }
+  final topTransparent = Color.lerp(
+    Colors.white,
+    Colors.transparent,
+    fadeFactor.clamp(0.0, 1.0),
+  )!;
+  final double headerStop = solidHeight > 0.5
+      ? (solidHeight / bounds.height).clamp(0.0, 0.25)
+      : 0.0;
+  final double defaultStop =
+      dissolveHeight > 0.5 ? (dissolveHeight / bounds.height) : 0.045;
+  final double dissolveStop = (headerStop + defaultStop).clamp(
+    headerStop + 0.02,
+    0.45,
+  );
+  final stops = headerStop > 0.001
+      ? <double>[0.0, headerStop, dissolveStop, 1.0]
+      : <double>[0.0, dissolveStop.clamp(0.03, 0.06), 1.0];
+  final colors = headerStop > 0.001
+      ? <Color>[
+          topTransparent,
+          topTransparent,
+          Colors.white,
+          Colors.white,
+        ]
+      : <Color>[
+          topTransparent,
+          Colors.white,
+          Colors.white,
+        ];
+  return LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    stops: stops,
+    colors: colors,
+  ).createShader(bounds);
+}
+
+/// Sliver-level alpha-dissolve [ShaderMaskLayer] anchored to the parent
+/// viewport's top `[0 .. dissolveHeight]` edge.
+///
+/// Using per-sliver masking lets scrollable Flutter slivers (such as the Home
+/// hero card) fade smoothly into transparency without placing sibling
+/// `UiKitView` platform views inside a `ShaderMaskLayer` saveLayer on iOS.
+class SliverTopAlphaFade extends SingleChildRenderObjectWidget {
+  final ValueListenable<double> fadeListenable;
+  final double dissolveHeight;
+  final bool enabled;
+
+  const SliverTopAlphaFade({
+    super.key,
+    required this.fadeListenable,
+    this.dissolveHeight = 28.0,
+    this.enabled = true,
+    required Widget sliver,
+  }) : super(child: sliver);
+
+  @override
+  RenderSliverTopAlphaFade createRenderObject(BuildContext context) {
+    return RenderSliverTopAlphaFade(
+      fadeListenable: fadeListenable,
+      dissolveHeight: dissolveHeight,
+      enabled: enabled,
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderSliverTopAlphaFade renderObject,
+  ) {
+    renderObject
+      ..fadeListenable = fadeListenable
+      ..dissolveHeight = dissolveHeight
+      ..enabled = enabled;
+  }
+}
+
+class RenderSliverTopAlphaFade extends RenderProxySliver {
+  RenderSliverTopAlphaFade({
+    required ValueListenable<double> fadeListenable,
+    required double dissolveHeight,
+    required bool enabled,
+  })  : _fadeListenable = fadeListenable,
+        _dissolveHeight = dissolveHeight,
+        _enabled = enabled;
+
+  ValueListenable<double> _fadeListenable;
+  set fadeListenable(ValueListenable<double> value) {
+    if (_fadeListenable == value) return;
+    if (attached) {
+      _fadeListenable.removeListener(_onFadeChanged);
+      value.addListener(_onFadeChanged);
+    }
+    _fadeListenable = value;
+    markNeedsPaint();
+  }
+
+  double _dissolveHeight;
+  set dissolveHeight(double value) {
+    if (_dissolveHeight == value) return;
+    _dissolveHeight = value;
+    markNeedsPaint();
+  }
+
+  bool _enabled;
+  set enabled(bool value) {
+    if (_enabled == value) return;
+    _enabled = value;
+    markNeedsPaint();
+  }
+
+  @override
+  ShaderMaskLayer? get layer => super.layer as ShaderMaskLayer?;
+
+  @override
+  bool get alwaysNeedsCompositing => _enabled && _fadeListenable.value > 0.001;
+
+  void _onFadeChanged() {
+    markNeedsCompositingBitsUpdate();
+    markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _fadeListenable.addListener(_onFadeChanged);
+  }
+
+  @override
+  void detach() {
+    _fadeListenable.removeListener(_onFadeChanged);
+    super.detach();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) {
+      layer = null;
+      return;
+    }
+    final paintExtent = geometry?.paintExtent ?? 0.0;
+    final fadeFactor = _fadeListenable.value.clamp(0.0, 1.0);
+    if (!_enabled ||
+        fadeFactor <= 0.001 ||
+        paintExtent <= 0.5 ||
+        offset.dy >= _dissolveHeight - 0.5) {
+      layer = null;
+      context.paintChild(child!, offset);
+      return;
+    }
+    final width = constraints.crossAxisExtent;
+    final maskRect = offset & Size(width, paintExtent);
+    // ShaderMaskLayer places shader (0,0) at maskRect.topLeft (= offset).
+    // Shifting the gradient top by -offset.dy anchors the dissolve strictly
+    // to viewport y = [0 .. _dissolveHeight].
+    final topTransparent = Color.lerp(
+      Colors.white,
+      Colors.transparent,
+      fadeFactor,
+    )!;
+    final shaderRect = Rect.fromLTWH(0.0, -offset.dy, width, _dissolveHeight);
+    layer ??= ShaderMaskLayer();
+    layer!
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[topTransparent, Colors.white],
+      ).createShader(shaderRect)
+      ..maskRect = maskRect
+      ..blendMode = BlendMode.dstIn;
+    context.pushLayer(layer!, super.paint, offset);
+  }
+}
+
 /// Transparent [AppBar] with contrast-safe foreground color and zero scroll
 /// tinting so underlying ambient backgrounds extend seamlessly behind it.
+/// On iOS, pins a frosted translucent header (`BackdropFilter` blur + smooth
+/// gradient scrim) when [frostedBackdrop] is true so scrolled content fades
+/// cleanly underneath the status bar and back button (`<`).
 PreferredSizeWidget buildAdaptiveTransparentAppBar(
   BuildContext context, {
   required String title,
   List<Widget>? actions,
+  bool frostedBackdrop = true,
 }) {
   return AppBar(
     title: Text(title),
@@ -767,6 +1003,14 @@ PreferredSizeWidget buildAdaptiveTransparentAppBar(
     systemOverlayStyle: OledTheme.systemOverlayStyleForBrightness(
       Theme.of(context).brightness,
     ),
+    flexibleSpace: (frostedBackdrop && isIOSPlatform)
+        ? ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+              child: const ColoredBox(color: Colors.transparent),
+            ),
+          )
+        : null,
   );
 }
 
@@ -833,12 +1077,13 @@ class _VerticalScrollEdgeFadesState extends State<VerticalScrollEdgeFades> {
         if (widget.scrollDrivenTopFeather &&
             totalTopHeight > 0.0 &&
             notification.metrics.axis == Axis.vertical) {
-          final nextFactor = (notification.metrics.pixels / 18.0).clamp(0.0, 1.0);
+          final px = notification.metrics.pixels;
+          final nextFactor = px <= 0.0 ? 0.0 : (px / 28.0).clamp(0.0, 1.0);
           final prev = _topFactorNotifier.value;
           final snappedEdge =
               (nextFactor <= 0.001 && prev > 0.0) ||
               (nextFactor >= 0.999 && prev < 1.0);
-          if (snappedEdge || (prev - nextFactor).abs() > 0.04) {
+          if (snappedEdge || (prev - nextFactor).abs() > 0.025) {
             _topFactorNotifier.value = nextFactor <= 0.001
                 ? 0.0
                 : (nextFactor >= 0.999 ? 1.0 : nextFactor);
@@ -852,16 +1097,15 @@ class _VerticalScrollEdgeFadesState extends State<VerticalScrollEdgeFades> {
         builder: (context, scrolledTopFactor, child) {
           final topFactor =
               widget.scrollDrivenTopFeather ? scrolledTopFactor : 1.0;
+          final bool fadeActive =
+              topFactor > 0.001 || widget.bottomFadeHeight > 0.001;
 
-          // Skip expensive full-screen ShaderMask saveLayer when neither top
-          // nor bottom edge fade is active (zero GPU overhead at rest or when
-          // Real Liquid Glass disables bottom fade).
-          if (topFactor <= 0.001 && widget.bottomFadeHeight <= 0.001) {
-            return child!;
-          }
-
+          // Keep a stable widget tree structure across scroll-offset 0 so
+          // reversing scroll direction never remounts the child scroll subtree,
+          // while skipping ShaderMaskLayer saveLayer whenever fades are idle.
           if (hasAmbient) {
-            return ShaderMask(
+            return _ConditionalShaderMask(
+              active: fadeActive,
               shaderCallback: (Rect bounds) {
                 if (bounds.height <= 0) {
                   return const LinearGradient(
@@ -910,75 +1154,223 @@ class _VerticalScrollEdgeFadesState extends State<VerticalScrollEdgeFades> {
                 ).createShader(bounds);
               },
               blendMode: BlendMode.dstIn,
-              child: child,
+              child: child!,
             );
+          }
+
+          final maskedTopChild = (totalTopHeight > 0.5 && topFactor > 0.001)
+              ? TopScrollAlphaFadeMask(
+                  fadeFactor: topFactor,
+                  dissolveHeight: widget.topFeatherHeight > 0.5
+                      ? widget.topFeatherHeight
+                      : 28.0,
+                  solidHeight: widget.topHeaderHeight,
+                  child: child!,
+                )
+              : child!;
+
+          if (widget.bottomFadeHeight <= 0) {
+            return maskedTopChild;
           }
 
           return Stack(
             fit: StackFit.passthrough,
             children: [
-              child!,
-              if (totalTopHeight > 0 && topFactor > 0.01)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: totalTopHeight,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: widget.topHeaderHeight > 0
-                              ? [
-                                  0.0,
-                                  (widget.topHeaderHeight / totalTopHeight)
-                                      .clamp(0.0, 0.92),
-                                  1.0,
-                                ]
-                              : const [0.0, 1.0],
-                          colors: widget.topHeaderHeight > 0
-                              ? [
-                                  fadeColor.withValues(alpha: topFactor),
-                                  fadeColor.withValues(alpha: topFactor),
-                                  fadeColor.withValues(alpha: 0.0),
-                                ]
-                              : [
-                                  fadeColor.withValues(alpha: topFactor),
-                                  fadeColor.withValues(alpha: 0.0),
-                                ],
-                        ),
+              maskedTopChild,
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                height: widget.bottomFadeHeight,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const [0.0, 0.65, 1.0],
+                        colors: [
+                          fadeColor.withValues(alpha: 0.0),
+                          fadeColor.withValues(alpha: 0.72),
+                          fadeColor,
+                        ],
                       ),
                     ),
                   ),
                 ),
-              if (widget.bottomFadeHeight > 0)
-                Positioned(
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  height: widget.bottomFadeHeight,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: const [0.0, 0.65, 1.0],
-                          colors: [
-                            fadeColor.withValues(alpha: 0.0),
-                            fadeColor.withValues(alpha: 0.72),
-                            fadeColor,
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+              ),
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _ConditionalShaderMask extends SingleChildRenderObjectWidget {
+  final ShaderCallback shaderCallback;
+  final BlendMode blendMode;
+  final bool active;
+
+  const _ConditionalShaderMask({
+    required this.shaderCallback,
+    this.blendMode = BlendMode.dstIn,
+    required this.active,
+    required super.child,
+  });
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderConditionalShaderMask(
+        shaderCallback: shaderCallback,
+        blendMode: blendMode,
+        active: active,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderConditionalShaderMask renderObject,
+  ) {
+    renderObject
+      ..shaderCallback = shaderCallback
+      ..blendMode = blendMode
+      ..active = active;
+  }
+}
+
+class _RenderConditionalShaderMask extends RenderProxyBox {
+  _RenderConditionalShaderMask({
+    required ShaderCallback shaderCallback,
+    required BlendMode blendMode,
+    required bool active,
+  }) : _shaderCallback = shaderCallback,
+       _blendMode = blendMode,
+       _active = active;
+
+  ShaderCallback _shaderCallback;
+  set shaderCallback(ShaderCallback value) {
+    if (_shaderCallback == value) return;
+    _shaderCallback = value;
+    if (_active) markNeedsPaint();
+  }
+
+  BlendMode _blendMode;
+  set blendMode(BlendMode value) {
+    if (_blendMode == value) return;
+    _blendMode = value;
+    if (_active) markNeedsPaint();
+  }
+
+  bool _active;
+  set active(bool value) {
+    if (_active == value) return;
+    _active = value;
+    markNeedsCompositingBitsUpdate();
+    markNeedsPaint();
+  }
+
+  @override
+  ShaderMaskLayer? get layer => super.layer as ShaderMaskLayer?;
+
+  @override
+  bool get alwaysNeedsCompositing => _active && child != null;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) {
+      layer = null;
+      return;
+    }
+    if (!_active) {
+      layer = null;
+      context.paintChild(child!, offset);
+      return;
+    }
+    final maskRect = offset & size;
+    layer ??= ShaderMaskLayer();
+    layer!
+      ..shader = _shaderCallback(Offset.zero & size)
+      ..maskRect = maskRect
+      ..blendMode = _blendMode;
+    context.pushLayer(layer!, super.paint, offset);
+  }
+}
+
+/// Wraps a scrollable [child] in a pure alpha-dissolve [TopScrollAlphaFadeMask]
+/// (`BlendMode.dstIn`) whose dissolve ramps from `0.0` at `scrollOffset <= 0.0`
+/// to `1.0` over the first `28.0dp` of vertical scroll.
+class ScrollReactiveTopEdgeFadeWrapper extends StatefulWidget {
+  final Widget child;
+  final Key? scrimKey;
+  final double totalHeight;
+  final double solidHeight;
+  final Color? color;
+  final bool hasAmbientBackdrop;
+  final bool enabled;
+
+  const ScrollReactiveTopEdgeFadeWrapper({
+    super.key,
+    required this.child,
+    this.scrimKey,
+    required this.totalHeight,
+    this.solidHeight = 0.0,
+    this.color,
+    this.hasAmbientBackdrop = false,
+    this.enabled = true,
+  });
+
+  @override
+  State<ScrollReactiveTopEdgeFadeWrapper> createState() =>
+      _ScrollReactiveTopEdgeFadeWrapperState();
+}
+
+class _ScrollReactiveTopEdgeFadeWrapperState
+    extends State<ScrollReactiveTopEdgeFadeWrapper> {
+  final ValueNotifier<double> _opacityNotifier = ValueNotifier<double>(0.0);
+
+  @override
+  void dispose() {
+    _opacityNotifier.dispose();
+    super.dispose();
+  }
+
+  void _updateFromPixels(double pixels) {
+    final next = pixels <= 0.0 ? 0.0 : (pixels / 28.0).clamp(0.0, 1.0);
+    final prev = _opacityNotifier.value;
+    final snapped = (next <= 0.001 && prev > 0.0) ||
+        (next >= 0.999 && prev < 1.0);
+    if (snapped || (prev - next).abs() > 0.025) {
+      _opacityNotifier.value =
+          next <= 0.001 ? 0.0 : (next >= 0.999 ? 1.0 : next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled || widget.totalHeight <= 0.5) {
+      return widget.child;
+    }
+    final double dissolveHeight =
+        (widget.totalHeight - widget.solidHeight).clamp(18.0, 32.0);
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.metrics.axis == Axis.vertical &&
+            notification.depth == 0) {
+          _updateFromPixels(notification.metrics.pixels);
+        }
+        return false;
+      },
+      child: ValueListenableBuilder<double>(
+        valueListenable: _opacityNotifier,
+        child: widget.child,
+        builder: (_, opacity, child) => TopScrollAlphaFadeMask(
+          key: widget.scrimKey,
+          fadeFactor: opacity,
+          dissolveHeight: dissolveHeight,
+          solidHeight: widget.solidHeight,
+          child: child!,
+        ),
       ),
     );
   }
@@ -991,12 +1383,14 @@ class AdaptiveBackgroundScaffold extends StatelessWidget {
   final UserProfilePrefs? prefs;
   final PreferredSizeWidget appBar;
   final Widget body;
+  final bool showTopEdgeFade;
 
   const AdaptiveBackgroundScaffold({
     super.key,
     required this.prefs,
     required this.appBar,
     required this.body,
+    this.showTopEdgeFade = true,
   });
 
   @override
@@ -1007,20 +1401,27 @@ class AdaptiveBackgroundScaffold extends StatelessWidget {
           context,
           effectivePrefs,
         );
-    final topHeaderH =
-        MediaQuery.paddingOf(context).top + appBar.preferredSize.height;
+    final topSafe = MediaQuery.paddingOf(context).top;
+    final topHeaderH = topSafe + appBar.preferredSize.height;
     final scaffold = Scaffold(
       backgroundColor: hasAmbient ? Colors.transparent : null,
       extendBodyBehindAppBar: true,
       appBar: appBar,
-      body: _AdaptiveScaffoldBodyScope(
-        child: VerticalScrollEdgeFades(
-          prefs: effectivePrefs,
-          topHeaderHeight: topHeaderH,
-          topFeatherHeight: 28.0,
-          bottomFadeHeight: 36.0,
-          scrollDrivenTopFeather: true,
-          child: body,
+      body: ScrollReactiveTopEdgeFadeWrapper(
+        scrimKey: const ValueKey<String>('adaptive-top-edge-fade-scrim'),
+        totalHeight: topHeaderH + 28.0,
+        solidHeight: topHeaderH,
+        hasAmbientBackdrop: hasAmbient,
+        enabled: showTopEdgeFade,
+        child: _AdaptiveScaffoldBodyScope(
+          child: VerticalScrollEdgeFades(
+            prefs: effectivePrefs,
+            topHeaderHeight: 0.0,
+            topFeatherHeight: 0.0,
+            bottomFadeHeight: isIOSPlatform ? 0.0 : 36.0,
+            scrollDrivenTopFeather: false,
+            child: body,
+          ),
         ),
       ),
     );
@@ -1034,10 +1435,9 @@ class AdaptiveBackgroundScaffold extends StatelessWidget {
   }
 }
 
-/// Dynamic snow cap decoration resting along the top border of cards when
-/// Christmas Mode is active. Delegates to [SnowAccumulatingCard] so falling
-/// snowflakes from the ancestor [ChristmasSnowOverlay] accumulate organically
-/// along the card edge.
+/// Retained as a lightweight pass-through wrapper for API compatibility;
+/// card snow-cap overlays are intentionally removed in Material 3 mode so
+/// OLED card borders stay crisp and uncluttered.
 class ChristmasSnowCap extends StatelessWidget {
   final bool enabled;
   final Widget child;
@@ -1051,12 +1451,5 @@ class ChristmasSnowCap extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    if (!enabled || UserProfilePrefs.activeMinimalistModeEnabled) return child;
-    return SnowAccumulatingCard(
-      enabled: enabled,
-      borderRadius: borderRadius,
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) => child;
 }

@@ -12,6 +12,7 @@ import '../services/github_updater_service.dart';
 import '../services/ticket_service.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
+import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import 'frosted_inspection_modal.dart';
 import 'glass_card.dart';
@@ -102,6 +103,17 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
   bool _ticketsLoading = false;
   bool _ticketsSyncedOnce = false;
   String? _ticketsSyncNote;
+  String? _selectedTicketId;
+  BugTicket? _selectedTicketFallback;
+
+  BugTicket? get _activeSelectedTicket {
+    final id = _selectedTicketId;
+    if (id == null) return null;
+    for (final t in _tickets) {
+      if (t.id == id) return t;
+    }
+    return _selectedTicketFallback;
+  }
 
   int get _totalAttachmentsBytes =>
       _attachments.fold<int>(0, (sum, item) => sum + item.sizeBytes);
@@ -136,7 +148,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
   Future<void> _loadCachedTickets() async {
     try {
       final cached = await _ticketService.loadCachedTickets();
-      if (!mounted) return;
+      if (!mounted || _ticketsSyncedOnce) return;
       setState(() => _tickets = cached);
     } catch (_) {}
   }
@@ -153,10 +165,22 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
       final result = await _ticketService.fetchMyTickets();
       if (!mounted) return;
       setState(() {
-        _tickets = result.tickets;
+        _tickets = List<BugTicket>.unmodifiable(result.tickets);
         _ticketsSyncedOnce = true;
         _ticketsLoading = false;
         _ticketsSyncNote = result.fromServer ? null : result.errorMessage;
+        if (_selectedTicketId != null) {
+          BugTicket? refreshed;
+          for (final t in _tickets) {
+            if (t.id == _selectedTicketId) {
+              refreshed = t;
+              break;
+            }
+          }
+          if (refreshed != null) {
+            _selectedTicketFallback = refreshed;
+          }
+        }
       });
     } catch (_) {
       if (!mounted) return;
@@ -171,7 +195,13 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
     if (_isSubmitting || _activeTab == index) return;
     HapticFeedback.selectionClick();
     FocusScope.of(context).unfocus();
-    setState(() => _activeTab = index);
+    setState(() {
+      _activeTab = index;
+      if (index == 0) {
+        _selectedTicketId = null;
+        _selectedTicketFallback = null;
+      }
+    });
     if (index == 1 && !_ticketsSyncedOnce) {
       unawaited(_syncTicketsFromServer());
     }
@@ -221,9 +251,14 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
         final sizeBytes = pickedFile.existsSync()
             ? pickedFile.lengthSync()
             : await picked.length();
-        final rawName = picked.name.trim().isNotEmpty
+        final rawNameCandidate = picked.name.trim().isNotEmpty
             ? picked.name.trim()
-            : picked.path.split(Platform.pathSeparator).last;
+            : picked.path;
+        final nameParts = rawNameCandidate
+            .split(RegExp(r'[/\\]'))
+            .where((segment) => segment.isNotEmpty)
+            .toList(growable: false);
+        final rawName = nameParts.isNotEmpty ? nameParts.last : 'attachment';
         final validation = BugReportService.validateAttachment(
           path: picked.path,
           name: rawName,
@@ -353,14 +388,14 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
 
   Future<void> _confirmAndDeleteTicket(
     BugTicket ticket, {
-    required BuildContext detailSheetContext,
+    BuildContext? detailSheetContext,
   }) async {
+    final dialogParentCtx = detailSheetContext ?? context;
     final confirmed = await showDialog<bool>(
-      context: detailSheetContext,
+      context: dialogParentCtx,
       builder: (dialogCtx) {
         final dScheme = Theme.of(dialogCtx).colorScheme;
-        return RealGlassDialog(
-          prefs: widget.prefs,
+        return AlertDialog(
           title: Text(
             uwu('Hibajegy törlése'),
             style: const TextStyle(fontWeight: FontWeight.w800),
@@ -369,72 +404,20 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
             uwu('Biztosan törlöd ezt a hibajegyet?'),
           ),
           actions: [
-            RealGlassActionButton(
-              prefs: widget.prefs,
-              borderRadius: 999,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              onTap: () => Navigator.of(dialogCtx).pop(false),
-              fallback: TextButton(
-                onPressed: () => Navigator.of(dialogCtx).pop(false),
-                child: Text(uwu('Mégse')),
-              ),
-              child: Text(
-                uwu('Mégse'),
-                style: TextStyle(
-                  color: dScheme.onSurface,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              child: Text(uwu('Mégse')),
             ),
-            RealGlassActionButton(
-              buttonKey: const ValueKey<String>('bug-ticket-delete-confirm'),
-              prefs: widget.prefs,
-              borderRadius: 999,
-              tintColor: dScheme.error,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-              onTap: () => Navigator.of(dialogCtx).pop(true),
-              fallback: FilledButton(
-                key: const ValueKey<String>('bug-ticket-delete-confirm'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: dScheme.error,
-                  foregroundColor: dScheme.onError,
-                ),
-                onPressed: () => Navigator.of(dialogCtx).pop(true),
-                child: Text(uwu('Törlés')),
+            FilledButton(
+              key: const ValueKey<String>('bug-ticket-delete-confirm'),
+              style: FilledButton.styleFrom(
+                backgroundColor: dScheme.error,
+                foregroundColor: dScheme.onError,
               ),
-              child: Text(
-                uwu('Törlés'),
-                style: TextStyle(
-                  color: dScheme.error,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              child: Text(uwu('Törlés')),
             ),
           ],
-          fallback: AlertDialog(
-            title: Text(
-              uwu('Hibajegy törlése'),
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-            content: Text(
-              uwu('Biztosan törlöd ezt a hibajegyet?'),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogCtx).pop(false),
-                child: Text(uwu('Mégse')),
-              ),
-              FilledButton(
-                key: const ValueKey<String>('bug-ticket-delete-confirm'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: dScheme.error,
-                  foregroundColor: dScheme.onError,
-                ),
-                onPressed: () => Navigator.of(dialogCtx).pop(true),
-                child: Text(uwu('Törlés')),
-              ),
-            ],
-          ),
         );
       },
     );
@@ -445,8 +428,14 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
     if (result.success) {
       setState(() {
         _tickets = _tickets.where((t) => t.id != ticket.id).toList();
+        if (_selectedTicketId == ticket.id) {
+          _selectedTicketId = null;
+          _selectedTicketFallback = null;
+        }
       });
-      if (detailSheetContext.mounted) {
+      if (detailSheetContext != null &&
+          detailSheetContext != context &&
+          detailSheetContext.mounted) {
         Navigator.of(detailSheetContext).pop();
       }
       final rootOverlay = Overlay.maybeOf(context, rootOverlay: true) ??
@@ -466,354 +455,312 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
     }
   }
 
-  Future<void> _openTicketDetailModal(BugTicket ticket) {
+  void _openTicketDetail(BugTicket ticket) {
     HapticFeedback.lightImpact();
-    return showFloatingGlassSheet<void>(
-      context: context,
-      prefs: widget.prefs,
-      barrierColor: resolveSoftBlurBarrierColor(
-        context,
-        prefs: widget.prefs,
-        solidDarkAlpha: 0.62,
-        solidLightAlpha: 0.42,
-      ),
-      builder: (detailCtx) {
-        final theme = Theme.of(detailCtx);
-        final scheme = theme.colorScheme;
-        final statusColor = ticket.status.badgeColor(theme.brightness);
-        final borderless =
-            OledTheme.isOledBorderlessCardMode(widget.prefs, theme.brightness);
+    setState(() {
+      _selectedTicketId = ticket.id;
+      _selectedTicketFallback = ticket;
+    });
+  }
 
-        return ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 540,
-            maxHeight: MediaQuery.sizeOf(detailCtx).height * 0.84,
-          ),
-          child: FrostedBottomSheetSurface(
-            key: ValueKey<String>('bug-ticket-detail-sheet-${ticket.id}'),
-            prefs: widget.prefs,
-            topRadius: 26,
-            showDragHandle: true,
-            includeSafeAreaBottom: true,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(22, 6, 22, 22),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              ticket.title,
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: OledTheme.cardTitleColor(
-                                  scheme,
-                                  theme.brightness,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                _buildStatusPill(theme, ticket.status),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: scheme.surfaceContainerHigh,
-                                    borderRadius: BorderRadius.circular(9),
-                                  ),
-                                  child: Text(
-                                    uwu(ticket.category),
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      color: OledTheme.mutedMetadataColor(
-                                        scheme,
-                                        theme.brightness,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  '#${ticket.id}',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: OledTheme.mutedMetadataColor(
-                                      scheme,
-                                      theme.brightness,
-                                    ),
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (widget.prefs.modalCloseMode.showTopX) ...[
-                        const SizedBox(width: 8),
-                        PopupTopCloseButton(
-                          onTap: () => Navigator.of(detailCtx).pop(),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.all(14),
+  Widget _buildInlineTicketDetailView({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required BugTicket ticket,
+    required bool borderless,
+  }) {
+    final statusColor = ticket.status.badgeColor(theme.brightness);
+    final muted = OledTheme.mutedMetadataColor(scheme, theme.brightness);
+
+    return KeyedSubtree(
+      key: ValueKey<String>('bug-ticket-detail-sheet-${ticket.id}'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  key: const ValueKey<String>('bug-ticket-detail-back-btn'),
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _selectedTicketId = null;
+                      _selectedTicketFallback = null;
+                    });
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: scheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(18),
-                      border: borderless
-                          ? null
-                          : Border.all(
-                              color: scheme.outlineVariant
-                                  .withValues(alpha: 0.65),
-                            ),
+                      borderRadius: BorderRadius.circular(999),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
+                        Icon(
+                          Icons.arrow_back_rounded,
+                          size: 16,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 5),
                         Text(
-                          uwu('Leírás'),
+                          uwu('Vissza'),
                           style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: OledTheme.mutedMetadataColor(
-                              scheme,
-                              theme.brightness,
-                            ),
+                            fontWeight: FontWeight.w700,
+                            color: scheme.primary,
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          ticket.description.isNotEmpty
-                              ? ticket.description
-                              : uwu('Nincs megadott leírás.'),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            height: 1.42,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 4,
-                          children: [
-                            Text(
-                              uwu(
-                                'Beküldve: ${_formatTimestamp(ticket.createdAt)}',
-                              ),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: OledTheme.mutedMetadataColor(
-                                  scheme,
-                                  theme.brightness,
-                                ),
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            if (ticket.updatedAt.isAfter(
-                              ticket.createdAt.add(const Duration(seconds: 30)),
-                            ))
-                              Text(
-                                uwu(
-                                  'Frissítve: ${_formatTimestamp(ticket.updatedAt)}',
-                                ),
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: OledTheme.mutedMetadataColor(
-                                    scheme,
-                                    theme.brightness,
-                                  ),
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                          ],
                         ),
                       ],
                     ),
                   ),
-                  if (ticket.hasAttachments) ...[
-                    const SizedBox(height: 12),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '#${ticket.id}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: muted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            ticket.title,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w900,
+              color: OledTheme.cardTitleColor(scheme, theme.brightness),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _buildStatusPill(theme, ticket),
+              if (ticket.priority != null &&
+                  ticket.priority!.trim().isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Text(
+                    uwu(ticket.priority!.trim()),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: muted,
+                    ),
+                  ),
+                ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  uwu(ticket.category),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: muted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(18),
+              border: borderless
+                  ? null
+                  : Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: 0.65),
+                    ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  uwu('Leírás'),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: muted,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  ticket.description.isNotEmpty
+                      ? ticket.description
+                      : uwu('Nincs megadott leírás.'),
+                  style: theme.textTheme.bodyMedium?.copyWith(height: 1.42),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
                     Text(
-                      uwu('Csatolmányok (${ticket.attachments.length})'),
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
+                      uwu('Beküldve: ${_formatTimestamp(ticket.createdAt)}'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: muted,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 86,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: ticket.attachments.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 8),
-                        itemBuilder: (ctx, i) => _buildTicketAttachmentTile(
-                          theme,
-                          scheme,
-                          ticket.attachments[i],
+                    if (ticket.updatedAt.isAfter(
+                      ticket.createdAt.add(const Duration(seconds: 30)),
+                    ))
+                      Text(
+                        uwu('Frissítve: ${_formatTimestamp(ticket.updatedAt)}'),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: muted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
-                    ),
                   ],
-                  if (ticket.statusHistory.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Column(
+                ),
+              ],
+            ),
+          ),
+          if (ticket.hasAttachments) ...[
+            const SizedBox(height: 12),
+            Text(
+              uwu('Csatolmányok (${ticket.attachments.length})'),
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 86,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: ticket.attachments.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (ctx, i) => _buildTicketAttachmentTile(
+                  theme,
+                  scheme,
+                  ticket.attachments[i],
+                ),
+              ),
+            ),
+          ],
+          if (ticket.statusHistory.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    uwu('Állapot előzmények'),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: statusColor,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final item in ticket.statusHistory)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            uwu('Állapot előzmények'),
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: statusColor,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          for (final item in ticket.statusHistory)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Icon(
-                                    Icons.circle,
-                                    size: 6,
-                                    color: statusColor,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      item,
-                                      style: theme.textTheme.bodySmall,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  if (ticket.hasAdminReply) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: scheme.primary.withValues(alpha: 0.34),
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.support_agent_rounded,
-                                size: 17,
-                                color: scheme.primary,
-                              ),
-                              const SizedBox(width: 7),
-                              Text(
-                                uwu('Fejlesztői válasz'),
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  color: scheme.primary,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            ticket.adminReply!,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              height: 1.4,
-                            ),
+                          Icon(Icons.circle, size: 6, color: statusColor),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(item, style: theme.textTheme.bodySmall),
                           ),
                         ],
                       ),
                     ),
-                  ],
-                  const SizedBox(height: 16),
-                  RealGlassActionButton(
-                    buttonKey: const ValueKey<String>('bug-ticket-delete-btn'),
-                    prefs: widget.prefs,
-                    expandWidth: true,
-                    borderRadius: 18,
-                    tintColor: scheme.error,
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    onTap: () => _confirmAndDeleteTicket(
-                      ticket,
-                      detailSheetContext: detailCtx,
-                    ),
-                    fallback: OutlinedButton.icon(
-                      key: const ValueKey<String>('bug-ticket-delete-btn'),
-                      onPressed: () => _confirmAndDeleteTicket(
-                        ticket,
-                        detailSheetContext: detailCtx,
+                ],
+              ),
+            ),
+          ],
+          if (ticket.hasAdminReply) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: scheme.primary.withValues(alpha: 0.34),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.support_agent_rounded,
+                        size: 17,
+                        color: scheme.primary,
                       ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: scheme.error,
-                        side: BorderSide(
-                          color: scheme.error.withValues(alpha: 0.52),
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
+                      const SizedBox(width: 7),
+                      Text(
+                        uwu('Fejlesztői válasz'),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: scheme.primary,
                         ),
                       ),
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      label: Text(
-                        uwu('Hibajegy törlése'),
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.delete_outline_rounded,
-                          size: 18,
-                          color: scheme.error,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          uwu('Hibajegy törlése'),
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: scheme.error,
-                          ),
-                        ),
-                      ],
-                    ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    ticket.adminReply!,
+                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.4),
                   ),
                 ],
               ),
             ),
+          ],
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            key: const ValueKey<String>('bug-ticket-delete-btn'),
+            onPressed: () => _confirmAndDeleteTicket(ticket),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: scheme.error,
+              side: BorderSide(color: scheme.error.withValues(alpha: 0.52)),
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+            ),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            label: Text(
+              uwu('Hibajegy törlése'),
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 
@@ -821,8 +768,6 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-
     final maskedReporter = BugReportService.maskReporterName(
       widget.student?.name,
     );
@@ -834,19 +779,15 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
 
     return PopScope(
       canPop: !_isSubmitting,
-      child: Padding(
-        padding: EdgeInsets.only(bottom: bottomInset),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 560,
-            maxHeight: (MediaQuery.sizeOf(context).height - bottomInset) * 0.90,
-          ),
-          child: FrostedBottomSheetSurface(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: FrostedBottomSheetSurface(
           prefs: widget.prefs,
           topRadius: 26,
           showDragHandle: false,
           includeSafeAreaBottom: true,
           child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.fromLTRB(22, 14, 22, 22),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -934,68 +875,24 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
             ),
           ),
         ),
-        ),
       ),
     );
   }
 
   Widget _buildSegmentedTabBar(ThemeData theme, ColorScheme scheme) {
-    final ticketLabel = _tickets.isNotEmpty
-        ? uwu('Beküldött hibajegyeim (${_tickets.length})')
-        : uwu('Beküldött hibajegyeim');
     final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(widget.prefs);
 
     Widget buildSegment({
       required Key key,
       required int index,
+      required int flex,
       required String label,
       required IconData icon,
+      int? badgeCount,
     }) {
       final selected = _activeTab == index;
-      if (isRealGlass) {
-        return Expanded(
-          child: RealGlassActionButton(
-            buttonKey: key,
-            prefs: widget.prefs,
-            expandWidth: true,
-            borderRadius: 14,
-            tintColor: selected
-                ? scheme.primary
-                : Colors.white.withValues(alpha: 0.02),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            onTap: () => _switchTab(index),
-            fallback: const SizedBox.shrink(),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: 15,
-                  color: selected
-                      ? scheme.primary
-                      : scheme.onSurface.withValues(alpha: 0.65),
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                      color: selected
-                          ? scheme.primary
-                          : scheme.onSurface.withValues(alpha: 0.78),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      }
-
       return Expanded(
+        flex: flex,
         child: GestureDetector(
           key: key,
           behavior: HitTestBehavior.opaque,
@@ -1003,38 +900,73 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
             decoration: BoxDecoration(
               color: selected
                   ? scheme.primary.withValues(alpha: 0.18)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(13),
+              border: selected && isRealGlass
+                  ? Border.all(
+                      color: scheme.primary.withValues(alpha: 0.30),
+                      width: 0.8,
+                    )
+                  : null,
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: 15,
-                  color: selected
-                      ? scheme.primary
-                      : scheme.onSurface.withValues(alpha: 0.62),
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    icon,
+                    size: 14.5,
+                    color: selected
+                        ? scheme.primary
+                        : scheme.onSurface.withValues(alpha: 0.62),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
                     label,
                     maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    softWrap: false,
                     style: theme.textTheme.labelMedium?.copyWith(
+                      fontSize: 12.0,
                       fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                       color: selected
                           ? scheme.primary
-                          : scheme.onSurface.withValues(alpha: 0.72),
+                          : scheme.onSurface.withValues(alpha: 0.74),
                     ),
                   ),
-                ),
-              ],
+                  if (badgeCount != null && badgeCount > 0) ...[
+                    const SizedBox(width: 5),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5.5,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? scheme.primary.withValues(alpha: 0.22)
+                            : scheme.onSurface.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$badgeCount',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: selected
+                              ? scheme.primary
+                              : scheme.onSurface.withValues(alpha: 0.74),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1056,15 +988,18 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
           buildSegment(
             key: const ValueKey<String>('bug-report-tab-new'),
             index: 0,
-            label: uwu('Új hibajelentés'),
+            flex: 42,
+            label: uwu('Új jelentés'),
             icon: Icons.edit_note_rounded,
           ),
           const SizedBox(width: 4),
           buildSegment(
             key: const ValueKey<String>('bug-report-tab-my-tickets'),
             index: 1,
-            label: ticketLabel,
+            flex: 58,
+            label: uwu('Beküldött hibajegyek'),
             icon: Icons.confirmation_number_outlined,
+            badgeCount: _tickets.length,
           ),
         ],
       ),
@@ -1133,6 +1068,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
         const SizedBox(height: 14),
         TextField(
           controller: _descriptionController,
+          scrollPadding: const EdgeInsets.only(bottom: 96.0),
           enabled: !_isSubmitting,
           autocorrect: true,
           enableSuggestions: true,
@@ -1494,6 +1430,97 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
   }) {
     final borderless =
         OledTheme.isOledBorderlessCardMode(widget.prefs, theme.brightness);
+    final selectedTicket = _activeSelectedTicket;
+
+    Widget buildListBody() {
+      if (_ticketsLoading && _tickets.isEmpty) {
+        return ListView(
+          key: const PageStorageKey<String>('bug-tickets-loading'),
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SizedBox(height: 110),
+            Center(
+              child: CircularProgressIndicator(color: scheme.primary),
+            ),
+            const SizedBox(height: 12),
+            Center(
+              child: Text(
+                uwu('Hibajegyek betöltése...'),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: OledTheme.mutedMetadataColor(scheme, theme.brightness),
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+      if (_tickets.isEmpty) {
+        return ListView(
+          key: const PageStorageKey<String>('bug-tickets-empty'),
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SizedBox(height: 82),
+            Center(
+              child: Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  color: OledTheme.neutralBadgeSurface(
+                    scheme,
+                    theme.brightness,
+                  ),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Icon(
+                  Icons.inbox_outlined,
+                  size: 26,
+                  color: OledTheme.neutralBadgeGlyph(scheme, theme.brightness),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              uwu('Még nincs beküldött hibajegyed'),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              uwu(
+                'Az erről az eszközről elküldött hibajelentések és azok állapota itt jelenik meg.',
+              ),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: OledTheme.mutedMetadataColor(scheme, theme.brightness),
+              ),
+            ),
+          ],
+        );
+      }
+      return ListView.separated(
+        key: const PageStorageKey<String>('bug-tickets-list'),
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        itemCount: _tickets.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (ctx, index) => _buildTicketCard(
+          theme: theme,
+          scheme: scheme,
+          ticket: _tickets[index],
+          borderless: borderless,
+        ),
+      );
+    }
+
+    final listViewWidget = isIOSPlatform
+        ? buildListBody()
+        : RefreshIndicator(
+            onRefresh: _syncTicketsFromServer,
+            child: buildListBody(),
+          );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1509,58 +1536,76 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
                 ),
               ),
             ),
-            RealGlassActionButton(
-              buttonKey: const ValueKey<String>('bug-tickets-refresh-btn'),
-              prefs: widget.prefs,
-              borderRadius: 999,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              onTap: _ticketsLoading ? null : _syncTicketsFromServer,
-              fallback: TextButton.icon(
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
                 key: const ValueKey<String>('bug-tickets-refresh-btn'),
-                onPressed: _ticketsLoading ? null : _syncTicketsFromServer,
-                icon: _ticketsLoading
-                    ? SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: scheme.primary,
-                        ),
-                      )
-                    : const Icon(Icons.refresh_rounded, size: 16),
-                label: Text(
-                  uwu(_ticketsLoading ? 'Frissítés...' : 'Frissítés'),
-                  style: const TextStyle(fontSize: 12.5),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_ticketsLoading)
-                    SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: scheme.primary,
-                      ),
-                    )
-                  else
-                    Icon(Icons.refresh_rounded, size: 16, color: scheme.primary),
-                  const SizedBox(width: 6),
-                  Text(
-                    uwu(_ticketsLoading ? 'Frissítés...' : 'Frissítés'),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurface,
+                borderRadius: BorderRadius.circular(999),
+                onTap: _ticketsLoading ? null : _syncTicketsFromServer,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(
+                      alpha: _ticketsLoading ? 0.08 : 0.14,
+                    ),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: scheme.primary.withValues(alpha: 0.26),
                     ),
                   ),
-                ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: _ticketsLoading
+                            ? CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: scheme.primary,
+                              )
+                            : Icon(
+                                Icons.refresh_rounded,
+                                size: 15,
+                                color: scheme.primary,
+                              ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        uwu('Frissítés'),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface.withValues(
+                            alpha: _ticketsLoading ? 0.6 : 1.0,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ],
         ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 2.5,
+          child: _ticketsLoading
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    minHeight: 2.5,
+                    color: scheme.primary,
+                    backgroundColor: scheme.primary.withValues(alpha: 0.15),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+        const SizedBox(height: 6),
         if (_ticketsSyncNote != null) ...[
           Container(
             margin: const EdgeInsets.only(bottom: 10),
@@ -1592,96 +1637,18 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
             ),
           ),
         ],
-        SizedBox(
-          height: 360,
-          child: RefreshIndicator(
-            onRefresh: _syncTicketsFromServer,
-            child: _ticketsLoading && _tickets.isEmpty
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    children: [
-                      const SizedBox(height: 110),
-                      Center(
-                        child: CircularProgressIndicator(
-                          color: scheme.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Center(
-                        child: Text(
-                          uwu('Hibajegyek betöltése...'),
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: OledTheme.mutedMetadataColor(
-                              scheme,
-                              theme.brightness,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  )
-                : _tickets.isEmpty
-                    ? ListView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        children: [
-                          const SizedBox(height: 82),
-                          Center(
-                            child: Container(
-                              width: 54,
-                              height: 54,
-                              decoration: BoxDecoration(
-                                color: OledTheme.neutralBadgeSurface(
-                                  scheme,
-                                  theme.brightness,
-                                ),
-                                borderRadius: BorderRadius.circular(18),
-                              ),
-                              child: Icon(
-                                Icons.inbox_outlined,
-                                size: 26,
-                                color: OledTheme.neutralBadgeGlyph(
-                                  scheme,
-                                  theme.brightness,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            uwu('Még nincs beküldött hibajegyed'),
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            uwu(
-                              'Az erről az eszközről elküldött hibajelentések és azok állapota itt jelenik meg.',
-                            ),
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: OledTheme.mutedMetadataColor(
-                                scheme,
-                                theme.brightness,
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    : ListView.separated(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        itemCount: _tickets.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 10),
-                        itemBuilder: (ctx, index) => _buildTicketCard(
-                          theme: theme,
-                          scheme: scheme,
-                          ticket: _tickets[index],
-                          borderless: borderless,
-                        ),
-                      ),
+        if (selectedTicket != null)
+          _buildInlineTicketDetailView(
+            theme: theme,
+            scheme: scheme,
+            ticket: selectedTicket,
+            borderless: borderless,
+          )
+        else
+          SizedBox(
+            height: 360,
+            child: listViewWidget,
           ),
-        ),
       ],
     );
   }
@@ -1696,7 +1663,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
     return InkWell(
       key: ValueKey<String>('bug-ticket-card-${ticket.id}'),
       borderRadius: BorderRadius.circular(18),
-      onTap: () => _openTicketDetailModal(ticket),
+      onTap: () => _openTicketDetail(ticket),
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
@@ -1777,6 +1744,45 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
                         ),
                     ],
                   ),
+                  if (ticket.hasAdminReply) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.28),
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.support_agent_rounded,
+                            size: 14,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Válasz: ${ticket.adminReply!}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                height: 1.32,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1784,7 +1790,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                _buildStatusPill(theme, ticket.status),
+                _buildStatusPill(theme, ticket),
                 const SizedBox(height: 6),
                 Icon(
                   Icons.chevron_right_rounded,
@@ -1799,7 +1805,8 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
     );
   }
 
-  Widget _buildStatusPill(ThemeData theme, BugTicketStatus status) {
+  Widget _buildStatusPill(ThemeData theme, BugTicket ticket) {
+    final status = ticket.status;
     final color = status.badgeColor(theme.brightness);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
@@ -1815,7 +1822,7 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
           Icon(status.icon, size: 12, color: color),
           const SizedBox(width: 4),
           Text(
-            uwu(status.label),
+            uwu(ticket.displayStatusLabel),
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,

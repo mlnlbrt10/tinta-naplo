@@ -349,14 +349,6 @@ class _TintaToastOverlayState extends State<_TintaToastOverlay>
                     color: accent.withValues(alpha: isDark ? 0.42 : 0.36),
                     width: 1.0,
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color:
-                          Colors.black.withValues(alpha: isDark ? 0.36 : 0.14),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
                   contentOpacityAnimation: _fade,
                   child: pillContentRow,
                 );
@@ -375,15 +367,6 @@ class _TintaToastOverlayState extends State<_TintaToastOverlay>
                         color: accent.withValues(alpha: isDark ? 0.38 : 0.34),
                         width: 1.0,
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: isDark ? 0.36 : 0.14,
-                          ),
-                          blurRadius: 18,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
                     ),
                     child: pillContentRow,
                   ),

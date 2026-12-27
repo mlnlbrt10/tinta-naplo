@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
@@ -135,12 +136,167 @@ class _FloatingSheetScrollBehavior extends ScrollBehavior {
   }
 }
 
-/// Custom transparent [PageRoute] for all floating detail sheets.
-///
-/// Extends [PageRoute] (rather than [PopupRoute]) so Flutter's [HeroController]
-/// runs smooth boomerang badge Hero transitions between list cards and the
-/// floating popup header, paired with spring/impulse entry, boomerang reverse,
-/// and interactive swipe-down-to-dismiss velocity physics.
+/// Shared unified circular badge widget (`44x44dp` by default) with a
+/// `CircleBorder`, translucent tinted fill (`alpha: 0.16`), `1.2px` border
+/// stroke (`alpha: 0.45`), and tabular bold numeral so Hero source, flight
+/// shuttle, and destination modal header badges match with zero snap.
+Widget buildUnifiedBadge(
+  BuildContext context, {
+  required String text,
+  required Color color,
+  Color? textColor,
+  Color? backgroundColor,
+  double size = 44.0,
+  double? fontSize,
+}) {
+  final cleanText = text.trim();
+  final brightness = Theme.of(context).brightness;
+  final semanticFg = OledTheme.semanticForeground(color, brightness);
+  final resolvedFg = textColor ?? semanticFg;
+  final resolvedBg = backgroundColor ?? semanticFg.withValues(alpha: 0.16);
+  final resolvedBorder = semanticFg.withValues(alpha: 0.45);
+  final resolvedFontSize =
+      fontSize ?? (cleanText.length >= 3 ? 14.0 : 18.0);
+  return Container(
+    width: size,
+    height: size,
+    alignment: Alignment.center,
+    decoration: ShapeDecoration(
+      color: resolvedBg,
+      shape: CircleBorder(
+        side: BorderSide(
+          color: resolvedBorder,
+          width: 1.2,
+        ),
+      ),
+    ),
+    child: Material(
+      type: MaterialType.transparency,
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: cleanText.endsWith('.') ? 1.0 : 0.0,
+          ),
+          child: Text(
+            cleanText,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            textHeightBehavior: const TextHeightBehavior(
+              applyHeightToFirstAscent: false,
+              applyHeightToLastDescent: false,
+            ),
+            style: TextStyle(
+              color: resolvedFg,
+              fontSize: resolvedFontSize,
+              fontWeight: FontWeight.w800,
+              height: 1.0,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Icon/badge-only boomerang Hero wrapper:
+/// - Smoothly arcs only the leading icon/badge via [MaterialRectCenterArcTween].
+/// - Renders a subtle low-opacity ghost in [placeholderBuilder] so lists
+///   never show an empty gap during flight.
+/// - Wraps the flying shuttle in [Material] transparency to prevent text/border flicker.
+class BoomerangBadgeHero extends StatelessWidget {
+  final String? tag;
+  final Widget child;
+  final double ghostOpacity;
+
+  const BoomerangBadgeHero({
+    super.key,
+    required this.tag,
+    required this.child,
+    this.ghostOpacity = 0.25,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = tag?.trim();
+    if (isIOSPlatform || trimmed == null || trimmed.isEmpty) return child;
+    return Hero(
+      tag: trimmed,
+      createRectTween: (begin, end) =>
+          MaterialRectCenterArcTween(begin: begin, end: end),
+      placeholderBuilder: (context, heroSize, placeholderChild) => SizedBox(
+        width: heroSize.width,
+        height: heroSize.height,
+        child: Opacity(
+          opacity: ghostOpacity,
+          child: placeholderChild,
+        ),
+      ),
+      flightShuttleBuilder: (
+        flightContext,
+        animation,
+        flightDirection,
+        fromHeroContext,
+        toHeroContext,
+      ) {
+        final toHero = toHeroContext.widget as Hero;
+        final fromHero = fromHeroContext.widget as Hero;
+        if (!isIOSPlatform) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeOutCubic,
+          );
+          return AnimatedBuilder(
+            animation: curved,
+            builder: (_, __) {
+              final t = curved.value.clamp(0.0, 1.0);
+              return Material(
+                type: MaterialType.transparency,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    if (t < 0.999)
+                      Opacity(
+                        opacity: (1.0 - t).clamp(0.0, 1.0),
+                        child: FittedBox(
+                          fit: BoxFit.contain,
+                          child: fromHero.child,
+                        ),
+                      ),
+                    if (t > 0.001)
+                      Opacity(
+                        opacity: t,
+                        child: FittedBox(
+                          fit: BoxFit.contain,
+                          child: toHero.child,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          );
+        }
+        final shuttleChild = flightDirection == HeroFlightDirection.push
+            ? toHero.child
+            : fromHero.child;
+        return Material(
+          type: MaterialType.transparency,
+          child: FittedBox(
+            fit: BoxFit.contain,
+            child: shuttleChild,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
+/// Captures the global screen [Rect] of a widget [context] if available.
+Rect? captureSourceRect(BuildContext? context) => null;
+
 class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   final WidgetBuilder builder;
   final Color _barrierColor;
@@ -148,7 +304,11 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   final String? _barrierLabel;
   final bool _useSafeArea;
   final bool enableDrag;
+  final Rect? sourceRect;
   double _dismissVelocityPxPerSec = 0.0;
+  bool _modalOverlayPushed = false;
+  bool _modalTransitionActive = false;
+  Animation<double>? _trackedAnimation;
 
   FloatingGlassSheetRoute({
     required this.builder,
@@ -157,6 +317,7 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
     String? barrierLabel,
     bool useSafeArea = true,
     this.enableDrag = true,
+    this.sourceRect,
     super.settings,
   })  : _barrierColor = barrierColor,
         _barrierDismissible = barrierDismissible,
@@ -179,10 +340,57 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
   bool get maintainState => true;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 300);
+  Duration get transitionDuration =>
+      Duration(milliseconds: isIOSPlatform ? 240 : 280);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 280);
+  Duration get reverseTransitionDuration =>
+      Duration(milliseconds: isIOSPlatform ? 220 : 240);
+
+  void _setTransitionActive(bool active) {
+    if (_modalTransitionActive == active) return;
+    _modalTransitionActive = active;
+    if (active) {
+      TintaLiquidGlassManager.beginModalTransition();
+    } else {
+      TintaLiquidGlassManager.endModalTransition();
+    }
+  }
+
+  void _onAnimationStatusChanged(AnimationStatus status) {
+    _setTransitionActive(
+      status == AnimationStatus.forward || status == AnimationStatus.reverse,
+    );
+  }
+
+  void _attachAnimationListener(Animation<double> animation) {
+    if (identical(_trackedAnimation, animation)) return;
+    _trackedAnimation?.removeStatusListener(_onAnimationStatusChanged);
+    _trackedAnimation = animation;
+    animation.addStatusListener(_onAnimationStatusChanged);
+    _onAnimationStatusChanged(animation.status);
+  }
+
+  @override
+  void install() {
+    super.install();
+    if (!_modalOverlayPushed) {
+      _modalOverlayPushed = true;
+      TintaLiquidGlassManager.pushModalOverlay();
+    }
+  }
+
+  @override
+  void dispose() {
+    _trackedAnimation?.removeStatusListener(_onAnimationStatusChanged);
+    _trackedAnimation = null;
+    _setTransitionActive(false);
+    if (_modalOverlayPushed) {
+      _modalOverlayPushed = false;
+      TintaLiquidGlassManager.popModalOverlay();
+    }
+    super.dispose();
+  }
 
   @override
   Widget buildPage(
@@ -211,8 +419,8 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
             child: rawChild,
           )
         : rawChild;
-    // Keep Align inside buildPage so ModalRoute._subtreeKey spans the full
-    // viewport and Hero measures the true bottom-sheet badge coordinates.
+    // Keep Align inside buildPage so Hero measures the true floating sheet
+    // badge coordinates while the modal opens calmly in place.
     Widget page = Align(
       alignment: Alignment.bottomCenter,
       child: inner,
@@ -240,41 +448,61 @@ class FloatingGlassSheetRoute<T> extends PageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    _attachAnimationListener(animation);
+
     final isReverse = animation.status == AnimationStatus.reverse;
     final isVelocityFling = isReverse && _dismissVelocityPxPerSec > 450.0;
     final curved = CurvedAnimation(
       parent: animation,
       curve: Curves.easeOutCubic,
-      // CurvedAnimation evaluates reverseCurve.transform(animation.value) as
-      // animation.value runs 1.0 -> 0.0, so Offset(0, 1 - reverseCurve(t)):
-      // - Curves.easeInCubic yields true easeOutCubic downward motion (fast
-      //   initial velocity matching a downward fling, smoothly gliding off the
-      //   bottom viewport edge).
-      // - Curves.easeInOutCubic yields a smooth full-height slide-down on taps.
-      reverseCurve:
-          isVelocityFling ? Curves.easeInCubic : Curves.easeInOutCubic,
+      reverseCurve: isIOSPlatform
+          ? (isVelocityFling ? Curves.easeInCubic : Curves.easeOutCubic)
+          : Curves.easeOutCubic,
     );
+    if (!isIOSPlatform) {
+      // Android: keep modal anchored during reverse while synchronized opacity
+      // fade (280ms forward / 240ms reverse, Curves.easeOutCubic) completes
+      // in lockstep with the returning Hero badge.
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: isReverse ? Offset.zero : const Offset(0.0, 0.03),
+            end: Offset.zero,
+          ).animate(curved),
+          child: RepaintBoundary(
+            child: Material(
+              type: MaterialType.transparency,
+              child: child,
+            ),
+          ),
+        ),
+      );
+    }
     final slideAnimation = Tween<Offset>(
-      begin: isReverse ? const Offset(0.0, 1.0) : const Offset(0.0, 0.22),
+      begin: isReverse ? const Offset(0.0, 0.90) : const Offset(0.0, 0.08),
       end: Offset.zero,
     ).animate(curved);
-    final scaleAnimation = Tween<double>(
-      begin: isReverse ? 0.98 : 0.95,
+    final fadeAnimation = Tween<double>(
+      begin: 0.0,
       end: 1.0,
-    ).animate(curved);
+    ).animate(
+      CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      ),
+    );
 
-    // IMPORTANT: Never wrap a BackdropFilter / LiquidGlass modal sheet in
-    // FadeTransition / OpacityLayer — any alpha < 1.0 isolates the backdrop
-    // buffer and causes background cards to bleed unblurred through text on
-    // frame 0. Slide + spring scale renders crisp glass from frame 0.
-    return SlideTransition(
-      position: slideAnimation,
-      child: ScaleTransition(
-        scale: scaleAnimation,
-        alignment: Alignment.bottomCenter,
-        child: Material(
-          type: MaterialType.transparency,
-          child: child,
+    return FadeTransition(
+      opacity: fadeAnimation,
+      child: SlideTransition(
+        position: slideAnimation,
+        child: RepaintBoundary(
+          child: Material(
+            type: MaterialType.transparency,
+            child: child,
+          ),
         ),
       ),
     );
@@ -303,6 +531,11 @@ class _FloatingSheetDragDismissWrapperState
   static const double _deliberateTopDismissOverscrollPx = 36.0;
 
   late final AnimationController _springBackCtrl;
+  final ValueNotifier<({double visualOffset, double topOver, double bottomOver})>
+      _dragVisualNotifier = ValueNotifier<
+          ({double visualOffset, double topOver, double bottomOver})>(
+    (visualOffset: 0.0, topOver: 0.0, bottomOver: 0.0),
+  );
   double _rawDragOffset = 0.0;
   double _visualOffset = 0.0;
   double _topScrollOverscrollPx = 0.0;
@@ -316,25 +549,39 @@ class _FloatingSheetDragDismissWrapperState
   int? _trackingPointer;
   VelocityTracker? _velocityTracker;
 
+  void _publishDragVisualState() {
+    final cur = _dragVisualNotifier.value;
+    if ((cur.visualOffset - _visualOffset).abs() > 0.01 ||
+        (cur.topOver - _topScrollOverscrollPx).abs() > 0.01 ||
+        (cur.bottomOver - _bottomScrollOverscrollPx).abs() > 0.01 ||
+        (_visualOffset == 0.0 && cur.visualOffset != 0.0) ||
+        (_topScrollOverscrollPx == 0.0 && cur.topOver != 0.0) ||
+        (_bottomScrollOverscrollPx == 0.0 && cur.bottomOver != 0.0)) {
+      _dragVisualNotifier.value = (
+        visualOffset: _visualOffset,
+        topOver: _topScrollOverscrollPx,
+        bottomOver: _bottomScrollOverscrollPx,
+      );
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _springBackCtrl = AnimationController.unbounded(vsync: this)
       ..addListener(() {
         if (mounted) {
-          setState(() {
-            _visualOffset = _springBackCtrl.value.clamp(-36.0, 620.0);
-          });
+          _visualOffset = _springBackCtrl.value.clamp(-36.0, 620.0);
+          _publishDragVisualState();
         }
       })
       ..addStatusListener((status) {
         if (status == AnimationStatus.completed ||
             status == AnimationStatus.dismissed) {
           if (mounted && _visualOffset.abs() < 0.15) {
-            setState(() {
-              _visualOffset = 0.0;
-              _rawDragOffset = 0.0;
-            });
+            _visualOffset = 0.0;
+            _rawDragOffset = 0.0;
+            _publishDragVisualState();
           }
         }
       });
@@ -343,6 +590,7 @@ class _FloatingSheetDragDismissWrapperState
   @override
   void dispose() {
     _springBackCtrl.dispose();
+    _dragVisualNotifier.dispose();
     super.dispose();
   }
 
@@ -370,7 +618,8 @@ class _FloatingSheetDragDismissWrapperState
         : computeSheetUpwardRubberBand(_rawDragOffset);
     if ((nextVisual - _visualOffset).abs() > 0.05 ||
         (_rawDragOffset == 0.0 && _visualOffset != 0.0)) {
-      setState(() => _visualOffset = _rawDragOffset == 0.0 ? 0.0 : nextVisual);
+      _visualOffset = _rawDragOffset == 0.0 ? 0.0 : nextVisual;
+      _publishDragVisualState();
     }
     if (_scrollDragActive && _rawDragOffset == 0.0) {
       _scrollDragActive = false;
@@ -387,27 +636,17 @@ class _FloatingSheetDragDismissWrapperState
     _bottomScrollOverscrollPx = 0.0;
     if (!mounted) return;
     if (_visualOffset.abs() > 0.1) {
-      const spring = SpringDescription(
-        mass: 1.0,
-        stiffness: 420.0,
-        damping: 28.0,
-      );
       _springBackCtrl.animateWith(
         SpringSimulation(
-          spring,
+          kLiquidPillSpring,
           _visualOffset,
           0.0,
           (velocityY / 1000.0).clamp(-3.0, 3.0),
         ),
       );
-    } else if (_visualOffset != 0.0 ||
-        _topScrollOverscrollPx != 0.0 ||
-        _bottomScrollOverscrollPx != 0.0) {
-      setState(() {
-        _visualOffset = 0.0;
-        _topScrollOverscrollPx = 0.0;
-        _bottomScrollOverscrollPx = 0.0;
-      });
+    } else {
+      _visualOffset = 0.0;
+      _publishDragVisualState();
     }
   }
 
@@ -570,10 +809,9 @@ class _FloatingSheetDragDismissWrapperState
             (bottomOver - _bottomScrollOverscrollPx).abs() > 0.4 ||
             (topOver == 0.0 && _topScrollOverscrollPx != 0.0) ||
             (bottomOver == 0.0 && _bottomScrollOverscrollPx != 0.0)) {
-          setState(() {
-            _topScrollOverscrollPx = topOver;
-            _bottomScrollOverscrollPx = bottomOver;
-          });
+          _topScrollOverscrollPx = topOver;
+          _bottomScrollOverscrollPx = bottomOver;
+          _publishDragVisualState();
         }
 
         // Bottom overscroll subtle upward rubber-band stretch
@@ -627,10 +865,9 @@ class _FloatingSheetDragDismissWrapperState
       _scrollStartedAtTop = false;
       _scrollableDismissUnlocked = false;
       if (_topScrollOverscrollPx != 0.0 || _bottomScrollOverscrollPx != 0.0) {
-        setState(() {
-          _topScrollOverscrollPx = 0.0;
-          _bottomScrollOverscrollPx = 0.0;
-        });
+        _topScrollOverscrollPx = 0.0;
+        _bottomScrollOverscrollPx = 0.0;
+        _publishDragVisualState();
       }
       if (hadActive && !_gestureDetectorOwnsDrag) {
         if (canDismiss) {
@@ -648,55 +885,65 @@ class _FloatingSheetDragDismissWrapperState
 
   @override
   Widget build(BuildContext context) {
-    final effectiveOffset = _visualOffset.abs() < 0.01 ? 0.0 : _visualOffset;
-    final double translateY;
-    final double scaleX;
-    final double scaleY;
-    final Alignment stretchAlignment;
+    final Widget scrollChild = ScrollConfiguration(
+      behavior: const _FloatingSheetScrollBehavior(),
+      child: widget.child,
+    );
 
-    if (effectiveOffset > 0.0) {
-      translateY = effectiveOffset;
-      final uniformScale =
-          (1.0 - (effectiveOffset / 1800.0)).clamp(0.92, 1.0);
-      scaleX = uniformScale;
-      scaleY = uniformScale;
-      stretchAlignment = Alignment.bottomCenter;
-    } else if (effectiveOffset < 0.0) {
-      translateY = effectiveOffset * 0.45;
-      scaleX = 1.0;
-      scaleY = computeSheetUpwardStretchScale(effectiveOffset);
-      stretchAlignment = Alignment.bottomCenter;
-    } else if (_topScrollOverscrollPx > 0.5) {
-      final clamped = _topScrollOverscrollPx.clamp(0.0, 140.0);
-      translateY = clamped * 0.14;
-      scaleX = 1.0;
-      scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
-      stretchAlignment = Alignment.topCenter;
-    } else if (_bottomScrollOverscrollPx > 0.5) {
-      final clamped = _bottomScrollOverscrollPx.clamp(0.0, 140.0);
-      translateY = -clamped * 0.14;
-      scaleX = 1.0;
-      scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
-      stretchAlignment = Alignment.bottomCenter;
-    } else {
-      translateY = 0.0;
-      scaleX = 1.0;
-      scaleY = 1.0;
-      stretchAlignment = Alignment.bottomCenter;
-    }
+    final Widget content = ValueListenableBuilder<
+        ({double visualOffset, double topOver, double bottomOver})>(
+      valueListenable: _dragVisualNotifier,
+      child: scrollChild,
+      builder: (context, dragState, innerScrollChild) {
+        final effectiveOffset =
+            dragState.visualOffset.abs() < 0.01 ? 0.0 : dragState.visualOffset;
+        final double translateY;
+        final double scaleX;
+        final double scaleY;
+        final Alignment stretchAlignment;
 
-    // Keep Transform nodes unconditionally mounted in the tree so transitioning
-    // between 0 and non-zero drag offsets never unmounts/resets inner Scrollables.
-    final Widget content = Transform.translate(
-      offset: Offset(0, translateY),
-      child: Transform(
-        alignment: stretchAlignment,
-        transform: Matrix4.diagonal3Values(scaleX, scaleY, 1.0),
-        child: ScrollConfiguration(
-          behavior: const _FloatingSheetScrollBehavior(),
-          child: widget.child,
-        ),
-      ),
+        if (effectiveOffset > 0.0) {
+          translateY = effectiveOffset;
+          final uniformScale =
+              (1.0 - (effectiveOffset / 1800.0)).clamp(0.92, 1.0);
+          scaleX = uniformScale;
+          scaleY = uniformScale;
+          stretchAlignment = Alignment.bottomCenter;
+        } else if (effectiveOffset < 0.0) {
+          translateY = effectiveOffset * 0.45;
+          scaleX = 1.0;
+          scaleY = computeSheetUpwardStretchScale(effectiveOffset);
+          stretchAlignment = Alignment.bottomCenter;
+        } else if (dragState.topOver > 0.5) {
+          final clamped = dragState.topOver.clamp(0.0, 140.0);
+          translateY = clamped * 0.14;
+          scaleX = 1.0;
+          scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
+          stretchAlignment = Alignment.topCenter;
+        } else if (dragState.bottomOver > 0.5) {
+          final clamped = dragState.bottomOver.clamp(0.0, 140.0);
+          translateY = -clamped * 0.14;
+          scaleX = 1.0;
+          scaleY = 1.0 + ((clamped / (clamped + 180.0)) * 0.045);
+          stretchAlignment = Alignment.bottomCenter;
+        } else {
+          translateY = 0.0;
+          scaleX = 1.0;
+          scaleY = 1.0;
+          stretchAlignment = Alignment.bottomCenter;
+        }
+
+        // Keep Transform nodes unconditionally mounted in the tree so
+        // transitioning between 0 and non-zero drag offsets never resets state.
+        return Transform.translate(
+          offset: Offset(0, translateY),
+          child: Transform(
+            alignment: stretchAlignment,
+            transform: Matrix4.diagonal3Values(scaleX, scaleY, 1.0),
+            child: innerScrollChild,
+          ),
+        );
+      },
     );
 
     return Listener(
@@ -720,32 +967,150 @@ class _FloatingSheetDragDismissWrapperState
   }
 }
 
-/// Pushes a floating glass sheet using [FloatingGlassSheetRoute] with custom
-/// spring physics, swipe-down dismiss, and full Hero badge boomerang support.
+class _IosPageRouteLifecycleHost extends StatefulWidget {
+  final Widget child;
+  const _IosPageRouteLifecycleHost({required this.child});
+
+  @override
+  State<_IosPageRouteLifecycleHost> createState() =>
+      _IosPageRouteLifecycleHostState();
+}
+
+class _IosPageRouteLifecycleHostState
+    extends State<_IosPageRouteLifecycleHost> {
+  @override
+  void initState() {
+    super.initState();
+    TintaLiquidGlassManager.pushModalOverlay();
+  }
+
+  @override
+  void dispose() {
+    TintaLiquidGlassManager.popModalOverlay();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Pushes a floating glass sheet:
+/// - On Android (`!isIOSPlatform`), uses [FloatingGlassSheetRoute] with custom
+///   drag-to-dismiss and synchronized 280ms/240ms Hero badge transitions.
+/// - On iOS (`isIOSPlatform`), routes through a transparent [PageRouteBuilder]
+///   (`opaque: false`, `300ms`/`240ms`, `useRootNavigator: true`) so Flutter's
+///   [HeroController] executes true curved [MaterialRectCenterArcTween]
+///   boomerang flights on iOS as well.
 Future<T?> showFloatingGlassSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   Color? barrierColor,
   bool barrierDismissible = true,
   bool useSafeArea = true,
-  bool useRootNavigator = false,
+  bool useRootNavigator = true,
   bool enableDrag = true,
+  Rect? sourceRect,
   UserProfilePrefs? prefs,
 }) {
+  final resolvedSourceRect = sourceRect ?? captureSourceRect(context);
+  final resolvedBarrierColor = barrierColor ?? Colors.black54;
+  final resolvedBarrierLabel =
+      MaterialLocalizations.of(context).modalBarrierDismissLabel;
+
+  if (isIOSPlatform) {
+    return Navigator.of(context, rootNavigator: true).push<T>(
+      PageRouteBuilder<T>(
+        opaque: false,
+        barrierDismissible: barrierDismissible,
+        barrierColor: resolvedBarrierColor,
+        barrierLabel: resolvedBarrierLabel,
+        transitionDuration: const Duration(milliseconds: 220),
+        reverseTransitionDuration: const Duration(milliseconds: 220),
+        pageBuilder: (sheetCtx, animation, secondaryAnimation) {
+          final Widget constrained = Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: 1.0,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560.0),
+              child: builder(sheetCtx),
+            ),
+          );
+          final Widget dragWrapped = enableDrag
+              ? _FloatingSheetDragDismissWrapper(
+                  onDismiss: (_) async {
+                    final nav = Navigator.of(
+                      sheetCtx,
+                      rootNavigator: true,
+                    );
+                    if (nav.canPop()) {
+                      return nav.maybePop();
+                    }
+                    return false;
+                  },
+                  child: constrained,
+                )
+              : constrained;
+          Widget page = _IosPageRouteLifecycleHost(
+            child: Material(
+              type: MaterialType.transparency,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: dragWrapped,
+              ),
+            ),
+          );
+          if (useSafeArea) {
+            page = SafeArea(
+              left: true,
+              top: true,
+              right: true,
+              bottom: false,
+              child: MediaQuery.removePadding(
+                context: sheetCtx,
+                removeTop: true,
+                child: page,
+              ),
+            );
+          }
+          return page;
+        },
+        transitionsBuilder: (_, animation, __, child) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0.0, 0.04),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
     FloatingGlassSheetRoute<T>(
-      builder: builder,
+      builder: (sheetCtx) => Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1.0,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560.0),
+          child: builder(sheetCtx),
+        ),
+      ),
       barrierDismissible: barrierDismissible,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: barrierColor ??
-          resolveSoftBlurBarrierColor(
-            context,
-            prefs: prefs,
-            solidDarkAlpha: 0.54,
-            solidLightAlpha: 0.42,
-          ),
+      barrierLabel: resolvedBarrierLabel,
+      barrierColor: resolvedBarrierColor,
       useSafeArea: useSafeArea,
       enableDrag: enableDrag,
+      sourceRect: resolvedSourceRect,
     ),
   );
 }
@@ -765,7 +1130,7 @@ Widget buildBoomerangBadgeHeroShuttle(
   final toHero = toHeroContext.widget as Hero;
   final curved = CurvedAnimation(
     parent: flightAnimation,
-    curve: Curves.easeOutCubic,
+    curve: kSubtleBoomerangCurve,
     reverseCurve: Curves.easeInOutCubic,
   );
   return AnimatedBuilder(
@@ -779,27 +1144,9 @@ Widget buildBoomerangBadgeHeroShuttle(
         type: MaterialType.transparency,
         child: Transform.scale(
           scale: dampedScale,
-          child: Stack(
-            alignment: Alignment.center,
-            fit: StackFit.passthrough,
-            children: [
-              if (progress < 0.99)
-                Opacity(
-                  opacity: (1.0 - progress).clamp(0.0, 1.0),
-                  child: FittedBox(
-                    fit: BoxFit.contain,
-                    child: fromHero.child,
-                  ),
-                ),
-              if (progress > 0.01)
-                Opacity(
-                  opacity: progress.clamp(0.0, 1.0),
-                  child: FittedBox(
-                    fit: BoxFit.contain,
-                    child: toHero.child,
-                  ),
-                ),
-            ],
+          child: FittedBox(
+            fit: BoxFit.contain,
+            child: progress >= 0.5 ? toHero.child : fromHero.child,
           ),
         ),
       );
@@ -823,6 +1170,7 @@ class FrostedBottomSheetSurface extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final bool showDragHandle;
   final bool includeSafeAreaBottom;
+  final bool useStaticSurface;
 
   const FrostedBottomSheetSurface({
     super.key,
@@ -833,6 +1181,7 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     this.padding,
     this.showDragHandle = true,
     this.includeSafeAreaBottom = true,
+    this.useStaticSurface = false,
   });
 
   @override
@@ -843,106 +1192,122 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final radius = BorderRadius.circular(topRadius);
+    final media = MediaQuery.of(context);
+    final safeBottom = math.max(media.padding.bottom, media.viewPadding.bottom);
+    final safeTop = math.max(media.padding.top, media.viewPadding.top);
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final baseBottomMargin = isIOSPlatform
+        ? 0.0
+        : (includeSafeAreaBottom ? (safeBottom + 10.0) : 10.0);
+    final bottomMargin = isIOSPlatform
+        ? viewInsetsBottom
+        : math.max(
+            baseBottomMargin,
+            viewInsetsBottom + 12.0,
+          );
+    final availableMaxHeight = math.max(
+      180.0,
+      media.size.height - viewInsetsBottom - safeTop - (isIOSPlatform ? 16.0 : 24.0),
+    );
+    final double cardRadiusValue = math.max(topRadius, 28.0);
+    final radius = isIOSPlatform
+        ? BorderRadius.vertical(top: Radius.circular(cardRadiusValue))
+        : BorderRadius.circular(cardRadiusValue);
+    final resolvedPadding = padding ?? EdgeInsets.zero;
+    final baseInner = resolvedPadding.resolve(Directionality.of(context));
+    final effectiveInnerPadding = isIOSPlatform
+        ? baseInner.copyWith(
+            bottom: baseInner.bottom +
+                ((includeSafeAreaBottom && viewInsetsBottom == 0.0)
+                    ? safeBottom
+                    : 0.0),
+          )
+        : resolvedPadding;
 
-    final inner = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (showDragHandle) ...[
-          const SizedBox(height: 10),
-          Center(
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: scheme.onSurface.withValues(alpha: 0.22),
-                borderRadius: BorderRadius.circular(999),
+    final rawInner = RepaintBoundary(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showDragHandle) ...[
+            const SizedBox(height: 10),
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: scheme.onSurface.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(999),
+                ),
               ),
             ),
+            const SizedBox(height: 8),
+          ],
+          Flexible(
+            fit: FlexFit.loose,
+            child: child,
           ),
-          const SizedBox(height: 8),
         ],
-        Flexible(
-          fit: FlexFit.loose,
-          child: child,
-        ),
-      ],
+      ),
     );
+    final inner = MediaQuery.removeViewInsets(
+      context: context,
+      removeBottom: true,
+      child: includeSafeAreaBottom
+          ? MediaQuery.removePadding(
+              context: context,
+              removeBottom: true,
+              child: rawInner,
+            )
+          : rawInner,
+    );
+
+    final darkFloatingFill = const Color(0xFF141816);
+    final darkFloatingBorder = const Color(0xFF222825);
+    final lightFloatingBorder = Colors.black.withValues(alpha: 0.08);
 
     final Widget card;
     if (!liquidGlass) {
-      final fill = isDark ? scheme.surfaceContainerHigh : Colors.white;
-      final solidMaterial = Material(
+      final fill = isDark ? darkFloatingFill : Colors.white;
+      final borderColor = isDark ? darkFloatingBorder : lightFloatingBorder;
+      card = Material(
         color: fill,
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
         child: Container(
-          padding: padding,
+          padding: effectiveInnerPadding,
           decoration: BoxDecoration(
             color: fill,
             borderRadius: radius,
             border: Border.all(
-              color: isDark
-                  ? scheme.outlineVariant.withValues(alpha: 0.28)
-                  : Colors.black.withValues(alpha: 0.07),
+              color: borderColor,
               width: 1.0,
             ),
           ),
           child: inner,
         ),
       );
-      card = !isDark
-          ? DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.08),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: solidMaterial,
-            )
-          : solidMaterial;
     } else if (isIOSPlatform) {
-      card = Stack(
-        fit: StackFit.passthrough,
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: NativeIosLiquidGlassSurface.shouldUseNativeView
-                  ? NativeIosLiquidGlassSurface(
-                      borderRadius: radius,
-                      tintColor: scheme.primary,
-                      tintOpacity: 0.14,
-                      isDark: isDark,
-                    )
-                  : DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.08)
-                            : Colors.white.withValues(alpha: 0.78),
-                        borderRadius: radius,
-                        border: Border.all(
-                          color: (isDark ? Colors.white : Colors.black)
-                              .withValues(alpha: isDark ? 0.16 : 0.10),
-                        ),
-                      ),
-                    ),
+      final iosFill = isDark
+          ? const Color(0xF5141816)
+          : const Color(0xFAFFFFFF);
+      final iosBorder = isDark ? darkFloatingBorder : lightFloatingBorder;
+      card = Material(
+        color: iosFill,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: Container(
+          padding: effectiveInnerPadding,
+          decoration: BoxDecoration(
+            color: iosFill,
+            borderRadius: radius,
+            border: Border.all(
+              color: iosBorder,
+              width: 1.0,
             ),
           ),
-          Material(
-            type: MaterialType.transparency,
-            child: Padding(
-              padding: padding ?? EdgeInsets.zero,
-              child: inner,
-            ),
-          ),
-        ],
+          child: inner,
+        ),
       );
     } else if (NativeIosLiquidGlassSurface.shouldUseNativeView) {
       card = Stack(
@@ -976,137 +1341,58 @@ class FrostedBottomSheetSurface extends StatelessWidget {
           Material(
             type: MaterialType.transparency,
             child: Padding(
-              padding: padding ?? EdgeInsets.zero,
-              child: inner,
-            ),
-          ),
-        ],
-      );
-    } else if (TintaLiquidGlassManager.isRealGlassActive(effectivePrefs)) {
-      final shaderTint = isDark
-          ? Colors.white.withValues(alpha: 0.06)
-          : Colors.white.withValues(alpha: 0.22);
-      // Keep the GlassContainer as a background sibling of `inner` (never wrapping
-      // inner glass controls directly) and NEVER wrap in Opacity/FadeTransition/ClipRRect.
-      card = Stack(
-        fit: StackFit.passthrough,
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: ValueListenableBuilder<int>(
-                valueListenable: TintaLiquidGlassManager.revision,
-                builder: (context, _, __) {
-                  return lgw.GlassContainer(
-                    key: const ValueKey<String>('real-glass-sheet-surface'),
-                    useOwnLayer: true,
-                    quality: RealLiquidGlassTheme.resolveQuality(),
-                    shape: lgw.LiquidRoundedSuperellipse(
-                      borderRadius: topRadius,
-                    ),
-                    settings: RealLiquidGlassTheme.trackSettings(
-                      brightness: theme.brightness,
-                      tintColor: shaderTint,
-                      blurOverride: (blurSigma * 0.08).clamp(0.5, 1.0),
-                    ),
-                    child: const SizedBox.expand(),
-                  );
-                },
-              ),
-            ),
-          ),
-          Material(
-            type: MaterialType.transparency,
-            child: Padding(
-              padding: padding ?? EdgeInsets.zero,
+              padding: effectiveInnerPadding,
               child: inner,
             ),
           ),
         ],
       );
     } else {
-      final translucentFill = isDark
-          ? (scheme.surface == Colors.black
-              ? const Color(0xFF141820).withValues(alpha: 0.74)
-              : scheme.surface.withValues(alpha: 0.74))
-          : Colors.white.withValues(alpha: 0.82);
-
-      final glassCard = Stack(
-        fit: StackFit.passthrough,
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: ClipRRect(
-                borderRadius: radius,
-                child: RepaintBoundary(
-                  child: OpticalBackdropGlass(
-                    blurSigma: blurSigma,
-                    zoomFactor: 1.028,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: translucentFill,
-                            borderRadius: radius,
-                            border: Border.all(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.16)
-                                  : Colors.black.withValues(alpha: 0.08),
-                              width: 1.0,
-                            ),
-                          ),
-                        ),
-                        OpticalGlassSpecularRim(
-                          borderRadius: radius,
-                          isDark: isDark,
-                          intensity: 0.78,
-                          accentTint: scheme.primary,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+      final modalFill = isDark
+          ? darkFloatingFill.withValues(alpha: 0.96)
+          : Colors.white.withValues(alpha: 0.98);
+      final modalBorder = isDark ? darkFloatingBorder : lightFloatingBorder;
+      card = Material(
+        color: modalFill,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: Container(
+          padding: effectiveInnerPadding,
+          decoration: BoxDecoration(
+            color: modalFill,
+            borderRadius: radius,
+            border: Border.all(
+              color: modalBorder,
+              width: 1.0,
             ),
           ),
-          Material(
-            type: MaterialType.transparency,
-            child: Padding(
-              padding: padding ?? EdgeInsets.zero,
-              child: inner,
-            ),
-          ),
-        ],
+          child: inner,
+        ),
       );
-      card = !isDark
-          ? DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.08),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: glassCard,
-            )
-          : glassCard;
     }
 
-    final Widget result = includeSafeAreaBottom
-        ? SafeArea(
-            top: false,
-            minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            child: card,
-          )
-        : Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            child: card,
-          );
+    final Widget result = SafeArea(
+      top: false,
+      bottom: false,
+      child: AnimatedPadding(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        padding: EdgeInsets.fromLTRB(
+          isIOSPlatform ? 0.0 : 12.0,
+          0.0,
+          isIOSPlatform ? 0.0 : 12.0,
+          bottomMargin,
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: availableMaxHeight),
+          child: card,
+        ),
+      ),
+    );
+
+    if (isIOSPlatform) {
+      return result;
+    }
 
     final route = ModalRoute.of(context);
     if (route is FloatingGlassSheetRoute) {
@@ -1335,6 +1621,7 @@ Future<void> showFrostedModal({
   Widget? headerTrailing,
   Widget? extraBottomSection,
   ModalCloseButtonMode? closeMode,
+  Rect? sourceRect,
   UserProfilePrefs? prefs,
 }) {
   HapticFeedback.lightImpact();
@@ -1353,6 +1640,7 @@ Future<void> showFrostedModal({
   return showFloatingGlassSheet<void>(
     context: context,
     prefs: prefs,
+    sourceRect: sourceRect ?? captureSourceRect(context),
     barrierColor: resolveSoftBlurBarrierColor(
       context,
       prefs: prefs,
@@ -1384,73 +1672,78 @@ Future<void> showFrostedModal({
         badgeOrIcon = customBadge;
       } else if (badgeText != null && badgeText.trim().isNotEmpty) {
         final cleanBadge = badgeText.trim();
-        final fontSize = cleanBadge.length >= 3 ? 14.5 : 20.5;
-        badgeOrIcon = Container(
-          width: 48,
-          height: 48,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: effectiveBadgeBg,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: effectiveBadgeBorder,
-              width: 1.2,
+        if (isAndroidPlatform || badgeColor == null) {
+          badgeOrIcon = buildUnifiedBadge(
+            sheetContext,
+            text: cleanBadge,
+            color: badgeColor ?? accentColor,
+            textColor: badgeTextColor,
+            backgroundColor: badgeColor != null
+                ? OledTheme.semanticBadgeBg(badgeColor, theme.brightness)
+                : null,
+            size: 44.0,
+          );
+        } else {
+          final fontSize = cleanBadge.length >= 3 ? 14.5 : 20.5;
+          badgeOrIcon = Container(
+            width: 48,
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: effectiveBadgeBg,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: effectiveBadgeBorder,
+                width: 1.2,
+              ),
             ),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: Center(
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: cleanBadge.endsWith('.') ? 1.5 : 0.0,
-                ),
-                child: Text(
-                  cleanBadge,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  textHeightBehavior: const TextHeightBehavior(
-                    applyHeightToFirstAscent: false,
-                    applyHeightToLastDescent: false,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: cleanBadge.endsWith('.') ? 1.5 : 0.0,
                   ),
-                  style: TextStyle(
-                    color: effectiveBadgeFg,
-                    fontSize: fontSize,
-                    fontWeight: FontWeight.w800,
-                    height: 1.0,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  child: Text(
+                    cleanBadge,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    textHeightBehavior: const TextHeightBehavior(
+                      applyHeightToFirstAscent: false,
+                      applyHeightToLastDescent: false,
+                    ),
+                    style: TextStyle(
+                      color: effectiveBadgeFg,
+                      fontSize: fontSize,
+                      fontWeight: FontWeight.w800,
+                      height: 1.0,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
+          );
+        }
       } else {
         badgeOrIcon = Container(
-          width: 48,
-          height: 48,
+          width: isAndroidPlatform ? 44 : 48,
+          height: isAndroidPlatform ? 44 : 48,
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: effectiveBadgeBg,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: effectiveBadgeBorder,
-              width: 1.2,
+          decoration: ShapeDecoration(
+            color: resolvedAccent.withValues(alpha: 0.16),
+            shape: CircleBorder(
+              side: BorderSide(
+                color: resolvedAccent.withValues(alpha: 0.45),
+                width: 1.2,
+              ),
             ),
           ),
           child: Icon(
             categoryIcon,
             color: effectiveBadgeFg,
-            size: 22,
+            size: 21,
           ),
-        );
-      }
-
-      if (heroTag != null) {
-        badgeOrIcon = Hero(
-          tag: heroTag,
-          createRectTween: createLinearHeroRectTween,
-          flightShuttleBuilder: buildBoomerangBadgeHeroShuttle,
-          child: badgeOrIcon,
         );
       }
 
@@ -1467,7 +1760,7 @@ Future<void> showFrostedModal({
           child: FrostedBottomSheetSurface(
             prefs: prefs,
             showDragHandle: true,
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1477,7 +1770,10 @@ Future<void> showFrostedModal({
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      badgeOrIcon,
+                      BoomerangBadgeHero(
+                        tag: heroTag,
+                        child: badgeOrIcon,
+                      ),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
@@ -1666,6 +1962,7 @@ Future<void> showGradeInspectionModal(
   String? heroTag,
   String? impactDeltaText,
   Color? impactDeltaColor,
+  Rect? sourceRect,
 }) {
   final scopeSettings =
       context.getInheritedWidgetOfExactType<AppProvidersScope>()?.settings;
@@ -1729,13 +2026,14 @@ Future<void> showGradeInspectionModal(
     context: context,
     categoryIcon: Icons.star_rounded,
     accentColor: color,
-    badgeColor: color,
-    badgeTextColor: Colors.white,
+    badgeColor: isAndroidPlatform ? null : color,
+    badgeTextColor: isAndroidPlatform ? null : Colors.white,
     title: title,
     subtitle: subtitle,
     badgeText: badge,
     badgeShape: BoxShape.circle,
     heroTag: heroTag,
+    sourceRect: sourceRect,
     closeMode: effectivePrefs?.modalCloseMode,
     prefs: effectivePrefs,
     topicTitle: mommyGradeNote != null ? 'Mommy reakciója' : null,
@@ -1774,6 +2072,7 @@ Future<void> showHomeworkInspectionModal(
   UserProfilePrefs? prefs,
   String? heroTag,
   bool? isCompletedOverride,
+  Rect? sourceRect,
 }) {
   final scopeSettings =
       context.getInheritedWidgetOfExactType<AppProvidersScope>()?.settings;
@@ -1806,10 +2105,11 @@ Future<void> showHomeworkInspectionModal(
             key: const ValueKey<String>('homework-modal-subject-badge'),
             subjectName: rawSubject,
             categoryName: homework.subject.category.description,
-            size: 48.0,
+            size: isAndroidPlatform ? 44.0 : 48.0,
           )
         : null,
     heroTag: heroTag,
+    sourceRect: sourceRect,
     closeMode: effectivePrefs?.modalCloseMode,
     prefs: effectivePrefs,
     rows: [
@@ -1841,6 +2141,7 @@ Future<void> showTestInspectionModal(
   Test test, {
   UserProfilePrefs? prefs,
   String? heroTag,
+  Rect? sourceRect,
 }) {
   final scopeSettings =
       context.getInheritedWidgetOfExactType<AppProvidersScope>()?.settings;
@@ -1891,9 +2192,10 @@ Future<void> showTestInspectionModal(
       key: const ValueKey<String>('exam-modal-subject-badge'),
       subjectName: rawSubject,
       categoryName: test.subject.category.description,
-      size: 48.0,
+      size: isAndroidPlatform ? 44.0 : 48.0,
     ),
     heroTag: heroTag,
+    sourceRect: sourceRect,
     closeMode: effectivePrefs?.modalCloseMode,
     prefs: effectivePrefs,
     topicTitle: (effectivePrefs?.devMommyModeEnabled ??
@@ -1939,6 +2241,7 @@ Future<void> showLessonInspectionModal(
   bool? isHomeworkCompleted,
   List<Test> tests = const <Test>[],
   Omission? omission,
+  Rect? sourceRect,
 }) {
   final scopeSettings =
       context.getInheritedWidgetOfExactType<AppProvidersScope>()?.settings;
@@ -2107,10 +2410,7 @@ Future<void> showLessonInspectionModal(
     );
   }
 
-  final subtitle = [
-    timeSpan,
-    if (roomClean.isNotEmpty) roomClean,
-  ].join(' • ');
+  final subtitle = dayFormat.format(startLocal);
 
   final hasCornerHomework = homework != null ||
       (lesson.homeworkUid != null && lesson.homeworkUid!.trim().isNotEmpty);
@@ -2136,6 +2436,7 @@ Future<void> showLessonInspectionModal(
     subtitle: subtitle,
     badgeText: lesson.lessonNumber != null ? '${lesson.lessonNumber}.' : '•',
     heroTag: heroTag ?? 'lesson_num_${lesson.uid}',
+    sourceRect: sourceRect,
     headerTrailing: cornerBubbles,
     closeMode: effectivePrefs?.modalCloseMode,
     prefs: effectivePrefs,
@@ -2170,7 +2471,7 @@ Future<void> showLessonInspectionModal(
               ),
             FrostedDetailRow(
               label: 'Időpont',
-              value: '${dayFormat.format(startLocal)} • $timeSpan',
+              value: timeSpan,
             ),
             if (roomClean.isNotEmpty)
               FrostedDetailRow(
@@ -2203,6 +2504,492 @@ Future<void> showLessonInspectionModal(
           ],
     extraBottomSection: isMinimalist ? null : homeworkSection,
   );
+}
+
+/// Inline landscape master-detail lesson inspection pane reusing the same
+/// lesson detail resolution as [showLessonInspectionModal] inside unified M3
+/// OLED containers (`#141816`, 20dp radius, 1px hairline dividers).
+class LessonInspectionInlinePanel extends StatelessWidget {
+  final Lesson lesson;
+  final UserProfilePrefs? prefs;
+  final Homework? homework;
+  final bool? isHomeworkCompleted;
+  final VoidCallback? onToggleHomework;
+  final List<Test> tests;
+  final Omission? omission;
+  final String? countdownLabel;
+
+  const LessonInspectionInlinePanel({
+    super.key,
+    required this.lesson,
+    this.prefs,
+    this.homework,
+    this.isHomeworkCompleted,
+    this.onToggleHomework,
+    this.tests = const <Test>[],
+    this.omission,
+    this.countdownLabel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scopeSettings =
+        context.getInheritedWidgetOfExactType<AppProvidersScope>()?.settings;
+    final effectivePrefs = prefs ?? scopeSettings?.prefs;
+    final uwuEnabled = effectivePrefs?.uwuModeEnabled;
+    final dayFormat = DateFormat('yyyy. MM. dd.');
+    final timeFormat = DateFormat('HH:mm');
+    final startLocal = lesson.start.toLocal();
+    final endLocal = lesson.end.toLocal();
+    final timeSpan =
+        '${timeFormat.format(startLocal)} - ${timeFormat.format(endLocal)}';
+
+    final isCancelled = isLessonCancelled(lesson);
+    final validSubRaw = validSubstituteTeacherForLesson(lesson);
+    final hasSub = isLessonSubstituted(lesson);
+
+    final theme = Theme.of(context);
+    final brightness = theme.brightness;
+    final scheme = theme.colorScheme;
+    final accent = isCancelled
+        ? const Color(0xFFEF5350)
+        : hasSub
+            ? const Color(0xFFF59E0B)
+            : scheme.primary;
+
+    final rawSubject = sanitizeKretaString(lesson.subject?.name ?? lesson.name);
+    final subjectDisplay = effectivePrefs != null
+        ? effectivePrefs.resolveSubjectName(rawSubject, lesson.subject?.uid)
+        : rawSubject;
+    final teacherClean = (effectivePrefs != null && lesson.teacher != null
+            ? effectivePrefs.resolveTeacherName(lesson.teacher)
+            : sanitizeKretaString(lesson.teacher))
+        .trim();
+    final subTeacherClean = validSubRaw == null
+        ? ''
+        : (effectivePrefs != null
+                ? effectivePrefs.resolveTeacherName(validSubRaw)
+                : validSubRaw)
+            .trim();
+    final roomClean = sanitizeKretaString(lesson.roomName);
+    final themeClean =
+        OledTheme.capitalizeFirst(sanitizeKretaString(lesson.theme));
+
+    final omissionIsLate =
+        omission != null && OmissionsSummary.isTardiness(omission!);
+    final omissionStatusLabel = omission == null
+        ? ''
+        : switch (omission!.state) {
+            OmissionState.excused => 'Igazolt',
+            OmissionState.unexcused => 'Igazolatlan',
+            OmissionState.pending || OmissionState.unknown => 'Igazolandó',
+          };
+    final omissionStatusColor = omission == null
+        ? scheme.primary
+        : switch (omission!.state) {
+            OmissionState.excused => OledTheme.omissionExcusedColor(brightness),
+            OmissionState.unexcused =>
+              OledTheme.omissionUnexcusedRedColor(brightness),
+            OmissionState.pending ||
+            OmissionState.unknown =>
+              OledTheme.omissionPendingOrangeColor(brightness),
+          };
+    final omissionRowValue = omission == null
+        ? ''
+        : (omissionIsLate
+            ? '${omission!.lateForMin ?? 0} perc • $omissionStatusLabel'
+            : omissionStatusLabel);
+
+    final hwKey = homework != null
+        ? SettingsProvider.homeworkCompletionKey(homework!)
+        : (lesson.homeworkUid?.trim() ?? '');
+    final resolvedHwCompleted = isHomeworkCompleted ??
+        (hwKey.isNotEmpty &&
+            (scopeSettings?.isHomeworkKeyCompleted(hwKey) ?? false));
+    final hasHomeworkFlag = homework != null ||
+        (lesson.homeworkUid != null && lesson.homeworkUid!.trim().isNotEmpty);
+    final hwDesc =
+        homework != null ? Homework.stripHtmlTags(homework!.description).trim() : '';
+
+    final rows = <FrostedDetailRow>[
+      if (themeClean.isNotEmpty)
+        FrostedDetailRow(label: 'Téma', value: themeClean),
+      FrostedDetailRow(
+        label: 'Időpont',
+        value: timeSpan,
+      ),
+      if (roomClean.isNotEmpty) FrostedDetailRow(label: 'Terem', value: roomClean),
+      if (teacherClean.isNotEmpty)
+        FrostedDetailRow(label: 'Tanár', value: teacherClean),
+      if (hasSub && subTeacherClean.isNotEmpty)
+        FrostedDetailRow(label: 'Helyettesítő', value: subTeacherClean),
+      if (isCancelled || hasSub)
+        FrostedDetailRow(
+          label: 'Státusz',
+          value: isCancelled ? 'Elmaradt óra' : 'Helyettesítés',
+          valueColor:
+              isCancelled ? const Color(0xFFEF5350) : const Color(0xFFF59E0B),
+        ),
+      if (omission != null)
+        FrostedDetailRow(
+          label: omissionIsLate ? 'Késés' : 'Hiányzás',
+          value: omissionRowValue,
+          valueColor: omissionStatusColor,
+        ),
+    ];
+
+    final cardBg = OledTheme.groupedSurface(scheme, brightness);
+    final cardBorder = OledTheme.groupedBorder(brightness);
+    final dividerColor = OledTheme.groupedDivider(brightness);
+    final resolvedAccent = OledTheme.semanticForeground(accent, brightness);
+    final badgeBg = OledTheme.semanticBadgeBg(accent, brightness);
+    final badgeBorder = OledTheme.semanticBadgeBorder(resolvedAccent, brightness);
+    const hwTeal = Color(0xFF00BFA5);
+
+    return ListView(
+      key: ValueKey<String>('timetable-inline-detail-${lesson.uid}'),
+      padding: const EdgeInsets.fromLTRB(14, 12, 16, 24),
+      physics: const AlwaysScrollableScrollPhysics(
+        parent: BouncingScrollPhysics(),
+      ),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: OledTheme.cardRadius,
+            border: Border.all(color: cardBorder, width: 1.0),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: badgeBorder, width: 1.0),
+                ),
+                child: Text(
+                  lesson.lessonNumber != null ? '${lesson.lessonNumber}.' : '•',
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: resolvedAccent,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      uwu(subjectDisplay, enabled: uwuEnabled),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      dayFormat.format(startLocal),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurface.withValues(alpha: 0.68),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (countdownLabel != null && countdownLabel!.trim().isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: badgeBorder, width: 1.0),
+                  ),
+                  child: Text(
+                    countdownLabel!,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: resolvedAccent,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: OledTheme.cardRadius,
+            border: Border.all(color: cardBorder, width: 1.0),
+          ),
+          child: Column(
+            children: [
+              for (int i = 0; i < rows.length; i++) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 104,
+                        child: Text(
+                          uwu(rows[i].label, enabled: uwuEnabled),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurface.withValues(alpha: 0.56),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          uwu(rows[i].value, enabled: uwuEnabled),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: rows[i].valueColor ?? scheme.onSurface,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (i < rows.length - 1)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 16,
+                    endIndent: 16,
+                    color: dividerColor,
+                  ),
+              ],
+            ],
+          ),
+        ),
+        if (tests.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: OledTheme.cardRadius,
+              border: Border.all(color: cardBorder, width: 1.0),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  uwu('Számonkérések (${tests.length})', enabled: uwuEnabled),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurface.withValues(alpha: 0.65),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (int i = 0; i < tests.length; i++) ...[
+                  TactileBounce(
+                    onTap: () => showTestInspectionModal(
+                      context,
+                      tests[i],
+                      prefs: effectivePrefs,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: brightness == Brightness.dark
+                                  ? const Color(0x14FFFFFF)
+                                  : scheme.surfaceContainerHighest
+                                      .withValues(alpha: 0.65),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: brightness == Brightness.dark
+                                    ? Colors.white.withValues(alpha: 0.10)
+                                    : scheme.outlineVariant
+                                        .withValues(alpha: 0.50),
+                                width: 1.0,
+                              ),
+                            ),
+                            child: SubjectIcon.forSubject(
+                              tests[i].subject.name.isNotEmpty
+                                  ? tests[i].subject.name
+                                  : tests[i].subjectName,
+                              size: 20,
+                              color: scheme.onSurface.withValues(alpha: 0.85),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  uwu(
+                                    OledTheme.capitalizeFirst(
+                                      (tests[i].theme ?? '').trim().isNotEmpty
+                                          ? tests[i].theme!
+                                          : (tests[i]
+                                                  .method
+                                                  .description
+                                                  .isNotEmpty
+                                              ? tests[i].method.description
+                                              : 'Számonkérés'),
+                                    ),
+                                    enabled: uwuEnabled,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                if (tests[i].method.description.isNotEmpty)
+                                  Text(
+                                    uwu(
+                                      OledTheme.capitalizeFirst(
+                                        tests[i].method.description,
+                                      ),
+                                      enabled: uwuEnabled,
+                                    ),
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.onSurface
+                                          .withValues(alpha: 0.60),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: scheme.onSurface.withValues(alpha: 0.45),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (i < tests.length - 1)
+                    Divider(height: 1, thickness: 1, color: dividerColor),
+                ],
+              ],
+            ),
+          ),
+        ],
+        if (hasHomeworkFlag) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: OledTheme.cardRadius,
+              border: Border.all(color: cardBorder, width: 1.0),
+            ),
+            child: InkWell(
+              borderRadius: OledTheme.cardRadius,
+              onTap: homework != null
+                  ? () => showHomeworkInspectionModal(
+                        context,
+                        homework!,
+                        prefs: effectivePrefs,
+                        isCompletedOverride: resolvedHwCompleted,
+                      )
+                  : null,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: OledTheme.tonalBadgeBackground(hwTeal, brightness),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: OledTheme.tonalBadgeBorder(hwTeal, brightness),
+                        width: 1.0,
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.menu_book_rounded,
+                      size: 20,
+                      color: hwTeal,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          uwu(
+                            resolvedHwCompleted
+                                ? 'Házi feladat • Kész'
+                                : 'Házi feladat',
+                            enabled: uwuEnabled,
+                          ),
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: hwTeal,
+                            fontWeight: FontWeight.w800,
+                            decoration: resolvedHwCompleted
+                                ? TextDecoration.lineThrough
+                                : null,
+                          ),
+                        ),
+                        if (hwDesc.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            uwu(hwDesc, enabled: uwuEnabled),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurface.withValues(alpha: 0.78),
+                              height: 1.38,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (onToggleHomework != null)
+                    IconButton(
+                      tooltip: uwu(
+                        resolvedHwCompleted ? 'Visszaállítás' : 'Készre jelölés',
+                        enabled: uwuEnabled,
+                      ),
+                      onPressed: onToggleHomework,
+                      icon: Icon(
+                        resolvedHwCompleted
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        color: hwTeal,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 class _LessonCornerActionBubbles extends StatelessWidget {
@@ -2299,7 +3086,7 @@ class _LessonCornerActionBubbles extends StatelessWidget {
             child: FrostedBottomSheetSurface(
               prefs: activePrefs,
               showDragHandle: true,
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2535,31 +3322,25 @@ Future<DateTime?> showTintaDatePickerSheet({
     context: context,
     prefs: effectivePrefs,
     builder: (sheetCtx) {
-      final bottomInset = MediaQuery.viewInsetsOf(sheetCtx).bottom;
-      return AnimatedPadding(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        padding: EdgeInsets.only(bottom: bottomInset),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 440,
-            maxHeight: (MediaQuery.sizeOf(sheetCtx).height - bottomInset) * 0.86,
-          ),
-          child: FrostedBottomSheetSurface(
-            prefs: effectivePrefs,
-            showDragHandle: true,
-            padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
-            child: SingleChildScrollView(
-              physics: const FloatingSheetScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
-              ),
-              child: _TintaDatePickerContent(
-                initialDate: initialDate,
-                today: effectiveToday,
-                firstDate: firstDate,
-                lastDate: lastDate,
-                prefs: effectivePrefs,
-              ),
+      return ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: 440,
+        ),
+        child: FrostedBottomSheetSurface(
+          prefs: effectivePrefs,
+          showDragHandle: true,
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+          child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            physics: const FloatingSheetScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            child: _TintaDatePickerContent(
+              initialDate: initialDate,
+              today: effectiveToday,
+              firstDate: firstDate,
+              lastDate: lastDate,
+              prefs: effectivePrefs,
             ),
           ),
         ),
