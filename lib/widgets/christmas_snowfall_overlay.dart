@@ -11,6 +11,8 @@ import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
 import 'animated_backdrops.dart';
 import 'christmas_snow_overlay.dart';
+import 'new_year_fireworks_overlay.dart';
+import 'tinta_liquid_glass.dart';
 
 export '../theme/oled_theme.dart' show BackgroundPresetInfo, AdaptiveContrastTokens;
 export 'animated_backdrops.dart'
@@ -24,6 +26,7 @@ export 'christmas_snow_overlay.dart'
         SnowAccumulatingCard,
         SnowAccumulationController,
         SnowTargetSurface;
+export 'new_year_fireworks_overlay.dart' show NewYearFireworksOverlay;
 
 /// Visual App Icon theme presets selectable in Personalization.
 class AppIconPresetInfo {
@@ -726,12 +729,21 @@ class _ChristmasAndBackgroundOverlayState
           )
         : null;
 
-    return ChristmasSnowOverlay(
-      enabled: activePrefs.christmasModeEnabled,
-      backdrop: backdropWidget,
+    final fireworksActive =
+        (NewYearFireworksOverlay.autoSeasonEnabled &&
+                NewYearFireworksOverlay.isFireworksSeason(DateTime.now())) ||
+            activePrefs.devHomeCardPreviewMode == 'new_year';
+
+    return NewYearFireworksOverlay(
+      enabled: fireworksActive,
       pausedListenable: widget.snowPausedListenable,
-      resumeEpochListenable: widget.snowResumeEpochListenable,
-      child: contentChild,
+      child: ChristmasSnowOverlay(
+        enabled: activePrefs.christmasModeEnabled,
+        backdrop: backdropWidget,
+        pausedListenable: widget.snowPausedListenable,
+        resumeEpochListenable: widget.snowResumeEpochListenable,
+        child: contentChild,
+      ),
     );
   }
 }
@@ -1004,11 +1016,19 @@ PreferredSizeWidget buildAdaptiveTransparentAppBar(
       Theme.of(context).brightness,
     ),
     flexibleSpace: (frostedBackdrop && isIOSPlatform)
-        ? ClipRect(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-              child: const ColoredBox(color: Colors.transparent),
-            ),
+        ? ValueListenableBuilder<bool>(
+            valueListenable: TintaLiquidGlassManager.modalOverlayOpen,
+            builder: (context, modalOpen, _) {
+              if (modalOpen) {
+                return const ColoredBox(color: Colors.transparent);
+              }
+              return ClipRect(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                  child: const ColoredBox(color: Colors.transparent),
+                ),
+              );
+            },
           )
         : null,
   );

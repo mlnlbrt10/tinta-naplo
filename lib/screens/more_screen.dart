@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -1464,7 +1463,7 @@ void _showOmissionDetailModal(
       if (classNo != null)
         FrostedDetailRow(
           label: 'Óra',
-          value: '$classNo. óra',
+          value: '$classNo.\u00A0óra',
         ),
       if (roomClean.isNotEmpty)
         FrostedDetailRow(
@@ -2001,7 +2000,7 @@ Widget _buildSubjectAbsenceItemsList(
                       Text(
                         uwuLabel(
                           [
-                            if (classNo != null) '$classNo. óra',
+                            if (classNo != null) '$classNo.\u00A0óra',
                             if (timeRange.isNotEmpty) timeRange,
                             if (roomMeta.isNotEmpty) roomMeta,
                           ].join(' • '),
@@ -9956,8 +9955,6 @@ class _MoreScreenState extends State<MoreScreen>
             'Osztályátlag mutatása az összesített átlagnál, tantárgyaknál és grafikonokon',
             enabled: activePrefs.uwuModeEnabled,
           ),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 12,
             color: scheme.onSurface.withValues(alpha: 0.65),
@@ -9989,8 +9986,6 @@ class _MoreScreenState extends State<MoreScreen>
             'Új jegyek elrejtése felfedő animációval és spoilermentes értesítésekkel',
             enabled: activePrefs.uwuModeEnabled,
           ),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 12,
             color: scheme.onSurface.withValues(alpha: 0.65),
@@ -10058,8 +10053,6 @@ class _MoreScreenState extends State<MoreScreen>
             'Kikapcsolva tiszta átlag- és jegyösszesítő jelenik meg',
             enabled: activePrefs.uwuModeEnabled,
           ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 12,
             color: scheme.onSurface.withValues(alpha: 0.65),
@@ -13178,19 +13171,41 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
             headerBackdrop = Positioned.fill(
               child: RepaintBoundary(
                 child: ClipRect(
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? const Color(0xCC0D100F)
-                            : const Color(0xCCF5F7FA),
-                        border: Border(
-                          bottom: BorderSide(color: borderColor, width: 1.0),
+                  child: NativeIosLiquidGlassSurface.shouldUseNativeView
+                      ? Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            NativeIosLiquidGlassSurface(
+                              borderRadius: BorderRadius.zero,
+                              tintColor: scheme.primary,
+                              tintOpacity: 0.12,
+                              isDark: isDark,
+                            ),
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(
+                                    color: borderColor,
+                                    width: 1.0,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        )
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? const Color(0xCC0D100F)
+                                : const Color(0xCCF5F7FA),
+                            border: Border(
+                              bottom: BorderSide(
+                                color: borderColor,
+                                width: 1.0,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
                 ),
               ),
             );

@@ -14,6 +14,7 @@ import hu.mlnlbrt.tintanaplo.wear.data.Homework
 import hu.mlnlbrt.tintanaplo.wear.data.JwtPayloadDecoder
 import hu.mlnlbrt.tintanaplo.wear.data.KretaWearApiClient
 import hu.mlnlbrt.tintanaplo.wear.data.Lesson
+import hu.mlnlbrt.tintanaplo.wear.data.SeasonalAndBreakHelper
 import hu.mlnlbrt.tintanaplo.wear.data.SecureTokenStorage
 import hu.mlnlbrt.tintanaplo.wear.data.StoredSession
 import hu.mlnlbrt.tintanaplo.wear.data.TimetableDayFilter
@@ -980,5 +981,36 @@ class KretaWearUnitTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun seasonalFireworksAndBreakCountdownsWorkAccurately() {
+        assertFalse(SeasonalAndBreakHelper.isNewYearFireworksSeason(LocalDate.of(2026, 12, 30)))
+        assertTrue(SeasonalAndBreakHelper.isNewYearFireworksSeason(LocalDate.of(2026, 12, 31)))
+        assertTrue(SeasonalAndBreakHelper.isNewYearFireworksSeason(LocalDate.of(2027, 1, 1)))
+        assertTrue(SeasonalAndBreakHelper.isNewYearFireworksSeason(LocalDate.of(2027, 1, 7)))
+        assertFalse(SeasonalAndBreakHelper.isNewYearFireworksSeason(LocalDate.of(2027, 1, 8)))
+
+        val xmas = SeasonalAndBreakHelper.resolveHolidayGreeting(LocalDate.of(2026, 12, 25))
+        assertEquals("Boldog karácsonyt!", xmas?.title)
+        val nye = SeasonalAndBreakHelper.resolveHolidayGreeting(LocalDate.of(2026, 12, 31))
+        assertEquals("Boldog új évet!", nye?.title)
+        val ny = SeasonalAndBreakHelper.resolveHolidayGreeting(LocalDate.of(2027, 1, 1))
+        assertEquals("Boldog új évet!", ny?.title)
+
+        // Sunday Jan 3, 2027 is the final day of 2026/27 winter break (Dec 19..Jan 3).
+        val sunBreak = SeasonalAndBreakHelper.resolveActiveBreak(
+            date = LocalDate.of(2027, 1, 3),
+            referenceDate = LocalDate.of(2027, 1, 3),
+        )
+        assertNotNull(sunBreak)
+        assertEquals("Téli szünet", sunBreak!!.name)
+        assertEquals(1, sunBreak.daysRemaining)
+        assertEquals(LocalDate.of(2027, 1, 4), sunBreak.nextSchoolDay)
+
+        val upcoming = SeasonalAndBreakHelper.resolveUpcomingBreak(LocalDate.of(2027, 3, 20))
+        assertNotNull(upcoming)
+        assertEquals("Tavaszi szünet", upcoming!!.name)
+        assertEquals(5, upcoming.daysUntilStart)
     }
 }

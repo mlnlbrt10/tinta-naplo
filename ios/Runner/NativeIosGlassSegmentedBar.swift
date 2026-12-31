@@ -29,14 +29,14 @@ private final class NativeIosGlassSegmentedBarModel: ObservableObject {
 private final class GlassSegmentedBarHostingContainerView: UIView {
   var onWindowAttach: (() -> Void)?
   var onLayoutBounds: ((CGRect) -> Void)?
-  var allowOverflowForStretch: Bool = false
+  var allowOverflowForStretch: Bool = true
   private var didRefreshForCurrentWindow = false
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     backgroundColor = .clear
     isOpaque = false
-    clipsToBounds = true
+    clipsToBounds = false
     layer.backgroundColor = UIColor.clear.cgColor
     layer.shadowOpacity = 0
     layer.borderWidth = 0
@@ -58,15 +58,44 @@ private final class GlassSegmentedBarHostingContainerView: UIView {
     DispatchQueue.main.async { [weak self] in
       guard let self = self, self.window != nil else { return }
       self.onWindowAttach?()
+      self.setNeedsLayout()
+      self.layoutIfNeeded()
     }
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    layer.shadowOpacity = 0
+    layer.borderWidth = 0
+    layer.borderColor = nil
+    // Never clip native iOS 26 Liquid Glass specular rims, refraction fringes,
+    // or interactive rubber-stretch overflow.
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      layer.cornerRadius = 0
+      clipsToBounds = false
+      for subview in subviews {
+        if subview.transform.isIdentity {
+          subview.frame = bounds
+        } else {
+          subview.bounds = bounds
+          subview.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+        subview.backgroundColor = .clear
+        subview.isOpaque = false
+        subview.layer.backgroundColor = UIColor.clear.cgColor
+        subview.layer.shadowOpacity = 0
+        subview.layer.cornerRadius = 0
+        subview.clipsToBounds = false
+      }
+      onLayoutBounds?(bounds)
+      return
+    }
+    #endif
+
     let radius = max(0.0, min(bounds.width, bounds.height) * 0.5)
     layer.cornerRadius = radius
     layer.cornerCurve = .circular
-    layer.shadowOpacity = 0
     clipsToBounds = !allowOverflowForStretch
     for subview in subviews {
       if subview.transform.isIdentity {
@@ -238,7 +267,7 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
     let targetHeight = max(32.0, model.height)
     GeometryReader { geo in
       let totalWidth = max(1.0, geo.size.width)
-      let barHeight = geo.size.height > 0 ? min(targetHeight, geo.size.height) : targetHeight
+      let barHeight = max(1.0, geo.size.height > 0 ? min(targetHeight, geo.size.height) : targetHeight)
       let inset: CGFloat = 3.0
       let innerWidth = max(1.0, totalWidth - inset * 2.0)
       let layout = computeSegmentLayout(innerWidth: innerWidth)
@@ -357,12 +386,15 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
     ZStack(alignment: .leading) {
       #if compiler(>=6.2)
       if #available(iOS 26.0, *) {
-        Capsule()
-          .fill(Color.clear)
-          .glassEffect(.regular, in: .capsule)
-          .clipShape(Capsule())
-          .frame(width: totalWidth, height: barHeight)
-          .zIndex(0)
+        GlassEffectContainer {
+          Capsule()
+            .fill(Color.clear)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .frame(width: totalWidth, height: barHeight)
+        }
+        .id(model.glassRefreshID)
+        .allowsHitTesting(false)
+        .zIndex(0)
       } else {
         Capsule()
           .fill(.ultraThinMaterial)
@@ -396,23 +428,16 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
               GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 0) {
-                  ForEach(model.items) { item in
-                    let isSelected = item.id == highlightedIndex
-                    let w = layout.width(for: item.id)
-                    ZStack {
-                      if isSelected {
-                        activeDroplet
-                          .frame(width: w, height: innerHeight)
-                      }
-                    }
-                    .frame(width: w, height: innerHeight)
-                  }
-                }
-                .padding(.horizontal, inset)
-                .frame(width: layout.contentWidth + inset * 2.0, height: barHeight)
+                activeDroplet
+                  .frame(width: layout.width(for: highlightedIndex), height: innerHeight)
+                  .position(
+                    x: inset + layout.centerX(for: highlightedIndex),
+                    y: barHeight * 0.5
+                  )
               }
               .id(model.glassRefreshID)
+              .frame(width: layout.contentWidth + inset * 2.0, height: barHeight)
+              .allowsHitTesting(false)
               .zIndex(1)
             } else {
               fallbackDroplet
@@ -450,6 +475,7 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
           }
           .frame(height: barHeight)
         }
+        .clipShape(Capsule())
         .onChange(of: model.selectedIndex) { newIdx in
           withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78)) {
             scrollProxy.scrollTo(newIdx, anchor: .center)
@@ -460,7 +486,6 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
       .zIndex(2)
     }
     .frame(width: totalWidth, height: barHeight)
-    .clipShape(Capsule())
   }
 
   @ViewBuilder
@@ -499,41 +524,33 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
     ZStack(alignment: .leading) {
       #if compiler(>=6.2)
       if #available(iOS 26.0, *) {
-        // Genuine iOS 26 Liquid Glass outer capsule track outside
-        // GlassEffectContainer so the outer bar never merges with the droplet.
-        Capsule()
-          .fill(Color.clear)
-          .glassEffect(.regular, in: .capsule)
-          .clipShape(Capsule())
-          .frame(width: totalWidth, height: barHeight)
-          .zIndex(0)
+        // Genuine iOS 26 Liquid Glass outer capsule track inside its own
+        // GlassEffectContainer (matching UITabBar's crisp refraction, specular
+        // rim, and interactive touch swell without fusing into the droplet).
+        GlassEffectContainer {
+          Capsule()
+            .fill(Color.clear)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .frame(width: totalWidth, height: barHeight)
+        }
+        .id(model.glassRefreshID)
+        .allowsHitTesting(false)
+        .zIndex(0)
 
+        // Single persistent droplet inside GlassEffectContainer so tap switches
+        // and drag scrubbing animate position, width, and stretch seamlessly at
+        // 120Hz with zero branch teardown or clipped highlights.
         GlassEffectContainer(spacing: 8) {
-          if isScrubbing {
+          if !model.items.isEmpty {
             activeDroplet
               .frame(width: activeSlotWidth, height: innerHeight)
               .scaleEffect(x: stretchX, y: stretchY)
               .position(x: liveCenter, y: barHeight * 0.5)
-          } else {
-            HStack(spacing: 0) {
-              ForEach(model.items) { item in
-                let isSelected = item.id == highlightedIndex
-                let w = layout.width(for: item.id)
-                ZStack {
-                  if isSelected {
-                    activeDroplet
-                      .frame(width: w, height: innerHeight)
-                  }
-                }
-                .frame(width: w, height: innerHeight)
-              }
-            }
-            .padding(.horizontal, inset)
-            .frame(width: totalWidth, height: barHeight)
           }
         }
         .id(model.glassRefreshID)
         .frame(width: totalWidth, height: barHeight)
+        .allowsHitTesting(false)
         .zIndex(1)
       } else {
         fallbackTrack(
@@ -563,7 +580,6 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
         .zIndex(2)
     }
     .frame(width: totalWidth, height: barHeight)
-    .clipShape(Capsule())
   }
 
   @ViewBuilder
@@ -631,7 +647,6 @@ private struct NativeIosGlassSegmentedBarSwiftUIView: View {
         .fill(Color.clear)
         .glassEffect(.regular.interactive(), in: .capsule)
         .glassEffectID("selected_pill", in: selectionNamespace)
-        .clipShape(Capsule())
     } else {
       fallbackDroplet
     }
@@ -1117,8 +1132,14 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     containerView.overrideUserInterfaceStyle = style
     containerView.backgroundColor = .clear
     containerView.isOpaque = false
+    containerView.clipsToBounds = false
+    containerView.allowOverflowForStretch = true
     containerView.layer.backgroundColor = UIColor.clear.cgColor
     containerView.layer.shadowOpacity = 0
+    hostingController?.view.overrideUserInterfaceStyle = style
+    hostingController?.view.backgroundColor = .clear
+    hostingController?.view.isOpaque = false
+    hostingController?.view.clipsToBounds = false
 
     if let bar = inlineTabBar {
       containerView.allowOverflowForStretch = true

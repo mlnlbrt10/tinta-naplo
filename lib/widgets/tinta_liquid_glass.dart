@@ -883,15 +883,32 @@ class _NativeIosLiquidGlassSurfaceState
 
   @override
   Widget build(BuildContext context) {
+    final fallbackTint = (widget.tintColor ??
+            (widget.isDark ? Colors.white : Colors.black))
+        .withValues(alpha: widget.isDark ? 0.08 : 0.05);
+    final placeholder = DecoratedBox(
+      decoration: BoxDecoration(
+        color: fallbackTint,
+        borderRadius: widget.isCapsule
+            ? BorderRadius.circular(999)
+            : widget.borderRadius,
+      ),
+      child: const SizedBox.expand(),
+    );
     return IgnorePointer(
-      child: UiKitView(
-        viewType: 'tinta/native_liquid_glass',
-        hitTestBehavior: PlatformViewHitTestBehavior.transparent,
-        creationParams: _buildParams(),
-        creationParamsCodec: const StandardMessageCodec(),
-        onPlatformViewCreated: (int id) {
-          _channel = MethodChannel('tinta/native_liquid_glass_$id');
-        },
+      child: NativeIosPlatformViewGuard(
+        placeholder: placeholder,
+        child: UiKitView(
+          viewType: 'tinta/native_liquid_glass',
+          hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+          creationParams: _buildParams(),
+          creationParamsCodec: const StandardMessageCodec(),
+          onPlatformViewCreated: (int id) {
+            final ch = MethodChannel('tinta/native_liquid_glass_$id');
+            _channel = ch;
+            ch.invokeMethod<void>('update', _buildParams()).catchError((_) {});
+          },
+        ),
       ),
     );
   }

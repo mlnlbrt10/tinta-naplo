@@ -427,12 +427,18 @@ class _TintaNaploAppState extends State<TintaNaploApp>
       _cachedDashboard = restoredCache;
       _isRestoringSession = false;
     });
-    unawaited(_splashExitController.forward(from: 0.0));
-
-    if (!mounted) return;
+    // Wait two frames so HomeScreen finishes initial layout and GPU rasterization
+    // behind the opaque splash before starting the fade-out transition.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_checkPendingWatchAuthOnStartup());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_splashVisible) return;
+        if (!_splashExitController.isAnimating &&
+            _splashExitController.status != AnimationStatus.completed) {
+          unawaited(_splashExitController.forward(from: 0.0));
+        }
+      });
     });
   }
 
@@ -1047,11 +1053,13 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     return Stack(
       fit: StackFit.expand,
       children: [
-        mainContent,
+        RepaintBoundary(child: mainContent),
         IgnorePointer(
-          child: FadeTransition(
-            opacity: _splashOpacity,
-            child: _buildAdaptiveSplashView(),
+          child: RepaintBoundary(
+            child: FadeTransition(
+              opacity: _splashOpacity,
+              child: _buildAdaptiveSplashView(),
+            ),
           ),
         ),
       ],

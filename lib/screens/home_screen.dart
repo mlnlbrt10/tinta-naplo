@@ -3028,7 +3028,9 @@ class _HomeScreenState extends State<HomeScreen>
                   ),
                   builder: (_, scrimOpacity, child) => TopScrollAlphaFadeMask(
                     key: const ValueKey<String>('home-top-edge-fade-scrim'),
-                    fadeFactor: (topScrimHeight > 0.5 && !useIosHomeSliverFade)
+                    fadeFactor: (topScrimHeight > 0.5 &&
+                            !useIosHomeSliverFade &&
+                            !isIOSPlatform)
                         ? scrimOpacity
                         : 0.0,
                     dissolveHeight: 28.0,
@@ -3197,9 +3199,12 @@ class _HomeScreenState extends State<HomeScreen>
             }
             return false;
           },
-          child: HeroMode(
-            enabled: _selectedIndex == i,
-            child: buildDestinationTab(navTabs[i], i),
+          child: NativeIosTabVisibilityScope(
+            isVisible: _selectedIndex == i,
+            child: HeroMode(
+              enabled: _selectedIndex == i,
+              child: buildDestinationTab(navTabs[i], i),
+            ),
           ),
         ),
     ];
@@ -5522,6 +5527,7 @@ class _HomeScreenState extends State<HomeScreen>
         activeBreak = SchoolYearScheduleService.resolveActiveBreakOn(
           scheduleForToday,
           localNow,
+          referenceDate: localNow,
         );
       }
     }
@@ -5543,7 +5549,9 @@ class _HomeScreenState extends State<HomeScreen>
             )
           : null;
       final cardSubtitle = isHoliday
-          ? festiveHoliday.subtitle
+          ? (activeBreak != null
+              ? '${festiveHoliday.subtitle} • Még ${activeBreak.daysRemaining} nap van hátra a szünetből'
+              : festiveHoliday.subtitle)
           : 'Még ${activeBreak!.daysRemaining} nap van hátra a szünetből • Következő tanítási nap: $nextSchoolLabel';
 
       final seasonalCard = ChristmasSnowCap(
@@ -6435,7 +6443,7 @@ class _HomeScreenState extends State<HomeScreen>
     );
     final dayStr = _formatFeedCardDate(latest.date);
     final classNoStr = latest.lesson?.classNo != null
-        ? ' • ${latest.lesson!.classNo}. óra'
+        ? ' •\u00A0${latest.lesson!.classNo}.\u00A0óra'
         : '';
     final extraCount = unexcusedOmissions.length - 1;
     final detailLine = extraCount > 0
@@ -7268,9 +7276,9 @@ class _HomeScreenState extends State<HomeScreen>
         ? cleanTheme
         : (cleanMethod.isNotEmpty ? cleanMethod : subjectTitle);
     final trailingMeta = test.lessonNumber > 0
-        ? ' • ${test.lessonNumber}. óra'
+        ? ' •\u00A0${test.lessonNumber}.\u00A0óra'
         : (cleanTheme.isNotEmpty && cleanMethod.isNotEmpty
-            ? ' • $cleanMethod'
+            ? ' •\u00A0$cleanMethod'
             : '');
     final min = MinimalistTokens.of(_activePrefs);
 
@@ -7323,7 +7331,7 @@ class _HomeScreenState extends State<HomeScreen>
                   primaryTitle,
                   enabled: _activePrefs.uwuModeEnabled,
                 ),
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: min.enabled ? 12.5 : 13.5,
@@ -7333,14 +7341,14 @@ class _HomeScreenState extends State<HomeScreen>
               ),
               SizedBox(height: min.enabled ? 2 : 3),
               Text.rich(
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 TextSpan(
                   style: metaStyle,
                   children: [
                     TextSpan(
                       text: uwuLabel(
-                        '$subjectTitle • ',
+                        '$subjectTitle •\u00A0',
                         enabled: _activePrefs.uwuModeEnabled,
                       ),
                     ),

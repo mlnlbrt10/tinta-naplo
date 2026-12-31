@@ -6,6 +6,7 @@ import 'package:flutter/cupertino.dart' show CupertinoRouteTransitionMixin;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -524,7 +525,7 @@ class _LiquidInteractivePhysics {
   bool _longPressActive = false;
   bool _horizontalDragActive = false;
   bool _disposed = false;
-  final Set<int> _activePointerIds = <int>{};
+  int? _primaryPointerId;
   int _pointerSessionEpoch = 0;
   Offset? _downGlobalPos;
   int _hoverIndex = 0;
@@ -602,7 +603,8 @@ class _LiquidInteractivePhysics {
       isInteracting = false;
       _longPressActive = false;
       _horizontalDragActive = false;
-      _activePointerIds.clear();
+      _primaryPointerId = null;
+      _edgePressure = 0.0;
       _downGlobalPos = null;
       _renderedVel = 0.0;
       _renderedPosY = 0.0;
@@ -745,10 +747,10 @@ class _LiquidInteractivePhysics {
       if (clampToTrackBounds) {
         if (_renderedPos < 0.0) {
           _renderedPos = 0.0;
-          if (_renderedVel < 0.0) _renderedVel = -_renderedVel * 0.12;
+          if (_renderedVel < 0.0) _renderedVel = 0.0;
         } else if (_renderedPos > maxIdx) {
           _renderedPos = maxIdx;
-          if (_renderedVel > 0.0) _renderedVel = -_renderedVel * 0.12;
+          if (_renderedVel > 0.0) _renderedVel = 0.0;
         }
       }
 
@@ -1097,7 +1099,7 @@ class _LiquidInteractivePhysics {
         // soft vertical compression along strict X slide.
         final u = (_tapSlidePeakProgress / 0.72).clamp(0.0, 1.0);
         final travelArch = math.sin(math.pi * u);
-        final hGain = softFluidPhysics ? 0.11 : 0.085;
+        final hGain = softFluidPhysics ? 0.09 : 0.085;
         final vGain = softFluidPhysics ? 0.08 : 0.05;
         final skewGain = softFluidPhysics ? 0.032 : 0.026;
         scaleX = (1.0 + (hGain * travelArch * modeGain)) * holdScale;
@@ -1115,7 +1117,7 @@ class _LiquidInteractivePhysics {
         );
         final hRebound = softFluidPhysics ? 0.045 : 0.022;
         final vRebound = softFluidPhysics
-            ? (clampToTrackBounds ? 0.02 : 0.045)
+            ? (clampToTrackBounds ? 0.042 : 0.045)
             : 0.055;
         scaleX = (1.0 - (hRebound * reboundCurve * modeGain)) * holdScale;
         scaleY = (1.0 + (vRebound * reboundCurve * modeGain)) * holdScale;
@@ -1134,16 +1136,22 @@ class _LiquidInteractivePhysics {
           ? (1.0 - 0.045 * pressProgress)
           : 1.0;
       final edgeCompX = 1.0 - (_edgePressure.abs() * 0.06);
-      final hStretch = (1.0 + (velXNorm * 0.11 * stretchMult)) * edgeCompX;
+      final hStretch = (1.0 + (velXNorm * 0.09 * stretchMult)) * edgeCompX;
       final vStretch = 1.0 - (velXNorm * 0.075 * stretchMult);
       final scaleX = hStretch * holdScale * pressSquishX;
       final scaleY = vStretch * holdScale * pressSquishY;
       final signedDir = velX.abs() > 0.2
           ? (velX / 9.0).clamp(-1.0, 1.0)
           : _edgePressure.clamp(-1.0, 1.0);
+      final maxIdx = math
+          .max(0, math.max(_itemCount, slotRects.length) - 1)
+          .toDouble();
+      final edgeSkewFade = clampToTrackBounds
+          ? (math.min(pos, maxIdx - pos) / 0.18).clamp(0.0, 1.0)
+          : 1.0;
       final skewX = signedDir.abs() < 0.001
           ? 0.0
-          : -signedDir * 0.034 * stretchMult;
+          : -signedDir * 0.034 * stretchMult * edgeSkewFade;
       return Matrix4.diagonal3Values(scaleX, scaleY, 1.0)
         ..setEntry(0, 1, skewX);
     }
@@ -1251,9 +1259,14 @@ class _LiquidInteractivePhysics {
       }
       return;
     }
-    _snapTargetPos = target;
+    final maxIdxForClamp = math
+        .max(0, math.max(_itemCount, slotRects.length) - 1)
+        .toDouble();
+    final effectiveTarget =
+        clampToTrackBounds ? target.clamp(0.0, maxIdxForClamp) : target;
+    _snapTargetPos = effectiveTarget;
     if (keepInteracting) {
-      _dragTargetPos = target;
+      _dragTargetPos = effectiveTarget;
       isInteracting = true;
       _tapSlideActive = false;
       _tapSlidePeakProgress = 0.0;
@@ -1265,14 +1278,14 @@ class _LiquidInteractivePhysics {
       dragVelocity = 0.0;
       _lastPointerX = null;
       _lastPointerTimeUs = 0;
-      final distSlots = (_renderedPos - target).abs();
+      final distSlots = (_renderedPos - effectiveTarget).abs();
       if (distSlots >= 0.25 && _renderedPosY.abs() < 0.05) {
         _renderedPosY = 0.0;
         _renderedVelY = 0.0;
         offsetYAnim.value = 0.0;
         _tapSlideActive = true;
         _tapSlideStartPos = _renderedPos;
-        _tapSlideTargetPos = target;
+        _tapSlideTargetPos = effectiveTarget;
         _tapSlidePeakProgress = 0.0;
         _arrivalReboundActive = false;
         _arrivalReboundT = 0.0;
@@ -1294,15 +1307,15 @@ class _LiquidInteractivePhysics {
       _renderedVelY = initialVelocityY;
     }
 
-    final xSettled = (_renderedPos - target).abs() < 0.0005 &&
+    final xSettled = (_renderedPos - effectiveTarget).abs() < 0.0005 &&
         _renderedVel.abs() < 0.002;
     final ySettled = _renderedPosY.abs() < 0.02 && _renderedVelY.abs() < 0.25;
     if (!keepInteracting && xSettled && ySettled && !_tapSlideActive) {
-      _renderedPos = target;
+      _renderedPos = effectiveTarget;
       _renderedVel = 0.0;
       _renderedPosY = 0.0;
       _renderedVelY = 0.0;
-      pillAnim.value = target;
+      pillAnim.value = effectiveTarget;
       offsetYAnim.value = 0.0;
       _stopPhysicsTicker();
       return;
@@ -1472,7 +1485,7 @@ class _LiquidInteractivePhysics {
     _longPressActive = false;
     _horizontalDragActive = false;
     _edgePressure = 0.0;
-    _activePointerIds.clear();
+    _primaryPointerId = null;
 
     if (isInteracting) {
       _endInteractionAndSnap(
@@ -1539,11 +1552,12 @@ class _LiquidInteractivePhysics {
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (event) {
-        _activePointerIds.add(event.pointer);
+        _primaryPointerId = event.pointer;
         _pointerSessionEpoch++;
         _downGlobalPos = event.position;
       },
       onPointerMove: (event) {
+        if (event.pointer != _primaryPointerId) return;
         if (!isInteracting || _longPressActive || _horizontalDragActive) {
           return;
         }
@@ -1553,8 +1567,10 @@ class _LiquidInteractivePhysics {
         _updateInteractionAt(event.localPosition.dx, rawDy: rawDy);
       },
       onPointerUp: (event) {
-        _activePointerIds.remove(event.pointer);
-        if (_activePointerIds.isNotEmpty) return;
+        if (_primaryPointerId != null && event.pointer != _primaryPointerId) {
+          return;
+        }
+        _primaryPointerId = null;
         _downGlobalPos = null;
         final epoch = _pointerSessionEpoch;
         if (isInteracting && !_longPressActive && !_horizontalDragActive) {
@@ -1568,12 +1584,13 @@ class _LiquidInteractivePhysics {
         scheduleMicrotask(() {
           if (_disposed ||
               epoch != _pointerSessionEpoch ||
-              _activePointerIds.isNotEmpty) {
+              _primaryPointerId != null) {
             return;
           }
           final stillGrabbed = isInteracting ||
               _longPressActive ||
               _horizontalDragActive ||
+              _edgePressure != 0.0 ||
               (pressAnim.value > 0.0 &&
                   pressAnim.status != AnimationStatus.reverse);
           if (stillGrabbed) {
@@ -1586,8 +1603,10 @@ class _LiquidInteractivePhysics {
         });
       },
       onPointerCancel: (event) {
-        _activePointerIds.remove(event.pointer);
-        if (_activePointerIds.isNotEmpty) return;
+        if (_primaryPointerId != null && event.pointer != _primaryPointerId) {
+          return;
+        }
+        _primaryPointerId = null;
         resetPressedStateToIdle(
           currentSelectedIndex: currentSelectedIndex,
           onSelected: onSelected,
@@ -1938,6 +1957,8 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
     _physics.clampToTrackBounds = widget.clampToTrackBounds;
     _physics.softFluidPhysics = widget.softFluidPhysics;
     syncLiquidGlassMode(notify: false);
+    _physics.clampToTrackBounds = widget.clampToTrackBounds;
+    _physics.softFluidPhysics = widget.softFluidPhysics;
     _physics.attachPageController(
       controller: widget.pageController,
       itemCount: widget.itemCount,
@@ -2013,21 +2034,27 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
                   pos,
                   topOffset: topOffset + offsetY,
                 );
+                final scaleX = dropletTransform.storage[0].abs();
+                final scaleY = dropletTransform.storage[5].abs();
+                final extraHalfW = widget.clampToTrackBounds
+                    ? math.max(0.0, (scaleX - 1.0) * pillRect.width * 0.5)
+                    : 0.0;
+                final extraHalfH = widget.clampToTrackBounds
+                    ? math.max(0.0, (scaleY - 1.0) * pillRect.height * 0.5)
+                    : 0.0;
+                final maxRawLeft =
+                    math.max(0.0, constraints.maxWidth - pillRect.width);
+                final minLeft = math.min(extraHalfW, maxRawLeft * 0.5);
+                final maxLeft = math.max(minLeft, maxRawLeft - extraHalfW);
                 final double clampedLeft = widget.clampToTrackBounds
-                    ? pillRect.left
-                        .clamp(
-                          0.0,
-                          math.max(0.0, constraints.maxWidth - pillRect.width),
-                        )
-                        .toDouble()
+                    ? pillRect.left.clamp(minLeft, maxLeft).toDouble()
                     : pillRect.left;
+                final maxRawTop =
+                    math.max(0.0, widget.height - pillRect.height);
+                final minTop = math.min(extraHalfH, maxRawTop * 0.5);
+                final maxTop = math.max(minTop, maxRawTop - extraHalfH);
                 final double clampedTop = widget.clampToTrackBounds
-                    ? pillRect.top
-                        .clamp(
-                          0.0,
-                          math.max(0.0, widget.height - pillRect.height),
-                        )
-                        .toDouble()
+                    ? pillRect.top.clamp(minTop, maxTop).toDouble()
                     : pillRect.top;
 
                 final Widget pillOverlay = Positioned(
@@ -2239,6 +2266,8 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
       vsync: this,
       initialIndex: widget.selectedIndex,
       liquidGlassEnabled: initialPhysics,
+      clampToTrackBounds: true,
+      softFluidPhysics: true,
       onScheduleUpdate: () {
         if (mounted) setState(() {});
       },
@@ -2280,6 +2309,8 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
   void didUpdateWidget(covariant LiquidBubbleTabBar oldWidget) {
     super.didUpdateWidget(oldWidget);
     syncLiquidGlassMode(notify: false);
+    _physics.clampToTrackBounds = true;
+    _physics.softFluidPhysics = true;
     _physics.attachPageController(
       controller: widget.pageController,
       itemCount: widget.items.length,
@@ -2535,7 +2566,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       TintaLiquidGlassManager.glassRebindRevision.value,
                     ),
                     child: Stack(
-                      clipBehavior: Clip.none,
+                      clipBehavior: Clip.hardEdge,
                       children: [
                         lgw.GlassTabBar.inline(
                           key: const ValueKey<String>(
@@ -2552,10 +2583,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       barHeight: math.max(widget.height, 42.0),
                       barBorderRadius: 999,
                       tabPadding: const EdgeInsets.symmetric(horizontal: 3),
-                      indicatorExpansion: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 4,
-                      ),
+                      indicatorExpansion: EdgeInsets.zero,
                       magnification: RealLiquidGlassTheme.segmentedMagnification,
                       indicatorPinchStrength:
                           RealLiquidGlassTheme.indicatorPinchStrength,
@@ -2669,7 +2697,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                   ),
                 ),
                 child: Stack(
-                  clipBehavior: Clip.none,
+                  clipBehavior: Clip.hardEdge,
                   children: [
                     Positioned.fill(
                       child: Offstage(
@@ -2731,10 +2759,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       indicatorPinchStrength:
                           RealLiquidGlassTheme.indicatorPinchStrength,
                       indicatorLens: RealLiquidGlassTheme.segmentedLensOptics,
-                      indicatorExpansion: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 4,
-                      ),
+                      indicatorExpansion: EdgeInsets.zero,
                       selectedIconColor: activeTextColor,
                       unselectedIconColor: inactiveTextColor,
                       useOwnLayer: false,
@@ -2763,7 +2788,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
         return SizedBox(
           height: widget.height,
           child: Stack(
-            clipBehavior: bubblePhysics ? Clip.none : Clip.hardEdge,
+            clipBehavior: Clip.hardEdge,
             children: [
               Positioned.fill(
                 child: IgnorePointer(
@@ -2788,7 +2813,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
       }
       return Container(
         height: widget.height,
-        clipBehavior: bubblePhysics ? Clip.none : Clip.hardEdge,
+        clipBehavior: Clip.hardEdge,
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
           color: liquidGlass
@@ -2814,7 +2839,11 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                 ]
               : null,
         ),
-        child: trackChild,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          clipBehavior: Clip.hardEdge,
+          child: trackChild,
+        ),
       );
     }
 
@@ -2865,9 +2894,28 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       widget.selectedIndex,
                     );
 
+                    final scaleX = dropletTransform.storage[0].abs();
+                    final scaleY = dropletTransform.storage[5].abs();
+                    final extraHalfW =
+                        math.max(0.0, (scaleX - 1.0) * pillRect.width * 0.5);
+                    final extraHalfH =
+                        math.max(0.0, (scaleY - 1.0) * pillRect.height * 0.5);
+                    final maxRawLeft =
+                        math.max(0.0, constraints.maxWidth - pillRect.width);
+                    final minLeft = math.min(extraHalfW, maxRawLeft * 0.5);
+                    final maxLeft = math.max(minLeft, maxRawLeft - extraHalfW);
+                    final clampedLeft =
+                        pillRect.left.clamp(minLeft, maxLeft).toDouble();
+                    final maxRawTop =
+                        math.max(0.0, innerTrackHeight - pillRect.height);
+                    final minTop = math.min(extraHalfH, maxRawTop * 0.5);
+                    final maxTop = math.max(minTop, maxRawTop - extraHalfH);
+                    final clampedTop =
+                        pillRect.top.clamp(minTop, maxTop).toDouble();
+
                     final Widget pillWidget = Positioned(
-                      left: pillRect.left,
-                      top: pillRect.top,
+                      left: clampedLeft,
+                      top: clampedTop,
                       width: pillRect.width,
                       height: pillRect.height,
                       child: IgnorePointer(
@@ -3012,7 +3060,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                     );
 
                     return Stack(
-                      clipBehavior: bubblePhysics ? Clip.none : Clip.hardEdge,
+                      clipBehavior: Clip.hardEdge,
                       alignment: Alignment.centerLeft,
                       children: useRealShaderTrack
                           ? <Widget>[labelsRow, pillWidget]
@@ -3238,25 +3286,40 @@ class IosLiquidRubberBounce extends StatefulWidget {
   State<IosLiquidRubberBounce> createState() => _IosLiquidRubberBounceState();
 }
 
-class _IosLiquidRubberBounceState extends State<IosLiquidRubberBounce> {
-  static const Cubic _touchDownSpring = Cubic(0.22, 1.04, 0.36, 1.0);
-  static const Cubic _releaseSpring = Cubic(0.22, 1.06, 0.36, 1.0);
+class _IosLiquidRubberBounceState extends State<IosLiquidRubberBounce>
+    with SingleTickerProviderStateMixin {
+  static const SpringDescription _releaseSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 420.0,
+    damping: 24.0,
+  );
 
+  late final AnimationController _springCtrl = AnimationController.unbounded(
+    vsync: this,
+    value: 0.0,
+  );
+  final ValueNotifier<Offset> _dragOffsetNotifier =
+      ValueNotifier<Offset>(Offset.zero);
   Offset? _downPos;
   bool _pressed = false;
-  double _scaleX = 1.0;
-  double _scaleY = 1.0;
-  Offset _translation = Offset.zero;
+  Offset _releaseStartOffset = Offset.zero;
+  double _releaseStartScale = 1.0;
+
+  @override
+  void dispose() {
+    _springCtrl.dispose();
+    _dragOffsetNotifier.dispose();
+    super.dispose();
+  }
 
   void _onDown(PointerDownEvent e) {
     if (widget.onTap == null) return;
     _downPos = e.position;
-    setState(() {
-      _pressed = true;
-      _scaleX = 1.07;
-      _scaleY = 1.07;
-      _translation = Offset.zero;
-    });
+    _pressed = true;
+    _dragOffsetNotifier.value = Offset.zero;
+    _springCtrl.animateWith(
+      SpringSimulation(_releaseSpring, _springCtrl.value, 1.0, 0.0),
+    );
   }
 
   void _onMove(PointerMoveEvent e) {
@@ -3264,54 +3327,66 @@ class _IosLiquidRubberBounceState extends State<IosLiquidRubberBounce> {
     final d = e.position - _downPos!;
     final shiftX = 3.5 * (d.dx / (d.dx.abs() + 32.0));
     final shiftY = 3.5 * (d.dy / (d.dy.abs() + 32.0));
-    setState(() {
-      _scaleX = 1.07;
-      _scaleY = 1.07;
-      _translation = Offset(shiftX, shiftY);
-    });
+    _dragOffsetNotifier.value = Offset(shiftX, shiftY);
   }
 
   void _release({required bool emitHaptic}) {
     if (!_pressed) return;
+    _pressed = false;
     _downPos = null;
     if (emitHaptic) {
       HapticFeedback.lightImpact();
     }
-    setState(() {
-      _pressed = false;
-      _scaleX = 1.0;
-      _scaleY = 1.0;
-      _translation = Offset.zero;
-    });
+    _releaseStartOffset = _dragOffsetNotifier.value;
+    _releaseStartScale = 1.0 + 0.07 * _springCtrl.value;
+    _dragOffsetNotifier.value = Offset.zero;
+    _springCtrl.animateWith(
+      SpringSimulation(_releaseSpring, _springCtrl.value, 0.0, 0.0),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: _onDown,
-      onPointerMove: _onMove,
-      onPointerUp: (_) => _release(emitHaptic: true),
-      onPointerCancel: (_) => _release(emitHaptic: false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: TweenAnimationBuilder<Matrix4>(
-          tween: Matrix4Tween(
-            begin: Matrix4.identity(),
-            end: Matrix4.translationValues(
-              _translation.dx,
-              _translation.dy,
-              0.0,
-            )..multiply(Matrix4.diagonal3Values(_scaleX, _scaleY, 1.0)),
-          ),
-          duration: Duration(milliseconds: _pressed ? 160 : 280),
-          curve: _pressed ? _touchDownSpring : _releaseSpring,
-          child: widget.child,
-          builder: (_, transform, child) => Transform(
-            alignment: Alignment.center,
-            transform: transform,
-            child: child,
+    return RepaintBoundary(
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _onDown,
+        onPointerMove: _onMove,
+        onPointerUp: (_) => _release(emitHaptic: true),
+        onPointerCancel: (_) => _release(emitHaptic: false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedBuilder(
+            animation: Listenable.merge(<Listenable>[
+              _springCtrl,
+              _dragOffsetNotifier,
+            ]),
+            child: widget.child,
+            builder: (_, child) {
+              final s = _springCtrl.value;
+              final Offset offset;
+              final double scale;
+              if (_pressed) {
+                offset = _dragOffsetNotifier.value;
+                scale = (1.0 + 0.07 * s).clamp(0.95, 1.12);
+              } else {
+                final t = s.clamp(0.0, 1.25);
+                offset = Offset(
+                  _releaseStartOffset.dx * t,
+                  _releaseStartOffset.dy * t,
+                );
+                scale = (1.0 + (_releaseStartScale - 1.0) * s).clamp(0.95, 1.12);
+              }
+              return Transform.translate(
+                offset: offset,
+                child: Transform.scale(
+                  scale: scale,
+                  alignment: Alignment.center,
+                  child: child,
+                ),
+              );
+            },
           ),
         ),
       ),

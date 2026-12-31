@@ -515,7 +515,7 @@ Future<T?> showSoftBlurDialog<T>({
         );
         final scaleCurved = CurvedAnimation(
           parent: animation,
-          curve: Curves.easeOutCubic,
+          curve: isIOSPlatform ? const Cubic(0.22, 1.05, 0.36, 1.0) : Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
         );
         final bottomInset = MediaQuery.viewInsetsOf(dialogContext).bottom;
@@ -530,10 +530,13 @@ Future<T?> showSoftBlurDialog<T>({
           curve: Curves.easeOutCubic,
           padding: EdgeInsets.only(bottom: bottomInset),
           child: ScaleTransition(
-            scale: Tween<double>(begin: 0.94, end: 1.0).animate(scaleCurved),
+            scale: Tween<double>(
+              begin: isIOSPlatform ? 0.90 : 0.94,
+              end: 1.0,
+            ).animate(scaleCurved),
             child: SlideTransition(
               position: Tween<Offset>(
-                begin: const Offset(0, 0.03),
+                begin: Offset(0, isIOSPlatform ? 0.08 : 0.03),
                 end: Offset.zero,
               ).animate(fadeCurved),
               child: Dialog(

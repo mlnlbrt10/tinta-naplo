@@ -7,9 +7,12 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
+import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
+import '../widgets/native_ios_glass.dart';
 import '../widgets/privacy_legal_modal.dart';
+import '../widgets/tinta_liquid_glass.dart';
 
 /// Minimalist OLED + Liquid Glass welcome & login screen for Tinta Napló.
 class LoginScreen extends StatefulWidget {
@@ -455,6 +458,23 @@ class _LoginScreenState extends State<LoginScreen>
     required Color cardStroke,
     required bool uwuOn,
   }) {
+    if (isIOSPlatform && NativeIosLiquidGlassSurface.shouldUseNativeView) {
+      return NativeIosGlassButton(
+        key: const ValueKey<String>('login-demo-mode-button'),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          widget.onEnterDemoMode?.call();
+        },
+        title: uwuLabel('Demó mód', enabled: uwuOn),
+        icon: Icons.play_circle_outline_rounded,
+        sfSymbol: 'play.circle',
+        shape: NativeIosGlassButtonShape.capsule,
+        height: 50,
+        fontSize: 14.5,
+        iconSize: 19,
+        foregroundColor: Colors.white.withValues(alpha: 0.92),
+      );
+    }
     return TactileBounce(
       pressedScale: 0.975,
       onTap: () {

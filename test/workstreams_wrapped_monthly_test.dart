@@ -398,8 +398,8 @@ void main() {
     expect(bugFinder, findsOneWidget);
     expect(find.text('Félévi Wrapped'), findsOneWidget);
     expect(
-      tester.getRect(seasonalFinder).left,
-      greaterThanOrEqualTo(tester.getRect(bugFinder).right - 1.0),
+      tester.getRect(seasonalFinder).top,
+      greaterThanOrEqualTo(tester.getRect(bugFinder).bottom - 1.0),
     );
 
     await tester.tap(playFinder);

@@ -102,7 +102,26 @@ private final class InteractiveControlHostingContainerView: UIView {
         subview.bounds = bounds
         subview.center = CGPoint(x: bounds.midX, y: bounds.midY)
       }
+      subview.backgroundColor = .clear
+      subview.isOpaque = false
+      subview.layer.backgroundColor = UIColor.clear.cgColor
+      subview.layer.shadowOpacity = 0
+      subview.clipsToBounds = false
     }
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      backgroundColor = .clear
+      isOpaque = false
+      clipsToBounds = false
+      layer.backgroundColor = UIColor.clear.cgColor
+      layer.shadowOpacity = 0
+      layer.cornerRadius = 0
+      for subview in subviews {
+        subview.layer.cornerRadius = 0
+      }
+      return
+    }
+    #endif
     applyTransparentShapeMask()
   }
 }
@@ -193,25 +212,22 @@ private struct NativeIosGlassButtonSwiftUIView: View {
       buttonLabel
         .background(tintedShapeBackground)
     }
-    .buttonStyle(NativeIosLiquidGlassButtonStyle())
+    .buttonStyle(.plain)
 
     switch model.shapeKind {
     case "circle":
       baseButton
         .contentShape(Circle())
         .glassEffect(.regular.interactive(), in: .circle)
-        .clipShape(Circle())
     case "roundedRect":
       let rectShape = RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous)
       baseButton
         .contentShape(rectShape)
         .glassEffect(.regular.interactive(), in: rectShape)
-        .clipShape(rectShape)
     default:
       baseButton
         .contentShape(Capsule())
         .glassEffect(.regular.interactive(), in: .capsule)
-        .clipShape(Capsule())
     }
   }
 
@@ -703,7 +719,9 @@ private final class NativeGlassCapsuleControl: UIControl, UIGestureRecognizerDel
 
 final class NativeIosGlassButtonPlatformView: NSObject, FlutterPlatformView {
   private let containerView: InteractiveControlHostingContainerView
-  private let pillControl: NativeGlassCapsuleControl
+  private let model: NativeIosGlassButtonModel
+  private let hostingController: UIHostingController<NativeIosGlassButtonSwiftUIView>?
+  private let pillControl: NativeGlassCapsuleControl?
   private let channel: FlutterMethodChannel
 
   init(
@@ -716,9 +734,32 @@ final class NativeIosGlassButtonPlatformView: NSObject, FlutterPlatformView {
       name: "tinta/native_ios_glass_button_\(viewId)",
       binaryMessenger: messenger
     )
+    let model = NativeIosGlassButtonModel()
     self.channel = channel
+    self.model = model
     self.containerView = InteractiveControlHostingContainerView(frame: frame)
+
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      let controller = UIHostingController(
+        rootView: NativeIosGlassButtonSwiftUIView(
+          model: model,
+          onTap: {
+            channel.invokeMethod("onTap", arguments: nil)
+          }
+        )
+      )
+      self.hostingController = controller
+      self.pillControl = nil
+    } else {
+      self.hostingController = nil
+      self.pillControl = NativeGlassCapsuleControl(frame: frame)
+    }
+    #else
+    self.hostingController = nil
     self.pillControl = NativeGlassCapsuleControl(frame: frame)
+    #endif
+
     super.init()
 
     containerView.backgroundColor = .clear
@@ -727,17 +768,30 @@ final class NativeIosGlassButtonPlatformView: NSObject, FlutterPlatformView {
     containerView.layer.backgroundColor = UIColor.clear.cgColor
     containerView.layer.shadowOpacity = 0
 
-    pillControl.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    pillControl.frame = containerView.bounds
-    pillControl.onTapAction = { [weak self] in
-      self?.channel.invokeMethod("onTap", arguments: nil)
+    if let controller = hostingController {
+      configureTransparentHostingController(controller)
+      controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      controller.view.frame = containerView.bounds
+      containerView.addSubview(controller.view)
+      containerView.onWindowAttach = { [weak self] in
+        guard let self = self else { return }
+        self.model.glassRefreshID = UUID()
+        self.containerView.setNeedsLayout()
+        self.hostingController?.view.setNeedsLayout()
+        self.hostingController?.view.layoutIfNeeded()
+      }
+    } else if let control = pillControl {
+      control.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      control.frame = containerView.bounds
+      control.onTapAction = { [weak self] in
+        self?.channel.invokeMethod("onTap", arguments: nil)
+      }
+      containerView.addSubview(control)
+      containerView.onWindowAttach = { [weak self] in
+        self?.pillControl?.refreshAppearance(forceRebind: true)
+      }
     }
 
-    containerView.addSubview(pillControl)
-    containerView.onWindowAttach = { [weak self] in
-      guard let self = self else { return }
-      self.pillControl.refreshAppearance(forceRebind: true)
-    }
     applyParams(args as? [String: Any])
 
     channel.setMethodCallHandler { [weak self] call, result in
@@ -755,40 +809,72 @@ final class NativeIosGlassButtonPlatformView: NSObject, FlutterPlatformView {
   }
 
   private func applyParams(_ params: [String: Any]?) {
-    if let title = params?["title"] as? String {
-      pillControl.titleText = title
+    let apply = { [weak self] in
+      guard let self = self else { return }
+      if let title = params?["title"] as? String {
+        self.model.title = title
+        self.pillControl?.titleText = title
+      }
+      if params?.keys.contains("sfSymbol") == true {
+        let sym = params?["sfSymbol"] as? String
+        self.model.sfSymbol = sym
+        self.pillControl?.sfSymbol = sym
+      }
+      if let shape = params?["shape"] as? String {
+        self.model.shapeKind = shape
+        self.containerView.clipShapeKind = shape
+        self.pillControl?.shapeKind = shape
+      }
+      if let radius = params?["cornerRadius"] as? NSNumber {
+        let r = CGFloat(max(0.0, radius.doubleValue))
+        self.model.cornerRadius = r
+        self.containerView.targetCornerRadius = r
+        self.pillControl?.targetCornerRadius = r
+      }
+      if let tint = params?["tintColor"] as? NSNumber {
+        let argb = tint.intValue
+        self.model.tintColor = Color(tintaArgb: argb)
+        self.pillControl?.tintUIColor = UIColor(tintaArgb: argb)
+      } else if params?.keys.contains("tintColor") == true {
+        self.model.tintColor = nil
+        self.pillControl?.tintUIColor = nil
+      }
+      if let fg = params?["foregroundColor"] as? NSNumber {
+        let argb = fg.intValue
+        self.model.foregroundColor = Color(tintaArgb: argb)
+        self.pillControl?.foregroundUIColor = UIColor(tintaArgb: argb)
+      }
+      if let dark = params?["isDark"] as? Bool {
+        self.model.isDark = dark
+        self.pillControl?.isDark = dark
+      }
+      if let badge = params?["badgeCount"] as? NSNumber {
+        let count = max(0, badge.intValue)
+        self.model.badgeCount = count
+        self.pillControl?.badgeCount = count
+      }
+      if let fontSize = params?["fontSize"] as? NSNumber {
+        let fs = CGFloat(max(9.0, fontSize.doubleValue))
+        self.model.fontSize = fs
+        self.pillControl?.fontSize = fs
+      }
+      if let iconSize = params?["iconSize"] as? NSNumber {
+        let isz = CGFloat(max(10.0, iconSize.doubleValue))
+        self.model.iconSize = isz
+        self.pillControl?.iconSize = isz
+      }
+      let style: UIUserInterfaceStyle = self.model.isDark ? .dark : .light
+      self.containerView.overrideUserInterfaceStyle = style
+      self.hostingController?.view.overrideUserInterfaceStyle = style
+      self.pillControl?.refreshAppearance(forceRebind: false)
+      self.containerView.setNeedsLayout()
+      self.hostingController?.view.setNeedsLayout()
     }
-    if params?.keys.contains("sfSymbol") == true {
-      pillControl.sfSymbol = params?["sfSymbol"] as? String
+    if Thread.isMainThread {
+      apply()
+    } else {
+      DispatchQueue.main.async(execute: apply)
     }
-    if let shape = params?["shape"] as? String {
-      pillControl.shapeKind = shape
-    }
-    if let radius = params?["cornerRadius"] as? NSNumber {
-      pillControl.targetCornerRadius = CGFloat(max(0.0, radius.doubleValue))
-    }
-    if let tint = params?["tintColor"] as? NSNumber {
-      pillControl.tintUIColor = UIColor(tintaArgb: tint.intValue)
-    } else if params?.keys.contains("tintColor") == true {
-      pillControl.tintUIColor = nil
-    }
-    if let fg = params?["foregroundColor"] as? NSNumber {
-      pillControl.foregroundUIColor = UIColor(tintaArgb: fg.intValue)
-    }
-    if let dark = params?["isDark"] as? Bool {
-      pillControl.isDark = dark
-    }
-    if let badge = params?["badgeCount"] as? NSNumber {
-      pillControl.badgeCount = max(0, badge.intValue)
-    }
-    if let fontSize = params?["fontSize"] as? NSNumber {
-      pillControl.fontSize = CGFloat(max(9.0, fontSize.doubleValue))
-    }
-    if let iconSize = params?["iconSize"] as? NSNumber {
-      pillControl.iconSize = CGFloat(max(10.0, iconSize.doubleValue))
-    }
-    containerView.overrideUserInterfaceStyle = pillControl.isDark ? .dark : .light
-    pillControl.refreshAppearance(forceRebind: false)
   }
 
   deinit {

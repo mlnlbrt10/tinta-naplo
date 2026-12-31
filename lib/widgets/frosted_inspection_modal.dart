@@ -200,10 +200,13 @@ Widget buildUnifiedBadge(
 }
 
 /// Icon/badge-only boomerang Hero wrapper:
-/// - Smoothly arcs only the leading icon/badge via [MaterialRectCenterArcTween].
-/// - Renders a subtle low-opacity ghost in [placeholderBuilder] so lists
-///   never show an empty gap during flight.
-/// - Wraps the flying shuttle in [Material] transparency to prevent text/border flicker.
+/// - Smoothly arcs only the leading icon/badge via [MaterialRectCenterArcTween]
+///   on both iOS and Android at high FPS using a single GPU-friendly shuttle
+///   (zero dual-`Opacity` `saveLayer` overhead).
+/// - Leaves an invisible layout spacer in [placeholderBuilder] when the badge
+///   is in flight or not present so zero ghost icons ever remain visible.
+/// - Wraps the flying shuttle in [Material] transparency and [RepaintBoundary]
+///   to prevent text/border flicker and isolate compositing.
 class BoomerangBadgeHero extends StatelessWidget {
   final String? tag;
   final Widget child;
@@ -213,13 +216,13 @@ class BoomerangBadgeHero extends StatelessWidget {
     super.key,
     required this.tag,
     required this.child,
-    this.ghostOpacity = 0.25,
+    this.ghostOpacity = 0.0,
   });
 
   @override
   Widget build(BuildContext context) {
     final trimmed = tag?.trim();
-    if (isIOSPlatform || trimmed == null || trimmed.isEmpty) return child;
+    if (trimmed == null || trimmed.isEmpty) return child;
     return Hero(
       tag: trimmed,
       createRectTween: (begin, end) =>
@@ -227,10 +230,12 @@ class BoomerangBadgeHero extends StatelessWidget {
       placeholderBuilder: (context, heroSize, placeholderChild) => SizedBox(
         width: heroSize.width,
         height: heroSize.height,
-        child: Opacity(
-          opacity: ghostOpacity,
-          child: placeholderChild,
-        ),
+        child: ghostOpacity > 0.001
+            ? Opacity(
+                opacity: ghostOpacity.clamp(0.0, 1.0),
+                child: placeholderChild,
+              )
+            : null,
       ),
       flightShuttleBuilder: (
         flightContext,
@@ -241,52 +246,29 @@ class BoomerangBadgeHero extends StatelessWidget {
       ) {
         final toHero = toHeroContext.widget as Hero;
         final fromHero = fromHeroContext.widget as Hero;
-        if (!isIOSPlatform) {
-          final curved = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-            reverseCurve: Curves.easeOutCubic,
-          );
-          return AnimatedBuilder(
-            animation: curved,
-            builder: (_, __) {
-              final t = curved.value.clamp(0.0, 1.0);
-              return Material(
-                type: MaterialType.transparency,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    if (t < 0.999)
-                      Opacity(
-                        opacity: (1.0 - t).clamp(0.0, 1.0),
-                        child: FittedBox(
-                          fit: BoxFit.contain,
-                          child: fromHero.child,
-                        ),
-                      ),
-                    if (t > 0.001)
-                      Opacity(
-                        opacity: t,
-                        child: FittedBox(
-                          fit: BoxFit.contain,
-                          child: toHero.child,
-                        ),
-                      ),
-                  ],
-                ),
-              );
-            },
-          );
-        }
-        final shuttleChild = flightDirection == HeroFlightDirection.push
+        final activeChild = flightDirection == HeroFlightDirection.push
             ? toHero.child
             : fromHero.child;
-        return Material(
-          type: MaterialType.transparency,
-          child: FittedBox(
-            fit: BoxFit.contain,
-            child: shuttleChild,
+        return AnimatedBuilder(
+          animation: animation,
+          child: RepaintBoundary(
+            child: Material(
+              type: MaterialType.transparency,
+              child: FittedBox(
+                fit: BoxFit.contain,
+                child: activeChild,
+              ),
+            ),
           ),
+          builder: (_, shuttleChild) {
+            final t = animation.value.clamp(0.0, 1.0);
+            final arcPop = 1.0 + 0.08 * math.sin(t * math.pi);
+            return Transform.scale(
+              scale: arcPop,
+              alignment: Alignment.center,
+              child: shuttleChild,
+            );
+          },
         );
       },
       child: child,
@@ -967,40 +949,228 @@ class _FloatingSheetDragDismissWrapperState
   }
 }
 
-class _IosPageRouteLifecycleHost extends StatefulWidget {
-  final Widget child;
-  const _IosPageRouteLifecycleHost({required this.child});
+/// Normalized critically-tuned spring curve backed by [SpringSimulation]
+/// (`mass: 1.0, stiffness: 360.0, damping: 26.0`, ~5% subtle overshoot) for
+/// crisp floating iOS popup entrances.
+class _IosSheetSpringCurve extends Curve {
+  const _IosSheetSpringCurve();
+
+  static final SpringSimulation _sim = SpringSimulation(
+    const SpringDescription(mass: 1.0, stiffness: 360.0, damping: 26.0),
+    0.0,
+    1.0,
+    0.0,
+  );
 
   @override
-  State<_IosPageRouteLifecycleHost> createState() =>
-      _IosPageRouteLifecycleHostState();
+  double transformInternal(double t) {
+    if (t <= 0.0) return 0.0;
+    if (t >= 1.0) return 1.0;
+    return _sim.x(t * 0.42);
+  }
 }
 
-class _IosPageRouteLifecycleHostState
-    extends State<_IosPageRouteLifecycleHost> {
+const _IosSheetSpringCurve _kIosSheetSpringCurve = _IosSheetSpringCurve();
+
+class _IosFloatingSheetRoute<T> extends PageRoute<T> {
+  final WidgetBuilder builder;
+  final Color _barrierColor;
+  final bool _barrierDismissible;
+  final String? _barrierLabel;
+  final bool _useSafeArea;
+  final bool enableDrag;
+  double _dismissVelocityPxPerSec = 0.0;
+  bool _modalOverlayPushed = false;
+  bool _modalTransitionActive = false;
+  Animation<double>? _trackedAnimation;
+
+  _IosFloatingSheetRoute({
+    required this.builder,
+    required Color barrierColor,
+    bool barrierDismissible = true,
+    String? barrierLabel,
+    bool useSafeArea = true,
+    this.enableDrag = true,
+    super.settings,
+  })  : _barrierColor = barrierColor,
+        _barrierDismissible = barrierDismissible,
+        _barrierLabel = barrierLabel,
+        _useSafeArea = useSafeArea;
+
   @override
-  void initState() {
-    super.initState();
-    TintaLiquidGlassManager.pushModalOverlay();
+  bool get opaque => false;
+
+  @override
+  bool get barrierDismissible => _barrierDismissible;
+
+  @override
+  Color? get barrierColor => _barrierColor;
+
+  @override
+  String? get barrierLabel => _barrierLabel;
+
+  @override
+  bool get maintainState => true;
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 360);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 260);
+
+  void _setTransitionActive(bool active) {
+    if (_modalTransitionActive == active) return;
+    _modalTransitionActive = active;
+    if (active) {
+      TintaLiquidGlassManager.beginModalTransition();
+    } else {
+      TintaLiquidGlassManager.endModalTransition();
+    }
+  }
+
+  void _onAnimationStatusChanged(AnimationStatus status) {
+    _setTransitionActive(
+      status == AnimationStatus.forward || status == AnimationStatus.reverse,
+    );
+  }
+
+  void _attachAnimationListener(Animation<double> animation) {
+    if (identical(_trackedAnimation, animation)) return;
+    _trackedAnimation?.removeStatusListener(_onAnimationStatusChanged);
+    _trackedAnimation = animation;
+    animation.addStatusListener(_onAnimationStatusChanged);
+    _onAnimationStatusChanged(animation.status);
+  }
+
+  @override
+  void install() {
+    super.install();
+    if (!_modalOverlayPushed) {
+      _modalOverlayPushed = true;
+      TintaLiquidGlassManager.pushModalOverlay();
+    }
   }
 
   @override
   void dispose() {
-    TintaLiquidGlassManager.popModalOverlay();
+    _trackedAnimation?.removeStatusListener(_onAnimationStatusChanged);
+    _trackedAnimation = null;
+    _setTransitionActive(false);
+    if (_modalOverlayPushed) {
+      _modalOverlayPushed = false;
+      TintaLiquidGlassManager.popModalOverlay();
+    }
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final Widget constrained = Align(
+      alignment: Alignment.bottomCenter,
+      heightFactor: 1.0,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560.0),
+        child: builder(context),
+      ),
+    );
+    final Widget dragWrapped = enableDrag
+        ? _FloatingSheetDragDismissWrapper(
+            onDismiss: (velocityY) async {
+              _dismissVelocityPxPerSec = velocityY;
+              final nav = Navigator.of(context, rootNavigator: true);
+              if (nav.canPop()) {
+                final popped = await nav.maybePop();
+                if (!popped) {
+                  _dismissVelocityPxPerSec = 0.0;
+                }
+                return popped;
+              }
+              _dismissVelocityPxPerSec = 0.0;
+              return false;
+            },
+            child: constrained,
+          )
+        : constrained;
+    Widget page = Material(
+      type: MaterialType.transparency,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: dragWrapped,
+      ),
+    );
+    if (_useSafeArea) {
+      page = SafeArea(
+        left: true,
+        top: true,
+        right: true,
+        bottom: false,
+        child: MediaQuery.removePadding(
+          context: context,
+          removeTop: true,
+          child: page,
+        ),
+      );
+    }
+    return page;
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    _attachAnimationListener(animation);
+    final isolatedChild = RepaintBoundary(child: child);
+    return AnimatedBuilder(
+      animation: animation,
+      child: isolatedChild,
+      builder: (context, animChild) {
+        final raw = animation.value.clamp(0.0, 1.0);
+        if (raw >= 0.9999 && animation.status == AnimationStatus.completed) {
+          return animChild!;
+        }
+        final isReverse = animation.status == AnimationStatus.reverse;
+        final double dyPx;
+        final double scale;
+        if (isReverse) {
+          final revT = Curves.easeInCubic.transform(1.0 - raw);
+          final isVelocityFling = _dismissVelocityPxPerSec > 450.0;
+          dyPx = revT * (isVelocityFling ? 460.0 : 120.0);
+          scale = 1.0 - 0.07 * revT;
+        } else {
+          final springT = _kIosSheetSpringCurve.transform(raw);
+          dyPx = (1.0 - springT) * 52.0;
+          scale = 0.94 + 0.06 * springT;
+        }
+        // Avoid wrapping the floating sheet in FadeTransition / saveLayer on
+        // iOS so Impeller composites cleanly with zero opaque grey glitches.
+        return Transform.translate(
+          offset: Offset(0.0, dyPx),
+          child: Transform.scale(
+            scale: scale,
+            alignment: Alignment.bottomCenter,
+            child: animChild,
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// Pushes a floating glass sheet:
 /// - On Android (`!isIOSPlatform`), uses [FloatingGlassSheetRoute] with custom
 ///   drag-to-dismiss and synchronized 280ms/240ms Hero badge transitions.
-/// - On iOS (`isIOSPlatform`), routes through a transparent [PageRouteBuilder]
-///   (`opaque: false`, `300ms`/`240ms`, `useRootNavigator: true`) so Flutter's
-///   [HeroController] executes true curved [MaterialRectCenterArcTween]
-///   boomerang flights on iOS as well.
+/// - On iOS (`isIOSPlatform`), routes through [_IosFloatingSheetRoute]
+///   (`opaque: false`, spring 360ms / exit 260ms, `useRootNavigator: true`) so
+///   sheets float with crisp spring physics while Flutter's [HeroController]
+///   executes smooth curved boomerang flights and underlying `UiKitView`s are
+///   paused to prevent Impeller compositing artifacts.
 Future<T?> showFloatingGlassSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -1019,78 +1189,13 @@ Future<T?> showFloatingGlassSheet<T>({
 
   if (isIOSPlatform) {
     return Navigator.of(context, rootNavigator: true).push<T>(
-      PageRouteBuilder<T>(
-        opaque: false,
+      _IosFloatingSheetRoute<T>(
+        builder: builder,
         barrierDismissible: barrierDismissible,
         barrierColor: resolvedBarrierColor,
         barrierLabel: resolvedBarrierLabel,
-        transitionDuration: const Duration(milliseconds: 220),
-        reverseTransitionDuration: const Duration(milliseconds: 220),
-        pageBuilder: (sheetCtx, animation, secondaryAnimation) {
-          final Widget constrained = Align(
-            alignment: Alignment.bottomCenter,
-            heightFactor: 1.0,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560.0),
-              child: builder(sheetCtx),
-            ),
-          );
-          final Widget dragWrapped = enableDrag
-              ? _FloatingSheetDragDismissWrapper(
-                  onDismiss: (_) async {
-                    final nav = Navigator.of(
-                      sheetCtx,
-                      rootNavigator: true,
-                    );
-                    if (nav.canPop()) {
-                      return nav.maybePop();
-                    }
-                    return false;
-                  },
-                  child: constrained,
-                )
-              : constrained;
-          Widget page = _IosPageRouteLifecycleHost(
-            child: Material(
-              type: MaterialType.transparency,
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: dragWrapped,
-              ),
-            ),
-          );
-          if (useSafeArea) {
-            page = SafeArea(
-              left: true,
-              top: true,
-              right: true,
-              bottom: false,
-              child: MediaQuery.removePadding(
-                context: sheetCtx,
-                removeTop: true,
-                child: page,
-              ),
-            );
-          }
-          return page;
-        },
-        transitionsBuilder: (_, animation, __, child) {
-          final curved = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-            reverseCurve: Curves.easeInCubic,
-          );
-          return FadeTransition(
-            opacity: curved,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0.0, 0.04),
-                end: Offset.zero,
-              ).animate(curved),
-              child: child,
-            ),
-          );
-        },
+        useSafeArea: useSafeArea,
+        enableDrag: enableDrag,
       ),
     );
   }
@@ -1115,10 +1220,10 @@ Future<T?> showFloatingGlassSheet<T>({
   );
 }
 
-/// Smooth, overshoot-free Hero flight shuttle with unified `Curves.easeOutCubic`
-/// damped scale (`0.94 -> 1.0`) and cross-fade inside `Material(transparency)`
-/// so grade and lesson period badges never snap or jump in font size when
-/// opening or closing inspection popups.
+/// Smooth high-FPS Hero flight shuttle with unified [kSubtleBoomerangCurve]
+/// arc-pop scale (`0.94 -> 1.04 -> 1.0`) inside `Material(transparency)` and
+/// [RepaintBoundary] so grade and lesson period badges never snap, flicker, or
+/// leave ghost copies when opening or closing inspection popups.
 Widget buildBoomerangBadgeHeroShuttle(
   BuildContext flightContext,
   Animation<double> flightAnimation,
@@ -1128,27 +1233,29 @@ Widget buildBoomerangBadgeHeroShuttle(
 ) {
   final fromHero = fromHeroContext.widget as Hero;
   final toHero = toHeroContext.widget as Hero;
-  final curved = CurvedAnimation(
-    parent: flightAnimation,
-    curve: kSubtleBoomerangCurve,
-    reverseCurve: Curves.easeInOutCubic,
-  );
+  final activeChild = flightDirection == HeroFlightDirection.push
+      ? toHero.child
+      : fromHero.child;
   return AnimatedBuilder(
-    animation: curved,
-    builder: (context, _) {
-      final t = curved.value.clamp(0.0, 1.0);
-      final progress =
-          flightDirection == HeroFlightDirection.push ? t : (1.0 - t);
-      final dampedScale = lerpDouble(0.94, 1.0, progress) ?? 1.0;
-      return Material(
+    animation: flightAnimation,
+    child: RepaintBoundary(
+      child: Material(
         type: MaterialType.transparency,
-        child: Transform.scale(
-          scale: dampedScale,
-          child: FittedBox(
-            fit: BoxFit.contain,
-            child: progress >= 0.5 ? toHero.child : fromHero.child,
-          ),
+        child: FittedBox(
+          fit: BoxFit.contain,
+          child: activeChild,
         ),
+      ),
+    ),
+    builder: (context, shuttleChild) {
+      final raw = flightAnimation.value.clamp(0.0, 1.0);
+      final progress = kSubtleBoomerangCurve.transform(raw);
+      final arcPop =
+          (lerpDouble(0.94, 1.0, progress) ?? 1.0) + 0.05 * math.sin(raw * math.pi);
+      return Transform.scale(
+        scale: arcPop,
+        alignment: Alignment.center,
+        child: shuttleChild,
       );
     },
   );
@@ -1196,33 +1303,18 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     final safeBottom = math.max(media.padding.bottom, media.viewPadding.bottom);
     final safeTop = math.max(media.padding.top, media.viewPadding.top);
     final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
-    final baseBottomMargin = isIOSPlatform
-        ? 0.0
-        : (includeSafeAreaBottom ? (safeBottom + 10.0) : 10.0);
-    final bottomMargin = isIOSPlatform
-        ? viewInsetsBottom
-        : math.max(
-            baseBottomMargin,
-            viewInsetsBottom + 12.0,
-          );
+    final baseBottomMargin = includeSafeAreaBottom ? (safeBottom + 10.0) : 10.0;
+    final bottomMargin = math.max(
+      baseBottomMargin,
+      viewInsetsBottom + 12.0,
+    );
     final availableMaxHeight = math.max(
       180.0,
-      media.size.height - viewInsetsBottom - safeTop - (isIOSPlatform ? 16.0 : 24.0),
+      media.size.height - safeTop - bottomMargin - 12.0,
     );
     final double cardRadiusValue = math.max(topRadius, 28.0);
-    final radius = isIOSPlatform
-        ? BorderRadius.vertical(top: Radius.circular(cardRadiusValue))
-        : BorderRadius.circular(cardRadiusValue);
-    final resolvedPadding = padding ?? EdgeInsets.zero;
-    final baseInner = resolvedPadding.resolve(Directionality.of(context));
-    final effectiveInnerPadding = isIOSPlatform
-        ? baseInner.copyWith(
-            bottom: baseInner.bottom +
-                ((includeSafeAreaBottom && viewInsetsBottom == 0.0)
-                    ? safeBottom
-                    : 0.0),
-          )
-        : resolvedPadding;
+    final radius = BorderRadius.circular(cardRadiusValue);
+    final effectiveInnerPadding = padding ?? EdgeInsets.zero;
 
     final rawInner = RepaintBoundary(
       child: Column(
@@ -1291,22 +1383,39 @@ class FrostedBottomSheetSurface extends StatelessWidget {
       final iosFill = isDark
           ? const Color(0xF5141816)
           : const Color(0xFAFFFFFF);
-      final iosBorder = isDark ? darkFloatingBorder : lightFloatingBorder;
-      card = Material(
-        color: iosFill,
-        borderRadius: radius,
-        clipBehavior: Clip.antiAlias,
-        child: Container(
-          padding: effectiveInnerPadding,
+      final iosBorder = isDark
+          ? Colors.white.withValues(alpha: 0.14)
+          : lightFloatingBorder;
+      card = RepaintBoundary(
+        child: DecoratedBox(
           decoration: BoxDecoration(
+            borderRadius: radius,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.52 : 0.18),
+                blurRadius: 28,
+                offset: const Offset(0, 10),
+                blurStyle: BlurStyle.outer,
+              ),
+            ],
+          ),
+          child: Material(
             color: iosFill,
             borderRadius: radius,
-            border: Border.all(
-              color: iosBorder,
-              width: 1.0,
+            clipBehavior: Clip.antiAlias,
+            child: Container(
+              padding: effectiveInnerPadding,
+              decoration: BoxDecoration(
+                color: iosFill,
+                borderRadius: radius,
+                border: Border.all(
+                  color: iosBorder,
+                  width: 1.0,
+                ),
+              ),
+              child: inner,
             ),
           ),
-          child: inner,
         ),
       );
     } else if (NativeIosLiquidGlassSurface.shouldUseNativeView) {
@@ -1378,9 +1487,9 @@ class FrostedBottomSheetSurface extends StatelessWidget {
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         padding: EdgeInsets.fromLTRB(
-          isIOSPlatform ? 0.0 : 12.0,
+          12.0,
           0.0,
-          isIOSPlatform ? 0.0 : 12.0,
+          12.0,
           bottomMargin,
         ),
         child: ConstrainedBox(
@@ -1450,8 +1559,8 @@ class PopupTopCloseButton extends StatelessWidget {
   const PopupTopCloseButton({
     super.key,
     required this.onTap,
-    this.size = 32,
-    this.iconSize = 18,
+    this.size = 36,
+    this.iconSize = 19,
   });
 
   @override
@@ -2179,7 +2288,7 @@ Future<void> showTestInspectionModal(
   final subtitle = [
     if (subjectDisplay.trim().isNotEmpty && subjectDisplay != title)
       subjectDisplay.trim(),
-    if (lessonNum > 0) '$lessonNum. óra',
+    if (lessonNum > 0) '$lessonNum.\u00A0óra',
   ].join(' • ');
 
   return showFrostedModal(

@@ -123,15 +123,16 @@ void main() {
       );
       expect(
         File('ios/Runner/NativeIosGlassSegmentedBar.swift').readAsStringSync(),
-        allOf(
+        allOf(<Matcher>[
           contains('GlassEffectContainer'),
+          contains('.glassEffect(.regular.interactive(), in: .capsule)'),
           contains('@Namespace'),
           contains('.glassEffectID('),
           contains('glassRefreshID'),
           contains('.zIndex(0)'),
           contains('.zIndex(2)'),
           contains('.foregroundStyle('),
-        ),
+        ]),
       );
       expect(
         File('ios/Runner/NativeIosGlassControls.swift').readAsStringSync(),
@@ -139,6 +140,8 @@ void main() {
           contains('Toggle('),
           contains('Slider('),
           contains('GlassEffectContainer'),
+          contains('.glassEffect(.regular.interactive(), in: .capsule)'),
+          contains('NativeIosGlassButtonSwiftUIView'),
           contains('glassRefreshID'),
         ),
       );
@@ -805,7 +808,7 @@ void main() {
     );
 
     testWidgets(
-      'iOS FrostedBottomSheetSurface anchors flush to bottom of screen with internal safe area padding',
+      'iOS FrostedBottomSheetSurface floats detached with side/bottom margins, rounded corners, and zero FadeTransition saveLayer',
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
       (tester) async {
         tester.view.physicalSize = const Size(375, 812);
@@ -833,12 +836,12 @@ void main() {
                         context: context,
                         prefs: prefs,
                         builder: (_) => const FrostedBottomSheetSurface(
-                          key: ValueKey<String>('ios-flush-sheet'),
+                          key: ValueKey<String>('ios-floating-sheet'),
                           prefs: prefs,
                           padding: EdgeInsets.fromLTRB(16, 8, 16, 12),
                           child: SizedBox(
                             height: 120,
-                            child: Text('Flush Content'),
+                            child: Text('Floating Content'),
                           ),
                         ),
                       );
@@ -854,20 +857,89 @@ void main() {
         await tester.tap(find.text('Open Sheet'));
         await tester.pumpAndSettle();
 
+        final sheetFinder = find.byKey(const ValueKey<String>('ios-floating-sheet'));
         final cardRect = tester.getRect(
           find
               .descendant(
-                of: find.byKey(const ValueKey<String>('ios-flush-sheet')),
+                of: sheetFinder,
                 matching: find.byType(Material),
               )
               .first,
         );
-        expect(cardRect.bottom, closeTo(812.0, 0.5));
-        expect(cardRect.left, closeTo(0.0, 0.5));
-        expect(cardRect.right, closeTo(375.0, 0.5));
+        expect(cardRect.bottom, closeTo(812.0 - 44.0, 0.5));
+        expect(cardRect.left, closeTo(12.0, 0.5));
+        expect(cardRect.right, closeTo(363.0, 0.5));
 
-        final innerTextRect = tester.getRect(find.text('Flush Content'));
-        expect(812.0 - innerTextRect.bottom, greaterThanOrEqualTo(34.0));
+        final innerTextRect = tester.getRect(find.text('Floating Content'));
+        expect(812.0 - innerTextRect.bottom, greaterThanOrEqualTo(44.0));
+      },
+    );
+
+    testWidgets(
+      'BoomerangBadgeHero runs on iOS with zero ghost placeholder and NativeIosPlatformViewGuard suppresses underlying UiKitView during modal',
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      (tester) async {
+        NativeIosLiquidGlassSurface.useNativeIosPlatformViewOverride = true;
+        addTearDown(() {
+          NativeIosLiquidGlassSurface.useNativeIosPlatformViewOverride = null;
+        });
+
+        await tester.pumpWidget(
+          _wrapIos(
+            prefs: const UserProfilePrefs(liquidGlassEnabled: true),
+            child: Builder(
+              builder: (context) => Column(
+                children: [
+                  const BoomerangBadgeHero(
+                    tag: 'ios-test-boomerang-badge',
+                    child: SizedBox(width: 40, height: 40, child: Text('5')),
+                  ),
+                  NativeIosGlassSegmentedBar(
+                    selectedIndex: 0,
+                    onSelected: (_) {},
+                    items: const [
+                      NativeIosGlassSegmentItem(label: 'Összes'),
+                      NativeIosGlassSegmentItem(label: 'Jegyek'),
+                    ],
+                  ),
+                  ElevatedButton(
+                    onPressed: () {
+                      showFloatingGlassSheet<void>(
+                        context: context,
+                        builder: (_) => const FrostedBottomSheetSurface(
+                          child: SizedBox(
+                            height: 100,
+                            child: Center(
+                              child: BoomerangBadgeHero(
+                                tag: 'ios-test-boomerang-badge',
+                                child: SizedBox(
+                                  width: 44,
+                                  height: 44,
+                                  child: Text('5'),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Open Modal'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.byType(Hero), findsOneWidget);
+        expect(find.byType(UiKitView), findsOneWidget);
+
+        await tester.tap(find.text('Open Modal'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
+        // Underlying segmented bar UiKitView is suppressed while modal is open.
+        expect(find.byType(UiKitView), findsNothing);
+        await tester.pumpAndSettle();
       },
     );
 

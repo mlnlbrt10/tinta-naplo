@@ -84,6 +84,7 @@ import hu.mlnlbrt.tintanaplo.wear.data.KretaDateParser
 import hu.mlnlbrt.tintanaplo.wear.data.KretaWearApiClient
 import hu.mlnlbrt.tintanaplo.wear.data.Lesson
 import hu.mlnlbrt.tintanaplo.wear.data.RolloverTimetableState
+import hu.mlnlbrt.tintanaplo.wear.data.SeasonalAndBreakHelper
 import hu.mlnlbrt.tintanaplo.wear.data.SecureTokenStorage
 import hu.mlnlbrt.tintanaplo.wear.data.StoredSession
 import hu.mlnlbrt.tintanaplo.wear.data.TimetableDayFilter
@@ -103,7 +104,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -240,8 +244,80 @@ fun TintaWearApp(resumeEpoch: Int = 0) {
                     dashboardSyncEpoch = dashboardSyncEpoch,
                 )
             }
+            val todayDate = remember { LocalDate.now() }
+            if (SeasonalAndBreakHelper.isNewYearFireworksSeason(todayDate)) {
+                WearNewYearFireworksOverlay(modifier = Modifier.fillMaxSize())
+            }
             if (wearPrefs.christmasModeEnabled) {
                 WearChristmasSnowfallOverlay(modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+@Composable
+private fun WearNewYearFireworksOverlay(modifier: Modifier = Modifier) {
+    var timeSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            timeSec += 0.05f
+            delay(50L)
+        }
+    }
+    val palette = remember {
+        listOf(
+            Color(0xFFFFD54F),
+            Color(0xFFFF8A65),
+            Color(0xFF4FC3F7),
+            Color(0xFFF48FB1),
+            Color(0xFFFFF8E1),
+        )
+    }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val minDim = minOf(w, h)
+        val cycle = 2.2f
+        val burstOffsets = listOf(
+            Offset(0.28f, 0.24f) to 0.0f,
+            Offset(0.72f, 0.28f) to 0.75f,
+            Offset(0.50f, 0.18f) to 1.45f,
+        )
+        burstOffsets.forEachIndexed { bIdx, (centerNorm, delaySec) ->
+            val localTime = (timeSec + delaySec) % cycle
+            val progress = (localTime / 1.55f).coerceIn(0f, 1f)
+            if (localTime <= 1.55f) {
+                val cx = centerNorm.x * w
+                val cy = centerNorm.y * h
+                val inv = 1f - progress
+                val easeOut = 1f - (inv * inv * inv)
+                val alpha = if (progress < 0.15f) {
+                    progress / 0.15f
+                } else {
+                    (1f - (progress - 0.15f) / 0.85f)
+                }.coerceIn(0f, 1f) * 0.65f
+                val gravity = progress * progress * minDim * 0.08f
+                val sparkCount = 12
+                for (i in 0 until sparkCount) {
+                    val angle = (Math.PI * 2.0 * i / sparkCount) + (bIdx * 0.31)
+                    val radius = minDim * (0.14f + (i % 3) * 0.03f)
+                    val dx = cos(angle).toFloat() * radius
+                    val dy = sin(angle).toFloat() * radius
+                    val tailEase = (easeOut - 0.22f).coerceAtLeast(0f)
+                    val color = palette[(i + bIdx) % palette.size].copy(alpha = alpha)
+                    drawLine(
+                        color = color.copy(alpha = alpha * 0.6f),
+                        start = Offset(cx + dx * tailEase, cy + dy * tailEase + gravity * 0.7f),
+                        end = Offset(cx + dx * easeOut, cy + dy * easeOut + gravity),
+                        strokeWidth = 1.4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawCircle(
+                        color = color,
+                        radius = 1.8.dp.toPx(),
+                        center = Offset(cx + dx * easeOut, cy + dy * easeOut + gravity),
+                    )
+                }
             }
         }
     }
@@ -911,14 +987,69 @@ private fun CurrentLessonBezelPage(
                         TimetablePhase.AFTER_SCHOOL,
                         TimetablePhase.NO_CLASSES_TODAY,
                         -> {
-                            Text(
-                                text = status.titleLabel,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TintaColors.TextSecondary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                            )
+                            val minuteBucket = nowMsProvider() / 60_000L
+                            val todayLocal = remember(minuteBucket) {
+                                Instant.ofEpochMilli(minuteBucket * 60_000L)
+                                    .atZone(ZoneId.systemDefault())
+                                    .toLocalDate()
+                            }
+                            val holiday = remember(todayLocal) {
+                                SeasonalAndBreakHelper.resolveHolidayGreeting(todayLocal)
+                            }
+                            val activeBreak = remember(todayLocal) {
+                                SeasonalAndBreakHelper.resolveActiveBreak(
+                                    date = todayLocal,
+                                    referenceDate = todayLocal,
+                                )
+                            }
+                            if (holiday != null || activeBreak != null) {
+                                val badge = holiday?.badgeLabel
+                                    ?: activeBreak!!.name.uppercase()
+                                val title = holiday?.title ?: "Kellemes szünetet!"
+                                val detail = if (activeBreak != null) {
+                                    "Még ${activeBreak.daysRemaining} nap hátra"
+                                } else {
+                                    holiday!!.subtitle
+                                }
+                                val badgeColor = Color(
+                                    holiday?.accentColorHex ?: 0xFF10B981,
+                                )
+                                Text(
+                                    text = badge,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = badgeColor,
+                                    letterSpacing = 0.6.sp,
+                                    maxLines = 1,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = title,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = TintaColors.TextPrimary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = detail,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = badgeColor.copy(alpha = 0.92f),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                )
+                            } else {
+                                Text(
+                                    text = status.titleLabel,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TintaColors.TextSecondary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                )
+                            }
                         }
                     }
                 }
@@ -1308,13 +1439,84 @@ private fun TimetablePage(
             }
         } else if (rows.isEmpty()) {
             item(key = "empty") {
-                EmptyWatchCard(
-                    text = if (daySelection.isShowingToday) {
-                        "Ma nincs rögzített tanóra."
+                val todayLocal = remember { LocalDate.now() }
+                val targetDate = if (daySelection.isShowingToday) {
+                    todayLocal
+                } else {
+                    todayLocal.plusDays(1)
+                }
+                val holiday = remember(targetDate) {
+                    SeasonalAndBreakHelper.resolveHolidayGreeting(targetDate)
+                }
+                val activeBreak = remember(targetDate, todayLocal) {
+                    SeasonalAndBreakHelper.resolveActiveBreak(
+                        date = targetDate,
+                        referenceDate = todayLocal,
+                    )
+                }
+                val upcomingBreak = remember(targetDate) {
+                    if (activeBreak == null) {
+                        SeasonalAndBreakHelper.resolveUpcomingBreak(targetDate)
                     } else {
-                        "Nincs rögzített tanóra a következő napra."
-                    },
-                )
+                        null
+                    }
+                }
+                if (holiday != null || activeBreak != null) {
+                    val accent = Color(holiday?.accentColorHex ?: 0xFF10B981)
+                    val dateFmt = remember { DateTimeFormatter.ofPattern("MM. dd.") }
+                    val headline = holiday?.title ?: activeBreak!!.name
+                    val body = when {
+                        activeBreak != null && holiday != null ->
+                            "${holiday.subtitle}\nMég ${activeBreak.daysRemaining} nap hátra a szünetből.\nKövetkező nap: ${activeBreak.nextSchoolDay.format(dateFmt)}"
+                        activeBreak != null ->
+                            "Még ${activeBreak.daysRemaining} nap hátra a szünetből.\nKövetkező tanítási nap: ${activeBreak.nextSchoolDay.format(dateFmt)}"
+                        else -> holiday!!.subtitle
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(LessonCardShape)
+                            .background(TintaColors.cardSurface(christmas))
+                            .border(1.dp, accent.copy(alpha = 0.48f), LessonCardShape)
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = holiday?.badgeLabel ?: activeBreak!!.name.uppercase(),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = accent,
+                            letterSpacing = 0.6.sp,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = headline,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TintaColors.TextPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = body,
+                            fontSize = 10.5.sp,
+                            color = TintaColors.TextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else if (upcomingBreak != null && !daySelection.isShowingToday) {
+                    EmptyWatchCard(
+                        text = "Nincs rögzített tanóra.\n${upcomingBreak.name}: még ${upcomingBreak.daysUntilStart} nap!",
+                    )
+                } else {
+                    EmptyWatchCard(
+                        text = if (daySelection.isShowingToday) {
+                            "Ma nincs rögzített tanóra."
+                        } else {
+                            "Nincs rögzített tanóra a következő napra."
+                        },
+                    )
+                }
             }
         } else {
             items(rows, key = { it.stableKey }) { row ->

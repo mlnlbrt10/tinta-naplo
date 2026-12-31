@@ -34,6 +34,25 @@ class ActiveSchoolBreakInfo {
   });
 }
 
+/// Resolved upcoming (not yet started) school break countdown metadata.
+class UpcomingSchoolBreakInfo {
+  final SchoolYearEvent event;
+  final String breakName;
+  final int daysUntilStart;
+  final DateTime startDate;
+  final DateTime endDate;
+  final DateTime nextSchoolDay;
+
+  const UpcomingSchoolBreakInfo({
+    required this.event,
+    required this.breakName,
+    required this.daysUntilStart,
+    required this.startDate,
+    required this.endDate,
+    required this.nextSchoolDay,
+  });
+}
+
 /// Resolved festive holiday greeting metadata for Home Screen & preview cards.
 class FestiveHolidayInfo {
   final String id;
@@ -629,29 +648,16 @@ class SchoolYearScheduleService {
         : '${d.year}. $mm. $dd. ($wd)';
   }
 
-  /// Resolves the active school break covering [date], computing how many days
-  /// remain (inclusive of [date]) and the next actual school day after it.
-  static ActiveSchoolBreakInfo? resolveActiveBreakOn(
+  static int _calendarDaysBetween(DateTime from, DateTime to) =>
+      DateTime.utc(to.year, to.month, to.day)
+          .difference(DateTime.utc(from.year, from.month, from.day))
+          .inDays;
+
+  static DateTime _resolveNextSchoolDayAfter(
     SchoolYearSchedule schedule,
-    DateTime date,
+    DateTime endDate,
   ) {
-    final day = DateUtils.dateOnly(date.toLocal());
-    SchoolYearEvent? breakEvent;
-    for (final ev in schedule.events) {
-      if (!ev.isOngoingOn(day)) continue;
-      final isBreak = ev.type == SchoolYearEventType.schoolBreak ||
-          ev.category == SchoolYearEventCategory.szunetek;
-      if (!isBreak) continue;
-      if (breakEvent == null || ev.durationDays > breakEvent.durationDays) {
-        breakEvent = ev;
-      }
-    }
-    if (breakEvent == null) return null;
-
-    final end = DateUtils.dateOnly(breakEvent.endDate.toLocal());
-    final daysRemaining = (end.difference(day).inDays + 1).clamp(1, 365);
-
-    var candidate = end.add(const Duration(days: 1));
+    var candidate = DateTime(endDate.year, endDate.month, endDate.day + 1);
     for (int step = 0; step < 30; step++) {
       final isWorkingSat = schedule.events.any(
         (e) =>
@@ -669,14 +675,83 @@ class SchoolYearScheduleService {
       if ((!isWeekend || isWorkingSat) && !blockedByBreakOrHoliday) {
         break;
       }
-      candidate = candidate.add(const Duration(days: 1));
+      candidate = DateTime(candidate.year, candidate.month, candidate.day + 1);
     }
+    return candidate;
+  }
+
+  /// Resolves the active school break covering [date], computing how many days
+  /// remain (inclusive of [referenceDate] when today falls inside the same
+  /// break, otherwise inclusive of [date]) using DST-safe calendar arithmetic.
+  static ActiveSchoolBreakInfo? resolveActiveBreakOn(
+    SchoolYearSchedule schedule,
+    DateTime date, {
+    DateTime? referenceDate,
+  }) {
+    final day = DateUtils.dateOnly(date.toLocal());
+    SchoolYearEvent? breakEvent;
+    for (final ev in schedule.events) {
+      if (!ev.isOngoingOn(day)) continue;
+      final isBreak = ev.type == SchoolYearEventType.schoolBreak ||
+          ev.category == SchoolYearEventCategory.szunetek;
+      if (!isBreak) continue;
+      if (breakEvent == null || ev.durationDays > breakEvent.durationDays) {
+        breakEvent = ev;
+      }
+    }
+    if (breakEvent == null) return null;
+
+    final end = DateUtils.dateOnly(breakEvent.endDate.toLocal());
+    final refDay = referenceDate != null
+        ? DateUtils.dateOnly(referenceDate.toLocal())
+        : day;
+    final countFrom = breakEvent.isOngoingOn(refDay) ? refDay : day;
+    final daysRemaining =
+        (_calendarDaysBetween(countFrom, end) + 1).clamp(1, 365);
+    final candidate = _resolveNextSchoolDayAfter(schedule, end);
 
     return ActiveSchoolBreakInfo(
       event: breakEvent,
       breakName: breakEvent.title,
       daysRemaining: daysRemaining,
       nextSchoolDay: candidate,
+    );
+  }
+
+  /// Resolves the nearest upcoming school break starting strictly after
+  /// [referenceDate], using DST-safe calendar day arithmetic.
+  static UpcomingSchoolBreakInfo? resolveUpcomingBreakOn(
+    SchoolYearSchedule schedule,
+    DateTime referenceDate,
+  ) {
+    final refDay = DateUtils.dateOnly(referenceDate.toLocal());
+    SchoolYearEvent? best;
+    int bestDays = 1 << 30;
+    for (final ev in schedule.events) {
+      final isBreak = ev.type == SchoolYearEventType.schoolBreak ||
+          ev.category == SchoolYearEventCategory.szunetek;
+      if (!isBreak) continue;
+      final start = DateUtils.dateOnly(ev.startDate.toLocal());
+      final daysUntil = _calendarDaysBetween(refDay, start);
+      if (daysUntil <= 0) continue;
+      if (daysUntil < bestDays ||
+          (daysUntil == bestDays &&
+              best != null &&
+              ev.durationDays > best.durationDays)) {
+        best = ev;
+        bestDays = daysUntil;
+      }
+    }
+    if (best == null) return null;
+    final start = DateUtils.dateOnly(best.startDate.toLocal());
+    final end = DateUtils.dateOnly(best.endDate.toLocal());
+    return UpcomingSchoolBreakInfo(
+      event: best,
+      breakName: best.title,
+      daysUntilStart: bestDays,
+      startDate: start,
+      endDate: end,
+      nextSchoolDay: _resolveNextSchoolDayAfter(schedule, end),
     );
   }
 

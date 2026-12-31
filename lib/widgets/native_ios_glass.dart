@@ -56,7 +56,105 @@ String sfSymbolForMaterialIcon(IconData? icon) {
   if (code == Icons.trending_up_rounded.codePoint) return 'arrow.up.right';
   if (code == Icons.trending_down_rounded.codePoint) return 'arrow.down.right';
   if (code == Icons.play_arrow_rounded.codePoint) return 'play.fill';
+  if (code == Icons.play_circle_outline_rounded.codePoint) return 'play.circle';
   return 'sparkles';
+}
+
+/// Propagates whether the enclosing tab in a multi-tab `PageView` is currently
+/// visible on screen so off-screen tabs unmount live `UiKitView` platform views
+/// and avoid Impeller compositor collisions on iOS.
+class NativeIosTabVisibilityScope extends InheritedWidget {
+  final bool isVisible;
+
+  const NativeIosTabVisibilityScope({
+    super.key,
+    required this.isVisible,
+    required super.child,
+  });
+
+  static bool isVisibleOf(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<NativeIosTabVisibilityScope>()
+            ?.isVisible ??
+        true;
+  }
+
+  @override
+  bool updateShouldNotify(covariant NativeIosTabVisibilityScope oldWidget) =>
+      oldWidget.isVisible != isVisible;
+}
+
+/// Isolates a native iOS `UiKitView` inside a [RepaintBoundary] and removes it
+/// from the compositor layer tree whenever:
+/// 1. Its enclosing tab is inactive ([NativeIosTabVisibilityScope]), OR
+/// 2. A modal bottom sheet / dialog is open above its route
+///    (`modalOverlayOpen && !ModalRoute.isCurrent`).
+///
+/// Removing the underlying `UiKitView` completely eliminates Impeller
+/// `FlutterOverlayView` z-ordering / opaque grey rectangle glitches over
+/// modal sheets while keeping native glass controls *inside* the active modal
+/// route live.
+class NativeIosPlatformViewGuard extends StatelessWidget {
+  final Widget child;
+  final Widget placeholder;
+
+  const NativeIosPlatformViewGuard({
+    super.key,
+    required this.child,
+    required this.placeholder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tabVisible = NativeIosTabVisibilityScope.isVisibleOf(context);
+    if (!tabVisible) {
+      return placeholder;
+    }
+    final routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    return ValueListenableBuilder<bool>(
+      valueListenable: TintaLiquidGlassManager.modalOverlayOpen,
+      child: RepaintBoundary(child: child),
+      builder: (context, modalOpen, isolatedNativeChild) {
+        if (modalOpen && !routeIsCurrent) {
+          return placeholder;
+        }
+        return isolatedNativeChild!;
+      },
+    );
+  }
+}
+
+bool _deepMapEquals(Map<String, dynamic>? a, Map<String, dynamic>? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null || a.length != b.length) return false;
+  for (final key in a.keys) {
+    if (!b.containsKey(key)) return false;
+    final va = a[key];
+    final vb = b[key];
+    if (!_deepValueEquals(va, vb)) return false;
+  }
+  return true;
+}
+
+bool _deepValueEquals(dynamic a, dynamic b) {
+  if (identical(a, b)) return true;
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (!_deepValueEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final key in a.keys) {
+      if (!b.containsKey(key) || !_deepValueEquals(a[key], b[key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return a == b;
 }
 
 /// Metadata describing a single tab in [NativeIosGlassTabBar].
@@ -141,6 +239,7 @@ Widget _boundedUiKitView({
 
 class _NativeIosGlassTabBarState extends State<NativeIosGlassTabBar> {
   MethodChannel? _channel;
+  Map<String, dynamic>? _lastSentParams;
   late ThemeData _theme;
 
   Map<String, dynamic> _buildParams() => <String, dynamic>{
@@ -152,10 +251,17 @@ class _NativeIosGlassTabBarState extends State<NativeIosGlassTabBar> {
         'tabs': [for (final t in widget.tabs) t.toMap()],
       };
 
+  void _syncParamsIfChanged() {
+    final next = _buildParams();
+    if (_deepMapEquals(_lastSentParams, next)) return;
+    _lastSentParams = next;
+    _channel?.invokeMethod<void>('update', next).catchError((_) {});
+  }
+
   @override
   void didUpdateWidget(covariant NativeIosGlassTabBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _channel?.invokeMethod<void>('update', _buildParams()).catchError((_) {});
+    _syncParamsIfChanged();
   }
 
   @override
@@ -251,23 +357,34 @@ class _NativeIosGlassTabBarState extends State<NativeIosGlassTabBar> {
       explicitHeight: widget.height,
       defaultWidth: 320,
       defaultHeight: widget.height,
-      child: UiKitView(
-        viewType: 'tinta/native_ios_glass_tab_bar',
-        creationParams: _buildParams(),
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: _iosSwitchGestureRecognizers,
-        onPlatformViewCreated: (int id) {
-          final ch = MethodChannel('tinta/native_ios_glass_tab_bar_$id');
-          _channel = ch;
-          ch.setMethodCallHandler((call) async {
-            if (call.method == 'onTabSelected' && call.arguments is int) {
-              widget.onTabSelected(call.arguments as int);
-            }
-          });
-          // Re-sync current tabs/theme immediately in case Flutter rebuilt
-          // while the native UiKitView was being instantiated.
-          ch.invokeMethod<void>('update', _buildParams()).catchError((_) {});
-        },
+      child: NativeIosPlatformViewGuard(
+        placeholder: DecoratedBox(
+          decoration: BoxDecoration(
+            color: (isDark ? Colors.white : Colors.black)
+                .withValues(alpha: isDark ? 0.06 : 0.04),
+          ),
+          child: const SizedBox.expand(),
+        ),
+        child: UiKitView(
+          viewType: 'tinta/native_ios_glass_tab_bar',
+          creationParams: _buildParams(),
+          creationParamsCodec: const StandardMessageCodec(),
+          gestureRecognizers: _iosSwitchGestureRecognizers,
+          onPlatformViewCreated: (int id) {
+            final ch = MethodChannel('tinta/native_ios_glass_tab_bar_$id');
+            _channel = ch;
+            ch.setMethodCallHandler((call) async {
+              if (call.method == 'onTabSelected' && call.arguments is int) {
+                widget.onTabSelected(call.arguments as int);
+              }
+            });
+            final params = _buildParams();
+            _lastSentParams = params;
+            // Re-sync current tabs/theme immediately in case Flutter rebuilt
+            // while the native UiKitView was being instantiated.
+            ch.invokeMethod<void>('update', params).catchError((_) {});
+          },
+        ),
       ),
     );
   }
@@ -350,6 +467,7 @@ class NativeIosGlassSegmentedBar extends StatefulWidget {
 class _NativeIosGlassSegmentedBarState
     extends State<NativeIosGlassSegmentedBar> {
   MethodChannel? _channel;
+  Map<String, dynamic>? _lastSentParams;
   late ThemeData _theme;
 
   Map<String, dynamic> _buildParams() => <String, dynamic>{
@@ -363,10 +481,17 @@ class _NativeIosGlassSegmentedBarState
         'items': [for (final item in widget.items) item.toMap()],
       };
 
+  void _syncParamsIfChanged() {
+    final next = _buildParams();
+    if (_deepMapEquals(_lastSentParams, next)) return;
+    _lastSentParams = next;
+    _channel?.invokeMethod<void>('update', next).catchError((_) {});
+  }
+
   @override
   void didUpdateWidget(covariant NativeIosGlassSegmentedBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _channel?.invokeMethod<void>('update', _buildParams()).catchError((_) {});
+    _syncParamsIfChanged();
   }
 
   @override
@@ -562,24 +687,41 @@ class _NativeIosGlassSegmentedBarState
       explicitHeight: widget.height,
       defaultWidth: 320,
       defaultHeight: widget.height,
-      child: UiKitView(
-        viewType: 'tinta/native_ios_glass_segmented_bar',
-        creationParams: _buildParams(),
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: _iosSwitchGestureRecognizers,
-        onPlatformViewCreated: (int id) {
-          final ch =
-              MethodChannel('tinta/native_ios_glass_segmented_bar_$id');
-          _channel = ch;
-          ch.setMethodCallHandler((call) async {
-            if (call.method == 'onSegmentSelected' && call.arguments is int) {
-              widget.onSelected(call.arguments as int);
-            }
-          });
-          // Re-sync current segments/theme immediately in case Flutter rebuilt
-          // while the native UiKitView was being instantiated.
-          ch.invokeMethod<void>('update', _buildParams()).catchError((_) {});
-        },
+      child: NativeIosPlatformViewGuard(
+        placeholder: DecoratedBox(
+          decoration: BoxDecoration(
+            color: (isDark ? Colors.white : Colors.black)
+                .withValues(alpha: isDark ? 0.08 : 0.05),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: (isDark ? Colors.white : Colors.black)
+                  .withValues(alpha: isDark ? 0.14 : 0.08),
+              width: 0.75,
+            ),
+          ),
+          child: const SizedBox.expand(),
+        ),
+        child: UiKitView(
+          viewType: 'tinta/native_ios_glass_segmented_bar',
+          creationParams: _buildParams(),
+          creationParamsCodec: const StandardMessageCodec(),
+          gestureRecognizers: _iosSwitchGestureRecognizers,
+          onPlatformViewCreated: (int id) {
+            final ch =
+                MethodChannel('tinta/native_ios_glass_segmented_bar_$id');
+            _channel = ch;
+            ch.setMethodCallHandler((call) async {
+              if (call.method == 'onSegmentSelected' && call.arguments is int) {
+                widget.onSelected(call.arguments as int);
+              }
+            });
+            final params = _buildParams();
+            _lastSentParams = params;
+            // Re-sync current segments/theme immediately in case Flutter rebuilt
+            // while the native UiKitView was being instantiated.
+            ch.invokeMethod<void>('update', params).catchError((_) {});
+          },
+        ),
       ),
     );
   }
@@ -631,6 +773,7 @@ class NativeIosGlassButton extends StatefulWidget {
 
 class _NativeIosGlassButtonState extends State<NativeIosGlassButton> {
   MethodChannel? _channel;
+  Map<String, dynamic>? _lastSentParams;
   late ThemeData _theme;
 
   Map<String, dynamic> _buildParams() {
@@ -652,10 +795,17 @@ class _NativeIosGlassButtonState extends State<NativeIosGlassButton> {
     };
   }
 
+  void _syncParamsIfChanged() {
+    final next = _buildParams();
+    if (_deepMapEquals(_lastSentParams, next)) return;
+    _lastSentParams = next;
+    _channel?.invokeMethod<void>('update', next).catchError((_) {});
+  }
+
   @override
   void didUpdateWidget(covariant NativeIosGlassButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _channel?.invokeMethod<void>('update', _buildParams()).catchError((_) {});
+    _syncParamsIfChanged();
   }
 
   @override
@@ -750,21 +900,42 @@ class _NativeIosGlassButtonState extends State<NativeIosGlassButton> {
       explicitHeight: resolvedHeight,
       defaultWidth: resolvedDefaultWidth,
       defaultHeight: resolvedHeight,
-      child: UiKitView(
-        viewType: 'tinta/native_ios_glass_button',
-        creationParams: _buildParams(),
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: _iosSwitchGestureRecognizers,
-        onPlatformViewCreated: (int id) {
-          final ch = MethodChannel('tinta/native_ios_glass_button_$id');
-          _channel = ch;
-          ch.setMethodCallHandler((call) async {
-            if (call.method == 'onTap') {
-              widget.onTap?.call();
-            }
-          });
-          ch.invokeMethod<void>('update', _buildParams()).catchError((_) {});
-        },
+      child: NativeIosPlatformViewGuard(
+        placeholder: DecoratedBox(
+          decoration: BoxDecoration(
+            color: (widget.tintColor ?? (isDark ? Colors.white : Colors.black))
+                .withValues(alpha: isDark ? 0.12 : 0.08),
+            shape: widget.shape == NativeIosGlassButtonShape.circle
+                ? BoxShape.circle
+                : BoxShape.rectangle,
+            borderRadius: widget.shape == NativeIosGlassButtonShape.circle
+                ? null
+                : BorderRadius.circular(
+                    widget.shape == NativeIosGlassButtonShape.capsule
+                        ? 999
+                        : widget.cornerRadius,
+                  ),
+          ),
+          child: const SizedBox.expand(),
+        ),
+        child: UiKitView(
+          viewType: 'tinta/native_ios_glass_button',
+          creationParams: _buildParams(),
+          creationParamsCodec: const StandardMessageCodec(),
+          gestureRecognizers: _iosSwitchGestureRecognizers,
+          onPlatformViewCreated: (int id) {
+            final ch = MethodChannel('tinta/native_ios_glass_button_$id');
+            _channel = ch;
+            ch.setMethodCallHandler((call) async {
+              if (call.method == 'onTap') {
+                widget.onTap?.call();
+              }
+            });
+            final params = _buildParams();
+            _lastSentParams = params;
+            ch.invokeMethod<void>('update', params).catchError((_) {});
+          },
+        ),
       ),
     );
   }
@@ -829,20 +1000,27 @@ class _NativeIosGlassSwitchState extends State<NativeIosGlassSwitch> {
     return SizedBox(
       width: 62,
       height: 36,
-      child: UiKitView(
-        viewType: 'tinta/native_ios_glass_switch',
-        creationParams: _buildParams(),
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: _iosSwitchGestureRecognizers,
-        onPlatformViewCreated: (int id) {
-          final ch = MethodChannel('tinta/native_ios_glass_switch_$id');
-          _channel = ch;
-          ch.setMethodCallHandler((call) async {
-            if (call.method == 'onChanged' && call.arguments is bool) {
-              widget.onChanged?.call(call.arguments as bool);
-            }
-          });
-        },
+      child: NativeIosPlatformViewGuard(
+        placeholder: CupertinoSwitch(
+          value: widget.value,
+          onChanged: widget.onChanged,
+          activeTrackColor: widget.activeColor,
+        ),
+        child: UiKitView(
+          viewType: 'tinta/native_ios_glass_switch',
+          creationParams: _buildParams(),
+          creationParamsCodec: const StandardMessageCodec(),
+          gestureRecognizers: _iosSwitchGestureRecognizers,
+          onPlatformViewCreated: (int id) {
+            final ch = MethodChannel('tinta/native_ios_glass_switch_$id');
+            _channel = ch;
+            ch.setMethodCallHandler((call) async {
+              if (call.method == 'onChanged' && call.arguments is bool) {
+                widget.onChanged?.call(call.arguments as bool);
+              }
+            });
+          },
+        ),
       ),
     );
   }
@@ -925,23 +1103,26 @@ class _NativeIosGlassSliderState extends State<NativeIosGlassSlider> {
       explicitHeight: 38,
       defaultWidth: 240,
       defaultHeight: 38,
-      child: UiKitView(
-        key: widget.sliderKey,
-        viewType: 'tinta/native_ios_glass_slider',
-        creationParams: _buildParams(),
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: _iosSwitchGestureRecognizers,
-        onPlatformViewCreated: (int id) {
-          final ch = MethodChannel('tinta/native_ios_glass_slider_$id');
-          _channel = ch;
-          ch.setMethodCallHandler((call) async {
-            if (call.method == 'onChanged' && call.arguments is num) {
-              widget.onChanged?.call((call.arguments as num).toDouble());
-            } else if (call.method == 'onChangeEnd' && call.arguments is num) {
-              widget.onChangeEnd?.call((call.arguments as num).toDouble());
-            }
-          });
-        },
+      child: NativeIosPlatformViewGuard(
+        placeholder: const SizedBox.expand(),
+        child: UiKitView(
+          key: widget.sliderKey,
+          viewType: 'tinta/native_ios_glass_slider',
+          creationParams: _buildParams(),
+          creationParamsCodec: const StandardMessageCodec(),
+          gestureRecognizers: _iosSwitchGestureRecognizers,
+          onPlatformViewCreated: (int id) {
+            final ch = MethodChannel('tinta/native_ios_glass_slider_$id');
+            _channel = ch;
+            ch.setMethodCallHandler((call) async {
+              if (call.method == 'onChanged' && call.arguments is num) {
+                widget.onChanged?.call((call.arguments as num).toDouble());
+              } else if (call.method == 'onChangeEnd' && call.arguments is num) {
+                widget.onChangeEnd?.call((call.arguments as num).toDouble());
+              }
+            });
+          },
+        ),
       ),
     );
   }

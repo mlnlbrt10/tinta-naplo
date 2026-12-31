@@ -806,6 +806,23 @@ class DashboardData {
       if (classAveragesBySubject.containsKey('name:$nameKey')) {
         return classAveragesBySubject['name:$nameKey'];
       }
+      String foldDiacritics(String input) => input
+          .toLowerCase()
+          .replaceAll('á', 'a')
+          .replaceAll('é', 'e')
+          .replaceAll('í', 'i')
+          .replaceAll(RegExp('[óöő]'), 'o')
+          .replaceAll(RegExp('[úüű]'), 'u')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final foldedTarget = foldDiacritics(nameKey);
+      for (final entry in classAveragesBySubject.entries) {
+        final rawKey =
+            entry.key.startsWith('name:') ? entry.key.substring(5) : entry.key;
+        if (foldDiacritics(rawKey) == foldedTarget) {
+          return entry.value;
+        }
+      }
     }
     return null;
   }
@@ -1628,7 +1645,15 @@ class KretaClient {
       return DemoDataService.instance.buildDemoClassAverages();
     }
     try {
-      String? studyGroupUid;
+      final candidateUids = <String>[];
+      final seenUids = <String>{};
+      void addCandidate(String? raw) {
+        final trimmed = raw?.trim() ?? '';
+        if (trimmed.isNotEmpty && seenUids.add(trimmed)) {
+          candidateUids.add(trimmed);
+        }
+      }
+
       try {
         final groupsRaw = await _getAuthenticatedJson(
           session,
@@ -1638,63 +1663,82 @@ class KretaClient {
           for (final item in groupsRaw) {
             if (item is! Map) continue;
             final taskObj = item['OktatasiNevelesiFeladat'];
-            final candidate = (taskObj is Map
-                    ? taskObj['Uid']?.toString()
-                    : null) ??
-                item['OktatasiNevelesiFeladatUid']?.toString() ??
-                item['Uid']?.toString();
-            if (candidate != null && candidate.trim().isNotEmpty) {
-              studyGroupUid = candidate.trim();
-              break;
-            }
+            addCandidate(
+              taskObj is Map ? taskObj['Uid']?.toString() : null,
+            );
+            addCandidate(item['OktatasiNevelesiFeladatUid']?.toString());
+            addCandidate(item['Uid']?.toString());
           }
         }
       } catch (_) {}
 
-      if (studyGroupUid == null || studyGroupUid.isEmpty) {
-        for (final g in grades) {
-          final uid = g.classGroup.uid.trim();
-          if (uid.isNotEmpty) {
-            studyGroupUid = uid;
-            break;
-          }
-        }
+      for (final g in grades) {
+        addCandidate(g.classGroup.uid);
       }
-      if (studyGroupUid == null || studyGroupUid.isEmpty) {
+
+      if (candidateUids.isEmpty) {
         return const <String, double>{};
       }
 
-      final url = KretaEndpoints.getClassGroupAvg(
-        session.instituteCode,
-        studyGroupUid,
-      );
-      final raw = await _getAuthenticatedJson(session, url);
-      if (raw is! List) return const <String, double>{};
+      double? parseAverage(Object? raw) {
+        if (raw is num) return raw.toDouble();
+        if (raw == null) return null;
+        final cleaned = raw.toString().trim().replaceAll(',', '.');
+        return double.tryParse(cleaned);
+      }
 
       final averages = <String, double>{};
-      for (final item in raw) {
-        if (item is! Map) continue;
-        final avgRaw = item['OsztalyCsoportAtlag'] ??
-            item['OsztalyAtlag'] ??
-            item['Atlag'];
-        final avgVal =
-            avgRaw is num ? avgRaw.toDouble() : double.tryParse('$avgRaw');
-        if (avgVal == null || avgVal <= 0 || avgVal > 5.0) continue;
+      for (final uid in candidateUids) {
+        try {
+          final url = KretaEndpoints.getClassGroupAvg(
+            session.instituteCode,
+            uid,
+          );
+          final raw = await _getAuthenticatedJson(session, url);
+          final List<dynamic>? rows;
+          if (raw is List) {
+            rows = raw;
+          } else if (raw is Map && raw['TantargyiAtlagok'] is List) {
+            rows = raw['TantargyiAtlagok'] as List<dynamic>;
+          } else if (raw is Map && raw['Items'] is List) {
+            rows = raw['Items'] as List<dynamic>;
+          } else {
+            rows = null;
+          }
+          if (rows == null || rows.isEmpty) continue;
 
-        final subjObj = item['Tantargy'];
-        final subjUid = (subjObj is Map ? subjObj['Uid']?.toString() : null)
-                ?.trim() ??
-            item['TantargyUid']?.toString().trim() ??
-            '';
-        final subjName = (subjObj is Map ? subjObj['Nev']?.toString() : null)
-                ?.trim()
-                .toLowerCase() ??
-            '';
-        if (subjUid.isNotEmpty) {
-          averages[subjUid] = avgVal;
-        }
-        if (subjName.isNotEmpty) {
-          averages['name:$subjName'] = avgVal;
+          for (final item in rows) {
+            if (item is! Map) continue;
+            final avgRaw = item['OsztalyCsoportAtlag'] ??
+                item['OsztalyCsoportAtlagErtek'] ??
+                item['OsztalyAtlag'] ??
+                item['CsoportAtlag'] ??
+                item['TanuloAtlag'] ??
+                item['Atlag'] ??
+                item['Ertek'];
+            final avgVal = parseAverage(avgRaw);
+            if (avgVal == null || avgVal <= 0 || avgVal > 5.0) continue;
+
+            final subjObj = item['Tantargy'];
+            final subjUid =
+                (subjObj is Map ? subjObj['Uid']?.toString() : null)?.trim() ??
+                    item['TantargyUid']?.toString().trim() ??
+                    '';
+            final subjName =
+                (subjObj is Map ? subjObj['Nev']?.toString() : null)
+                        ?.trim()
+                        .toLowerCase() ??
+                    item['TantargyNev']?.toString().trim().toLowerCase() ??
+                    '';
+            if (subjUid.isNotEmpty) {
+              averages[subjUid] = avgVal;
+            }
+            if (subjName.isNotEmpty) {
+              averages['name:$subjName'] = avgVal;
+            }
+          }
+        } catch (_) {
+          // Try next study group UID silently.
         }
       }
       return averages;

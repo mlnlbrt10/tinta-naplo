@@ -447,9 +447,9 @@ void main() {
     });
   });
 
-  group('iOS-only modal solid surface, bottom anchoring & zero BackdropFilter', () {
+  group('iOS-only modal solid surface, floating margins & zero BackdropFilter', () {
     testWidgets(
-        'FrostedBottomSheetSurface uses solid 0xF5141816 OLED surface, zero BackdropFilter, and anchors flush to bottom with internal safe area padding on iOS',
+        'FrostedBottomSheetSurface uses solid 0xF5141816 OLED surface, zero BackdropFilter, rounded corners, and floating margins on iOS',
         (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       try {
@@ -495,7 +495,7 @@ void main() {
         );
         expect(
           animPad.padding.resolve(TextDirection.ltr),
-          EdgeInsets.zero,
+          const EdgeInsets.fromLTRB(12.0, 0.0, 12.0, 44.0),
         );
 
         final decoratedContainer = tester
@@ -514,11 +514,11 @@ void main() {
         final decorated = decoratedContainer.decoration! as BoxDecoration;
         expect(
           decorated.borderRadius,
-          const BorderRadius.vertical(top: Radius.circular(28.0)),
+          BorderRadius.circular(28.0),
         );
         expect(
           decoratedContainer.padding?.resolve(TextDirection.ltr).bottom,
-          closeTo(34.0, 0.1),
+          closeTo(0.0, 0.1),
         );
       } finally {
         debugDefaultTargetPlatformOverride = null;

@@ -236,22 +236,48 @@ class _GradeStreakHeaderPillState extends State<GradeStreakHeaderPill> {
                   ? IosLiquidRubberBounce(
                       key: const ValueKey<String>('grade-streak-header-pill'),
                       onTap: openModal,
-                      child: Container(
+                      child: SizedBox(
                         height: headerHeight,
-                        padding: EdgeInsets.symmetric(
-                          horizontal: min.enabled ? 10 : 12,
+                        child: Stack(
+                          fit: StackFit.passthrough,
+                          alignment: Alignment.center,
+                          children: [
+                            if (NativeIosLiquidGlassSurface.shouldUseNativeView)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: NativeIosLiquidGlassSurface(
+                                    borderRadius: BorderRadius.circular(999),
+                                    tintColor:
+                                        hasActiveStreak ? flameColor : scheme.primary,
+                                    tintOpacity: hasActiveStreak ? 0.14 : 0.10,
+                                    isInteractive: true,
+                                    isCapsule: true,
+                                    isDark: theme.brightness == Brightness.dark,
+                                  ),
+                                ),
+                              )
+                            else
+                              Positioned.fill(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: borderColor,
+                                      width: borderWidth,
+                                    ),
+                                    color: scheme.surfaceContainerHigh
+                                        .withValues(alpha: 0.72),
+                                  ),
+                                ),
+                              ),
+                            Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: min.enabled ? 10 : 12,
+                              ),
+                              child: rowContent,
+                            ),
+                          ],
                         ),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: borderColor,
-                            width: borderWidth,
-                          ),
-                          color: scheme.surfaceContainerHigh
-                              .withValues(alpha: 0.72),
-                        ),
-                        child: rowContent,
                       ),
                     )
                   : TactileBounce(

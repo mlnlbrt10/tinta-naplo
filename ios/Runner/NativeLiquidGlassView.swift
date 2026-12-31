@@ -36,6 +36,9 @@ internal func configureTransparentHostingController<Content: View>(
   if #available(iOS 16.4, *) {
     controller.safeAreaRegions = []
   }
+  if #available(iOS 16.0, *) {
+    controller.sizingOptions = []
+  }
 }
 
 internal struct TintaClearPresentationModifier: ViewModifier {
@@ -60,7 +63,7 @@ private final class PassThroughGlassContainerView: UIView {
     isUserInteractionEnabled = false
     backgroundColor = .clear
     isOpaque = false
-    clipsToBounds = true
+    clipsToBounds = false
     layer.backgroundColor = UIColor.clear.cgColor
     layer.shadowOpacity = 0
     layer.borderWidth = 0
@@ -215,12 +218,24 @@ final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
   }
 
   private func applyContainerCornerClipping(for bounds: CGRect) {
-    let resolvedRadius = isCapsule
-      ? max(0.0, min(bounds.width, bounds.height) * 0.5)
-      : cornerRadius
+    let needsEdgeClip = !isCapsule && (cornerRadius <= 0.5 || (bottomCornerRadius.map { $0 <= 0.5 } ?? false))
     containerView.layer.shadowOpacity = 0
     containerView.layer.borderWidth = 0
     containerView.layer.borderColor = nil
+
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *), !needsEdgeClip {
+      // Let iOS 26's native UIGlassEffect cornerConfiguration shape the
+      // glass so specular rim highlights and refraction halos are never clipped.
+      containerView.layer.cornerRadius = 0
+      containerView.clipsToBounds = false
+      return
+    }
+    #endif
+
+    let resolvedRadius = isCapsule
+      ? max(0.0, min(bounds.width, bounds.height) * 0.5)
+      : cornerRadius
     containerView.layer.cornerRadius = resolvedRadius
     containerView.layer.cornerCurve = isCapsule ? .circular : .continuous
     if !isCapsule, let bottomR = bottomCornerRadius, bottomR <= 0.5 {
@@ -263,7 +278,8 @@ final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
           radius: .fixed(Double(cornerRadius))
         )
       }
-      effectView.clipsToBounds = true
+      let needsEdgeClip = !isCapsule && (cornerRadius <= 0.5 || (bottomCornerRadius.map { $0 <= 0.5 } ?? false))
+      effectView.clipsToBounds = needsEdgeClip
       effectView.layer.shadowOpacity = 0
       effectView.layer.borderWidth = 0.0
       effectView.layer.borderColor = nil

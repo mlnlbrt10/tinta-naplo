@@ -205,7 +205,10 @@ class TimetableScreen extends StatefulWidget {
 }
 
 class _TimetableScreenState extends State<TimetableScreen>
-    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
+    with
+        AutomaticKeepAliveClientMixin,
+        WidgetsBindingObserver,
+        SingleTickerProviderStateMixin {
   @override
   bool get wantKeepAlive => true;
 
@@ -274,6 +277,16 @@ class _TimetableScreenState extends State<TimetableScreen>
       ValueNotifier<DateTime>(_now());
   bool _isLoading = true;
   bool _isInitialLoadComplete = false;
+  late final AnimationController _entranceCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 300),
+    value: 0.0,
+  );
+  late final CurvedAnimation _entranceCurve = CurvedAnimation(
+    parent: _entranceCtrl,
+    curve: Curves.easeOutCubic,
+  );
+  bool _entrancePlayed = false;
   final Map<int, List<Lesson>> _weekLessonsCache = {};
   final Map<int, Future<void>> _inFlightWeekLoads = {};
   final Map<int, String> _weekErrors = {};
@@ -613,25 +626,34 @@ class _TimetableScreenState extends State<TimetableScreen>
       } catch (_) {}
     }());
     var initialDay = DateUtils.dateOnly(now);
+    final isTodayInSchoolBreak = SchoolYearScheduleService.resolveActiveBreakOn(
+          _schoolYearSchedule!,
+          now,
+          referenceDate: now,
+        ) !=
+        null;
     final todaysEnded = widget.initialTodaysLessons.isNotEmpty &&
         widget.initialTodaysLessons
             .where((l) => !isLessonCancelled(l))
             .every((l) => !l.end.toLocal().isAfter(now));
-    if (initialDay.weekday > 5) {
-      // Weekend -> Monday.
-      initialDay = DateTime(
-        initialDay.year,
-        initialDay.month,
-        initialDay.day + (8 - initialDay.weekday),
-      );
-    } else if (!widget.prefs.demoModeEnabled &&
-        (now.hour >= 18 || todaysEnded)) {
-      // Evening / school day over -> tomorrow (Friday evening -> Monday).
-      initialDay = DateTime(
-        initialDay.year,
-        initialDay.month,
-        initialDay.day + (initialDay.weekday == 5 ? 3 : 1),
-      );
+    if (!isTodayInSchoolBreak) {
+      if (initialDay.weekday > 5) {
+        // Weekend -> Monday (only outside an active school break so Sunday
+        // during a break never jumps forward and skews the day countdown).
+        initialDay = DateTime(
+          initialDay.year,
+          initialDay.month,
+          initialDay.day + (8 - initialDay.weekday),
+        );
+      } else if (!widget.prefs.demoModeEnabled &&
+          (now.hour >= 18 || todaysEnded)) {
+        // Evening / school day over -> tomorrow (Friday evening -> Monday).
+        initialDay = DateTime(
+          initialDay.year,
+          initialDay.month,
+          initialDay.day + (initialDay.weekday == 5 ? 3 : 1),
+        );
+      }
     }
     _anchorMonday = _mondayOf(initialDay);
     final initialDayOffset = (initialDay.weekday - 1).clamp(
@@ -646,6 +668,11 @@ class _TimetableScreenState extends State<TimetableScreen>
     unawaited(CommutePlanService.instance.load(_commuteAccountKey));
     _hydrateFallbackCompletedHomeworkIds();
     _ensureWeekLoaded(0, isInitialLoad: true, prefetchNeighbors: true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.isActiveTab && !_entrancePlayed) {
+        _triggerEntranceAnimation();
+      }
+    });
     // Updates only today's scoped lesson/break clock notifier without rebuilding
     // the full TimetableScreen tree or re-animating day pages.
     _startMinuteTicker();
@@ -736,6 +763,10 @@ class _TimetableScreenState extends State<TimetableScreen>
       if (_isSameDay(_currentDate, current)) {
         _clockNotifier.value = current;
       }
+      _triggerEntranceAnimation(forceReplay: true);
+    } else if (widget.isActiveTab &&
+        oldWidget.entranceEpoch != widget.entranceEpoch) {
+      _triggerEntranceAnimation(forceReplay: true);
     }
     if (oldWidget.isActiveTab && !widget.isActiveTab && _isWeeklyMode) {
       _applyOrientation(weeklyLandscape: false);
@@ -781,8 +812,17 @@ class _TimetableScreenState extends State<TimetableScreen>
     }
   }
 
+  void _triggerEntranceAnimation({bool forceReplay = false}) {
+    if (!mounted) return;
+    if (!forceReplay && _entrancePlayed) return;
+    _entrancePlayed = true;
+    _entranceCtrl.forward(from: 0.0);
+  }
+
   @override
   void dispose() {
+    _entranceCurve.dispose();
+    _entranceCtrl.dispose();
     _setHorizontalSwipeActive(false);
     TintaLiquidGlassManager.appForeground.removeListener(_onAppForegroundChanged);
     WidgetsBinding.instance.removeObserver(this);
@@ -1003,6 +1043,9 @@ class _TimetableScreenState extends State<TimetableScreen>
         if (isInitialLoad || !_isInitialLoadComplete) {
           _isInitialLoadComplete = true;
           _isLoading = false;
+          if (widget.isActiveTab) {
+            _triggerEntranceAnimation(forceReplay: true);
+          }
         }
         final updatedPage = _pageForWeekAndDay(
           currentPos.weekOffset,
@@ -1097,6 +1140,9 @@ class _TimetableScreenState extends State<TimetableScreen>
         if (isInitialLoad || !_isInitialLoadComplete) {
           _isInitialLoadComplete = true;
           _isLoading = false;
+          if (widget.isActiveTab) {
+            _triggerEntranceAnimation(forceReplay: true);
+          }
         }
       });
     } finally {
@@ -1395,7 +1441,29 @@ class _TimetableScreenState extends State<TimetableScreen>
                 dissolveHeight: min.enabled ? 20.0 : 28.0,
                 child: child!,
               ),
-              child: VerticalScrollEdgeFades(
+              child: AnimatedBuilder(
+                animation: _entranceCurve,
+                builder: (_, animatedChild) {
+                  if (_entranceCtrl.status == AnimationStatus.completed) {
+                    return animatedChild!;
+                  }
+                  final t = _entranceCurve.value.clamp(0.0, 1.0);
+                  final opacity = 0.25 + (0.75 * t);
+                  final dy = (1.0 - t) * 14.0;
+                  final scale = 0.986 + (0.014 * t);
+                  return Opacity(
+                    opacity: opacity,
+                    child: Transform.translate(
+                      offset: Offset(0.0, dy),
+                      child: Transform.scale(
+                        scale: scale,
+                        alignment: Alignment.topCenter,
+                        child: animatedChild,
+                      ),
+                    ),
+                  );
+                },
+                child: VerticalScrollEdgeFades(
                   key: const ValueKey<String>('timetable-lesson-list-fade'),
                   prefs: effectivePrefs,
                   topHeaderHeight: 0.0,
@@ -1606,6 +1674,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                               ),
                         ),
                       ),
+              ),
             ),
           ),
         ),
@@ -2689,6 +2758,28 @@ class _TimetableScreenState extends State<TimetableScreen>
         _inFlightWeekLoads.containsKey(weekOffset);
 
     final dayName = _weekdayFullNames[(day.weekday - 1).clamp(0, 6)];
+    final nowLocal = _now();
+    final todayDateOnly = DateUtils.dateOnly(nowLocal);
+    final dayDateOnly = DateUtils.dateOnly(day);
+    final scheduleForDay = _schoolYearSchedule ??
+        SchoolYearScheduleService.buildNationalHungarianSchedule(
+          SchoolYearScheduleService.resolveSchoolYearStart(day),
+        );
+    final activeBreakForDay = SchoolYearScheduleService.resolveActiveBreakOn(
+      scheduleForDay,
+      day,
+      referenceDate: nowLocal,
+    );
+    final upcomingBreakForDay =
+        activeBreakForDay == null && dayDateOnly.isAfter(todayDateOnly)
+            ? SchoolYearScheduleService.resolveUpcomingBreakOn(
+                scheduleForDay,
+                dayDateOnly,
+              )
+            : null;
+    final onlyPlaceholdersOrEmpty = dayLessons.isEmpty ||
+        dayLessons.every(_isBreakOrNonLessonPlaceholder);
+    final showBreakCard = activeBreakForDay != null && onlyPlaceholdersOrEmpty;
     final resolvedCommute =
         CommutePlanService.instance.getCached(_commuteAccountKey).resolveForDate(day);
     final morningCommuteLegs = resolvedCommute.schedule.morningLegs;
@@ -2814,7 +2905,20 @@ class _TimetableScreenState extends State<TimetableScreen>
                 : null,
           ),
         ),
-      if (dayLessons.isEmpty)
+      if (upcomingBreakForDay != null && !showBreakCard)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _buildUpcomingBreakBanner(
+            theme,
+            scheme,
+            upcomingBreakForDay,
+          ),
+        ),
+      if (showBreakCard)
+        RepaintBoundary(
+          child: _buildEmptyLessonsCard(theme, scheme, day: day),
+        )
+      else if (dayLessons.isEmpty)
         isWeekFetching
             ? TimetableSkeletonList(
                 key: ValueKey<String>(
@@ -3306,25 +3410,149 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
+  bool _isBreakOrNonLessonPlaceholder(Lesson lesson) {
+    if (isInactivePlaceholderLesson(lesson)) return true;
+    final typeName = sanitizeKretaString(lesson.type.name).toLowerCase();
+    final typeDesc = sanitizeKretaString(lesson.type.description).toLowerCase();
+    final subj = sanitizeKretaString(lesson.subject?.name).toLowerCase();
+    final name = sanitizeKretaString(lesson.name).toLowerCase();
+    final combined = '$typeName $typeDesc $subj $name';
+    return combined.contains('munkaszuneti') ||
+        combined.contains('munkaszüneti') ||
+        combined.contains('nem orarendi') ||
+        combined.contains('nem órarendi') ||
+        combined.contains('tanitasi szunet') ||
+        combined.contains('tanítási szünet') ||
+        combined.contains('teli szunet') ||
+        combined.contains('téli szünet') ||
+        combined.contains('tavaszi szunet') ||
+        combined.contains('tavaszi szünet') ||
+        combined.contains('oszi szunet') ||
+        combined.contains('őszi szünet') ||
+        combined.contains('nyari szunet') ||
+        combined.contains('nyári szünet') ||
+        (lesson.subject == null && combined.contains('szünet'));
+  }
+
+  Widget _buildUpcomingBreakBanner(
+    ThemeData theme,
+    ColorScheme scheme,
+    UpcomingSchoolBreakInfo upcoming,
+  ) {
+    const breakAccent = Color(0xFF10B981);
+    final fg = OledTheme.semanticForeground(breakAccent, theme.brightness);
+    final days = upcoming.daysUntilStart;
+    return SoftGlassCard(
+      key: const ValueKey<String>('timetable-upcoming-break-banner'),
+      prefs: widget.prefs,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      borderRadius: OledTheme.cardRadius,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: breakAccent.withValues(alpha: 0.14),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: breakAccent.withValues(alpha: 0.28),
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              Icons.event_available_rounded,
+              color: fg,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  uwu(
+                    upcoming.breakName.toUpperCase(),
+                    enabled: widget.prefs.uwuModeEnabled,
+                  ),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 10.5,
+                    letterSpacing: 0.7,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  uwu(
+                    'Még $days nap van hátra a szünetig — Kitartás, már csak $days nap!',
+                    enabled: widget.prefs.uwuModeEnabled,
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurface.withValues(alpha: 0.82),
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildEmptyLessonsCard(
     ThemeData theme,
     ColorScheme scheme, {
     DateTime? day,
   }) {
     if (day != null) {
+      final nowLocal = _now();
+      final todayDateOnly = DateUtils.dateOnly(nowLocal);
       final schedule = _schoolYearSchedule ??
           SchoolYearScheduleService.buildNationalHungarianSchedule(
             SchoolYearScheduleService.resolveSchoolYearStart(day),
           );
-      final activeBreak =
-          SchoolYearScheduleService.resolveActiveBreakOn(schedule, day);
+      final activeBreak = SchoolYearScheduleService.resolveActiveBreakOn(
+        schedule,
+        day,
+        referenceDate: nowLocal,
+      );
+      final festiveHoliday = SchoolYearScheduleService.resolveFestiveHolidayOn(
+        day,
+        schedule: schedule,
+      );
       if (activeBreak != null) {
-        const breakAccent = Color(0xFF10B981);
+        final breakStart = DateUtils.dateOnly(activeBreak.event.startDate.toLocal());
+        final isFutureBreak = breakStart.isAfter(todayDateOnly);
+        final daysUntilStart = isFutureBreak
+            ? DateTime.utc(breakStart.year, breakStart.month, breakStart.day)
+                .difference(
+                  DateTime.utc(
+                    todayDateOnly.year,
+                    todayDateOnly.month,
+                    todayDateOnly.day,
+                  ),
+                )
+                .inDays
+            : 0;
+        final breakAccent = festiveHoliday?.accentColor ?? const Color(0xFF10B981);
         final fg = OledTheme.semanticForeground(breakAccent, theme.brightness);
         final nextSchoolStr =
             SchoolYearScheduleService.formatHungarianDateWithWeekday(
           activeBreak.nextSchoolDay,
         );
+        final headline = festiveHoliday != null
+            ? festiveHoliday.title
+            : (isFutureBreak
+                ? 'Közelgő: ${activeBreak.breakName}'
+                : 'Kellemes szünetet!');
+        final countdownLine = isFutureBreak
+            ? 'Még $daysUntilStart nap van hátra a szünetig — Kitartás, már csak $daysUntilStart nap!'
+            : 'Még ${activeBreak.daysRemaining} nap van hátra a szünetből.';
         return SoftGlassCard(
           key: const ValueKey<String>('timetable-break-empty-card'),
           prefs: widget.prefs,
@@ -3345,7 +3573,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                 ),
                 alignment: Alignment.center,
                 child: Icon(
-                  Icons.beach_access_rounded,
+                  festiveHoliday?.icon ?? Icons.beach_access_rounded,
                   color: fg,
                   size: 22,
                 ),
@@ -3357,7 +3585,9 @@ class _TimetableScreenState extends State<TimetableScreen>
                   children: [
                     Text(
                       uwu(
-                        activeBreak.breakName.toUpperCase(),
+                        festiveHoliday != null
+                            ? '${festiveHoliday.badgeLabel} • ${activeBreak.breakName.toUpperCase()}'
+                            : activeBreak.breakName.toUpperCase(),
                         enabled: widget.prefs.uwuModeEnabled,
                       ),
                       style: theme.textTheme.labelSmall?.copyWith(
@@ -3369,7 +3599,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                     const SizedBox(height: 3),
                     Text(
                       uwu(
-                        'Kellemes szünetet!',
+                        headline,
                         enabled: widget.prefs.uwuModeEnabled,
                       ),
                       style: theme.textTheme.titleMedium?.copyWith(
@@ -3377,14 +3607,26 @@ class _TimetableScreenState extends State<TimetableScreen>
                         color: scheme.onSurface,
                       ),
                     ),
+                    if (festiveHoliday != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        uwu(
+                          festiveHoliday.subtitle,
+                          enabled: widget.prefs.uwuModeEnabled,
+                        ),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurface.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 4),
                     Text(
                       uwu(
-                        'Még ${activeBreak.daysRemaining} nap van hátra a szünetből.',
+                        countdownLine,
                         enabled: widget.prefs.uwuModeEnabled,
                       ),
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurface.withValues(alpha: 0.78),
+                        color: scheme.onSurface.withValues(alpha: 0.84),
                         fontWeight: FontWeight.w600,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
@@ -3399,6 +3641,80 @@ class _TimetableScreenState extends State<TimetableScreen>
                         color: fg,
                         fontWeight: FontWeight.w700,
                         fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+      if (festiveHoliday != null) {
+        final fg = OledTheme.semanticForeground(
+          festiveHoliday.accentColor,
+          theme.brightness,
+        );
+        return SoftGlassCard(
+          key: const ValueKey<String>('timetable-holiday-empty-card'),
+          prefs: widget.prefs,
+          padding: const EdgeInsets.all(18),
+          borderRadius: OledTheme.cardRadius,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: festiveHoliday.accentColor.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: festiveHoliday.accentColor.withValues(alpha: 0.30),
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  festiveHoliday.icon,
+                  color: fg,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      uwu(
+                        festiveHoliday.badgeLabel,
+                        enabled: widget.prefs.uwuModeEnabled,
+                      ),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.7,
+                        color: fg,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      uwu(
+                        festiveHoliday.title,
+                        enabled: widget.prefs.uwuModeEnabled,
+                      ),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      uwu(
+                        festiveHoliday.subtitle,
+                        enabled: widget.prefs.uwuModeEnabled,
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurface.withValues(alpha: 0.78),
                       ),
                     ),
                   ],
