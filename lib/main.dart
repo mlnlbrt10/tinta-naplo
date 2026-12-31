@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'providers/app_providers.dart';
 import 'screens/home_screen.dart';
@@ -15,9 +16,12 @@ import 'services/dynamic_icon_service.dart';
 import 'services/home_widget_sync_service.dart';
 import 'services/kreta_client.dart';
 import 'services/kreta_notification_service.dart';
+import 'services/school_year_schedule_service.dart';
+import 'services/tinta_wrapped_service.dart';
 import 'services/token_storage_service.dart';
 import 'services/wear_sync_service.dart';
 import 'theme/oled_theme.dart';
+import 'utils/greeting_utils.dart';
 import 'utils/platform_support.dart';
 import 'utils/uwu_helper.dart';
 import 'widgets/christmas_snowfall_overlay.dart';
@@ -87,6 +91,9 @@ class _TintaNaploAppState extends State<TintaNaploApp>
 
   StoredSession? _session;
   DashboardData? _cachedDashboard;
+  SchoolYearSchedule? _initialSchoolYearSchedule;
+  Set<String>? _initialDismissedUnexcusedIds;
+  bool? _initialWrappedBannerDismissed;
   UserProfilePrefs? _lastSyncedPrefs;
   int _lastObservedPrefsVersion = -1;
   UserProfilePrefs get _prefs => _settingsProvider.prefs;
@@ -297,6 +304,93 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     super.dispose();
   }
 
+  Future<({
+    SchoolYearSchedule? schedule,
+    Set<String>? dismissedUnexcusedIds,
+    bool? wrappedBannerDismissed,
+  })> _hydrateHomeStartupState({
+    required StoredSession? session,
+    required DashboardData? cache,
+    required UserProfilePrefs prefs,
+  }) async {
+    if (session == null && !prefs.demoModeEnabled) {
+      return (
+        schedule: null,
+        dismissedUnexcusedIds: null,
+        wrappedBannerDismissed: null,
+      );
+    }
+    final activeSession =
+        session ?? DemoDataService.instance.buildDemoSession();
+    final acctKey = TokenStorageService.accountKeyForSession(activeSession);
+    final now = DateTime.now();
+
+    final scheduleFuture = SchoolYearScheduleService.instance
+        .loadCachedOrFallback(
+          student: cache?.student,
+          instituteCode: activeSession.instituteCode,
+          nowOverride: now,
+        )
+        .timeout(
+          const Duration(milliseconds: 250),
+          onTimeout: () =>
+              SchoolYearScheduleService.buildNationalHungarianSchedule(
+            SchoolYearScheduleService.resolveSchoolYearStart(now),
+          ),
+        )
+        .catchError(
+          (_) => SchoolYearScheduleService.buildNationalHungarianSchedule(
+            SchoolYearScheduleService.resolveSchoolYearStart(now),
+          ),
+        );
+
+    final dismissedFuture = () async {
+      try {
+        final sp = await SharedPreferences.getInstance();
+        return (sp.getStringList('dismissed_unexcused_omission_ids_$acctKey') ??
+                const <String>[])
+            .toSet();
+      } catch (_) {
+        return <String>{};
+      }
+    }();
+
+    final wrappedFuture = () async {
+      final period = TintaWrappedService.activeAutoBannerPeriod(now);
+      if (period == null) return true;
+      try {
+        return await TintaWrappedService.isBannerDismissed(
+          period: period,
+          now: now,
+          accountKey: acctKey,
+        );
+      } catch (_) {
+        return false;
+      }
+    }();
+
+    final funFactsFuture = (prefs.greetingSubtitleMode ==
+                GreetingSubtitleMode.funFacts &&
+            !prefs.minimalistModeEnabled &&
+            !GreetingUtils.hasFunFactsLoaded)
+        ? GreetingUtils.ensureFunFactsLoaded()
+            .timeout(const Duration(milliseconds: 120), onTimeout: () => const [])
+            .catchError((_) => const <String>[])
+        : Future<void>.value();
+
+    final hydrated = await Future.wait<Object?>([
+      scheduleFuture,
+      dismissedFuture,
+      wrappedFuture,
+      funFactsFuture,
+    ]);
+    return (
+      schedule: hydrated[0] as SchoolYearSchedule?,
+      dismissedUnexcusedIds: hydrated[1] as Set<String>?,
+      wrappedBannerDismissed: hydrated[2] as bool?,
+    );
+  }
+
   Future<void> _restoreSavedSessionAndPrefs() async {
     StoredSession? restoredSession;
     UserProfilePrefs restoredPrefs = _settingsProvider.prefs;
@@ -406,6 +500,12 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     }
 
     if (!mounted) return;
+    final hydratedHome = await _hydrateHomeStartupState(
+      session: restoredSession,
+      cache: restoredCache,
+      prefs: restoredPrefs,
+    );
+    if (!mounted) return;
     if (restoredCache != null) {
       _commuteProvider.setLessons(restoredCache.todaysLessons);
       if (restoredSession != null && restoredCache.student != null) {
@@ -425,6 +525,9 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     _set(() {
       _session = restoredSession;
       _cachedDashboard = restoredCache;
+      _initialSchoolYearSchedule = hydratedHome.schedule;
+      _initialDismissedUnexcusedIds = hydratedHome.dismissedUnexcusedIds;
+      _initialWrappedBannerDismissed = hydratedHome.wrappedBannerDismissed;
       _isRestoringSession = false;
     });
     // Wait two frames so HomeScreen finishes initial layout and GPU rasterization
@@ -646,6 +749,11 @@ class _TintaNaploAppState extends State<TintaNaploApp>
         _set(() {
           _session = session;
           _cachedDashboard = cached;
+          if (!preserveCache) {
+            _initialSchoolYearSchedule = null;
+            _initialDismissedUnexcusedIds = null;
+            _initialWrappedBannerDismissed = null;
+          }
         });
         if (isAndroidPlatform) {
           unawaited(
@@ -737,9 +845,18 @@ class _TintaNaploAppState extends State<TintaNaploApp>
         );
       }
       if (!mounted || switchGen != _accountSwitchGeneration) return;
+      final hydratedHome = await _hydrateHomeStartupState(
+        session: switched,
+        cache: cached,
+        prefs: _prefs,
+      );
+      if (!mounted || switchGen != _accountSwitchGeneration) return;
       _set(() {
         _session = switched;
         _cachedDashboard = cached;
+        _initialSchoolYearSchedule = hydratedHome.schedule;
+        _initialDismissedUnexcusedIds = hydratedHome.dismissedUnexcusedIds;
+        _initialWrappedBannerDismissed = hydratedHome.wrappedBannerDismissed;
       });
       TokenStorageService.sessionNotifier.value = switched;
       _navigatorKey.currentState?.popUntil((route) => route.isFirst);
@@ -833,6 +950,9 @@ class _TintaNaploAppState extends State<TintaNaploApp>
     _set(() {
       _session = null;
       _cachedDashboard = null;
+      _initialSchoolYearSchedule = null;
+      _initialDismissedUnexcusedIds = null;
+      _initialWrappedBannerDismissed = null;
     });
     _navigatorKey.currentState?.popUntil((route) => route.isFirst);
   }
@@ -1020,6 +1140,9 @@ class _TintaNaploAppState extends State<TintaNaploApp>
               key: ValueKey<String>('home-acct-$activeAccountKey'),
               initialSession: activeSession,
               initialCachedData: _cachedDashboard,
+              initialSchoolYearSchedule: _initialSchoolYearSchedule,
+              initialDismissedUnexcusedIds: _initialDismissedUnexcusedIds,
+              initialWrappedBannerDismissed: _initialWrappedBannerDismissed,
               kretaClient: _kretaClient,
               prefs: _prefs,
               initialTabIndex: _activeMainTabIndex,

@@ -539,6 +539,12 @@ class _LiquidInteractivePhysics {
   bool clampToTrackBounds = false;
   bool softFluidPhysics = false;
   double _edgePressure = 0.0;
+  double _edgePressureVel = 0.0;
+  double _targetEdgePressure = 0.0;
+  int _edgeAnchorSign = 0;
+
+  double get edgePressure => _edgePressure;
+  int get edgeAnchorSign => _edgeAnchorSign;
 
   bool get liquidGlassEnabled => _liquidGlassEnabled;
   LiquidGlassMode get liquidGlassMode => _liquidGlassMode;
@@ -605,6 +611,9 @@ class _LiquidInteractivePhysics {
       _horizontalDragActive = false;
       _primaryPointerId = null;
       _edgePressure = 0.0;
+      _edgePressureVel = 0.0;
+      _targetEdgePressure = 0.0;
+      _edgeAnchorSign = 0;
       _downGlobalPos = null;
       _renderedVel = 0.0;
       _renderedPosY = 0.0;
@@ -763,11 +772,28 @@ class _LiquidInteractivePhysics {
         _renderedVelY += accelY * h;
         _renderedPosY += _renderedVelY * h;
       }
+
+      if (clampToTrackBounds &&
+          (_edgePressure != 0.0 ||
+              _edgePressureVel != 0.0 ||
+              _targetEdgePressure != 0.0)) {
+        final edgeStiffness = isInteracting ? 420.0 : 340.0;
+        final edgeDamping = isInteracting ? 28.0 : 18.0;
+        final dispE = _edgePressure - _targetEdgePressure;
+        final accelE = (-edgeStiffness * dispE) - (edgeDamping * _edgePressureVel);
+        _edgePressureVel += accelE * h;
+        _edgePressure = (_edgePressure + _edgePressureVel * h).clamp(-0.22, 1.0);
+      }
     }
 
-    if (!isInteracting && _edgePressure != 0.0) {
-      _edgePressure *= math.exp(-rawDt * 18.0);
-      if (_edgePressure.abs() < 0.002) _edgePressure = 0.0;
+    if (clampToTrackBounds &&
+        (_edgePressure - _targetEdgePressure).abs() < 0.002 &&
+        _edgePressureVel.abs() < 0.01) {
+      _edgePressure = _targetEdgePressure;
+      _edgePressureVel = 0.0;
+      if (_targetEdgePressure == 0.0) {
+        _edgeAnchorSign = 0;
+      }
     }
 
     if (_tapSlideActive && !isInteracting) {
@@ -793,14 +819,28 @@ class _LiquidInteractivePhysics {
         _renderedVel.abs() < 0.002;
     final ySettled = (_renderedPosY - targetY).abs() < 0.02 &&
         _renderedVelY.abs() < 0.25;
+    final edgeSettled = !clampToTrackBounds ||
+        ((_edgePressure - _targetEdgePressure).abs() < 0.002 &&
+            _edgePressureVel.abs() < 0.01);
     final tapReboundSettled =
         !_tapSlideActive || (_arrivalReboundActive && _arrivalReboundT >= 1.0);
 
-    if (!isInteracting && xSettled && ySettled && tapReboundSettled) {
+    if (!isInteracting &&
+        xSettled &&
+        ySettled &&
+        edgeSettled &&
+        tapReboundSettled) {
       _renderedPos = targetX;
       _renderedVel = 0.0;
       _renderedPosY = targetY;
       _renderedVelY = 0.0;
+      if (clampToTrackBounds) {
+        _edgePressure = _targetEdgePressure;
+        _edgePressureVel = 0.0;
+        if (_targetEdgePressure == 0.0) {
+          _edgeAnchorSign = 0;
+        }
+      }
       _tapSlideActive = false;
       _tapSlidePeakProgress = 0.0;
       _arrivalReboundActive = false;
@@ -1006,7 +1046,8 @@ class _LiquidInteractivePhysics {
     if (dx < c0) {
       if (!_liquidGlassEnabled) return 0.0;
       if (clampToTrackBounds) {
-        _edgePressure = -(1.0 - math.exp(-(c0 - dx) / 36.0));
+        _edgeAnchorSign = -1;
+        _targetEdgePressure = 1.0 - math.exp(-(c0 - dx) / 34.0);
         return 0.0;
       }
       final overscrollPx =
@@ -1016,7 +1057,8 @@ class _LiquidInteractivePhysics {
     if (dx > cn) {
       if (!_liquidGlassEnabled) return (n - 1).toDouble();
       if (clampToTrackBounds) {
-        _edgePressure = 1.0 - math.exp(-(dx - cn) / 36.0);
+        _edgeAnchorSign = 1;
+        _targetEdgePressure = 1.0 - math.exp(-(dx - cn) / 34.0);
         return (n - 1).toDouble();
       }
       final overscrollPx =
@@ -1024,7 +1066,7 @@ class _LiquidInteractivePhysics {
       return (n - 1) + (overscrollPx / _rightEdgeSpan());
     }
     if (clampToTrackBounds) {
-      _edgePressure = 0.0;
+      _targetEdgePressure = 0.0;
     }
     for (int i = 0; i < n - 1; i++) {
       final ci = slotRects[i].center.dx;
@@ -1129,20 +1171,29 @@ class _LiquidInteractivePhysics {
 
     if (softFluidPhysics) {
       final velXNorm = (velX.abs() / 9.0).clamp(0.0, 1.0);
+      final squashT =
+          (clampToTrackBounds && _edgeAnchorSign != 0)
+              ? _edgePressure.clamp(-0.22, 1.0)
+              : 0.0;
+      final pressFade = 1.0 - squashT.clamp(0.0, 1.0);
       final pressSquishX = clampToTrackBounds
-          ? (1.0 + 0.035 * pressProgress)
+          ? (1.0 + 0.035 * pressProgress * pressFade)
           : 1.0;
       final pressSquishY = clampToTrackBounds
-          ? (1.0 - 0.045 * pressProgress)
+          ? (1.0 - 0.045 * pressProgress * pressFade)
           : 1.0;
-      final edgeCompX = 1.0 - (_edgePressure.abs() * 0.06);
+      // Elastic wall compression: outer side stays anchored flush to the track
+      // boundary (via Alignment.centerLeft/centerRight) while the opposite edge
+      // squishes inward up to 22% with subtle vertical volume preservation.
+      final edgeCompX = 1.0 - (squashT * 0.22);
+      final edgeBulgeY = 1.0 + (squashT * 0.085);
       final hStretch = (1.0 + (velXNorm * 0.09 * stretchMult)) * edgeCompX;
-      final vStretch = 1.0 - (velXNorm * 0.075 * stretchMult);
+      final vStretch = (1.0 - (velXNorm * 0.075 * stretchMult)) * edgeBulgeY;
       final scaleX = hStretch * holdScale * pressSquishX;
       final scaleY = vStretch * holdScale * pressSquishY;
       final signedDir = velX.abs() > 0.2
           ? (velX / 9.0).clamp(-1.0, 1.0)
-          : _edgePressure.clamp(-1.0, 1.0);
+          : 0.0;
       final maxIdx = math
           .max(0, math.max(_itemCount, slotRects.length) - 1)
           .toDouble();
@@ -1310,11 +1361,25 @@ class _LiquidInteractivePhysics {
     final xSettled = (_renderedPos - effectiveTarget).abs() < 0.0005 &&
         _renderedVel.abs() < 0.002;
     final ySettled = _renderedPosY.abs() < 0.02 && _renderedVelY.abs() < 0.25;
-    if (!keepInteracting && xSettled && ySettled && !_tapSlideActive) {
+    final edgeSettled = !clampToTrackBounds ||
+        ((_edgePressure - _targetEdgePressure).abs() < 0.002 &&
+            _edgePressureVel.abs() < 0.01);
+    if (!keepInteracting &&
+        xSettled &&
+        ySettled &&
+        edgeSettled &&
+        !_tapSlideActive) {
       _renderedPos = effectiveTarget;
       _renderedVel = 0.0;
       _renderedPosY = 0.0;
       _renderedVelY = 0.0;
+      if (clampToTrackBounds) {
+        _edgePressure = _targetEdgePressure;
+        _edgePressureVel = 0.0;
+        if (_targetEdgePressure == 0.0) {
+          _edgeAnchorSign = 0;
+        }
+      }
       pillAnim.value = effectiveTarget;
       offsetYAnim.value = 0.0;
       _stopPhysicsTicker();
@@ -1436,7 +1501,7 @@ class _LiquidInteractivePhysics {
 
     isInteracting = false;
     _dragTargetPosY = 0.0;
-    _edgePressure = 0.0;
+    _targetEdgePressure = 0.0;
     _lastPointerX = null;
     _lastPointerTimeUs = 0;
     _isExternalFollowing = false;
@@ -1484,7 +1549,7 @@ class _LiquidInteractivePhysics {
     _downGlobalPos = null;
     _longPressActive = false;
     _horizontalDragActive = false;
-    _edgePressure = 0.0;
+    _targetEdgePressure = 0.0;
     _primaryPointerId = null;
 
     if (isInteracting) {
@@ -1590,7 +1655,7 @@ class _LiquidInteractivePhysics {
           final stillGrabbed = isInteracting ||
               _longPressActive ||
               _horizontalDragActive ||
-              _edgePressure != 0.0 ||
+              _targetEdgePressure != 0.0 ||
               (pressAnim.value > 0.0 &&
                   pressAnim.status != AnimationStatus.reverse);
           if (stillGrabbed) {
@@ -2036,16 +2101,38 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
                 );
                 final scaleX = dropletTransform.storage[0].abs();
                 final scaleY = dropletTransform.storage[5].abs();
-                final extraHalfW = widget.clampToTrackBounds
-                    ? math.max(0.0, (scaleX - 1.0) * pillRect.width * 0.5)
+                final edgeSign =
+                    widget.clampToTrackBounds ? _physics.edgeAnchorSign : 0;
+                final transformAlignment = edgeSign < 0
+                    ? Alignment.centerLeft
+                    : (edgeSign > 0 ? Alignment.centerRight : Alignment.center);
+                final extraLeftW = widget.clampToTrackBounds
+                    ? (edgeSign < 0
+                        ? 0.0
+                        : (edgeSign > 0
+                            ? math.max(0.0, (scaleX - 1.0) * pillRect.width)
+                            : math.max(
+                                0.0,
+                                (scaleX - 1.0) * pillRect.width * 0.5,
+                              )))
+                    : 0.0;
+                final extraRightW = widget.clampToTrackBounds
+                    ? (edgeSign > 0
+                        ? 0.0
+                        : (edgeSign < 0
+                            ? math.max(0.0, (scaleX - 1.0) * pillRect.width)
+                            : math.max(
+                                0.0,
+                                (scaleX - 1.0) * pillRect.width * 0.5,
+                              )))
                     : 0.0;
                 final extraHalfH = widget.clampToTrackBounds
                     ? math.max(0.0, (scaleY - 1.0) * pillRect.height * 0.5)
                     : 0.0;
                 final maxRawLeft =
                     math.max(0.0, constraints.maxWidth - pillRect.width);
-                final minLeft = math.min(extraHalfW, maxRawLeft * 0.5);
-                final maxLeft = math.max(minLeft, maxRawLeft - extraHalfW);
+                final minLeft = math.min(extraLeftW, maxRawLeft * 0.5);
+                final maxLeft = math.max(minLeft, maxRawLeft - extraRightW);
                 final double clampedLeft = widget.clampToTrackBounds
                     ? pillRect.left.clamp(minLeft, maxLeft).toDouble()
                     : pillRect.left;
@@ -2065,7 +2152,7 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
                   child: IgnorePointer(
                     child: Transform(
                       transform: dropletTransform,
-                      alignment: Alignment.center,
+                      alignment: transformAlignment,
                       child: _LiquidPillMotionScope(
                         highlightBias: highlightBias,
                         mode: resolvedLiquidGlassMode,

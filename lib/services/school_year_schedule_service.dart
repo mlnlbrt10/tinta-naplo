@@ -790,7 +790,7 @@ class SchoolYearScheduleService {
         id: 'march_15',
         badgeLabel: 'NEMZETI ÜNNEP',
         title: 'Kellemes ünnepeket!',
-        subtitle: 'Március 15. – 1848–49-es forradalom és szabadságharc emléknapja',
+        subtitle: 'Március 15. • 1848-49-es forradalom és szabadságharc emléknapja',
         icon: Icons.flag_rounded,
         accentColor: Color(0xFF10B981),
       );
@@ -800,7 +800,7 @@ class SchoolYearScheduleService {
         id: 'may_1',
         badgeLabel: 'ÜNNEPNAP',
         title: 'Kellemes ünnepeket!',
-        subtitle: 'Május 1. – A munka ünnepe, pihenj egy nagyot!',
+        subtitle: 'Május 1. • A munka ünnepe, pihenj egy nagyot!',
         icon: Icons.wb_sunny_rounded,
         accentColor: Color(0xFFF59E0B),
       );
@@ -810,7 +810,7 @@ class SchoolYearScheduleService {
         id: 'aug_20',
         badgeLabel: 'NEMZETI ÜNNEP',
         title: 'Kellemes ünnepeket!',
-        subtitle: 'Augusztus 20. – Az államalapítás ünnepe',
+        subtitle: 'Augusztus 20. • Az államalapítás ünnepe',
         icon: Icons.celebration_rounded,
         accentColor: Color(0xFFEF4444),
       );
@@ -820,7 +820,7 @@ class SchoolYearScheduleService {
         id: 'oct_23',
         badgeLabel: 'NEMZETI ÜNNEP',
         title: 'Kellemes ünnepeket!',
-        subtitle: 'Október 23. – 1956-os forradalom és szabadságharc emléknapja',
+        subtitle: 'Október 23. • 1956-os forradalom és szabadságharc emléknapja',
         icon: Icons.flag_rounded,
         accentColor: Color(0xFF10B981),
       );
@@ -830,7 +830,7 @@ class SchoolYearScheduleService {
         id: 'nov_1',
         badgeLabel: 'ÜNNEPNAP',
         title: 'Kellemes ünnepeket!',
-        subtitle: 'Mindenszentek – Békés pihenést és elcsendesedést!',
+        subtitle: 'Mindenszentek • Békés pihenést és elcsendesedést!',
         icon: Icons.auto_awesome_rounded,
         accentColor: Color(0xFF8B5CF6),
       );
@@ -1110,7 +1110,7 @@ class SchoolYearScheduleService {
     final letterMatches =
         RegExp(r'[a-zA-ZáéíóöőúüűÁÉÍÓÖŐÚÜŰ]').allMatches(trimmed).length;
     if (letterMatches < 3) return true;
-    if (RegExp(r'^[\d\.\-\–—\/\s:]+$').hasMatch(trimmed)) return true;
+    if (RegExp('^[\\d\\.\\-\u2013\u2014/\\s:]+\$').hasMatch(trimmed)) return true;
 
     final norm = _normalizeHu(trimmed);
     const junkTokens = [
@@ -2510,10 +2510,10 @@ class SchoolYearScheduleService {
         .replaceAll(RegExp(r'<li[^>]*>', caseSensitive: false), '\n• ')
         .replaceAll(RegExp(r'<[^>]+>'), ' ')
         .replaceAll('&nbsp;', ' ')
-        .replaceAll('&ndash;', '–')
-        .replaceAll('&#8211;', '–')
-        .replaceAll('&mdash;', '—')
-        .replaceAll('&#8212;', '—')
+        .replaceAll('&ndash;', '\u2013')
+        .replaceAll('&#8211;', '\u2013')
+        .replaceAll('&mdash;', '\u2014')
+        .replaceAll('&#8212;', '\u2014')
         .replaceAll('&aacute;', 'á')
         .replaceAll('&Aacute;', 'Á')
         .replaceAll('&eacute;', 'é')
@@ -2641,7 +2641,7 @@ class SchoolYearScheduleService {
   })? _extractShortNumericDateRangeWithSpan(String text, int startYear) {
     final norm = _normalizeHu(text);
     final shortRange = RegExp(
-      r'\b(0?[1-9]|1[0-2])\.\s*(0?[1-9]|[12]\d|3[01])\.?\s*[-–—]\s*(?:(0?[1-9]|1[0-2])\.\s*)?(0?[1-9]|[12]\d|3[01])\.?',
+      '\\b(0?[1-9]|1[0-2])\\.\\s*(0?[1-9]|[12]\\d|3[01])\\.?\\s*[-\u2013\u2014]\\s*(?:(0?[1-9]|1[0-2])\\.\\s*)?(0?[1-9]|[12]\\d|3[01])\\.?',
     ).firstMatch(norm);
     if (shortRange != null) {
       final m1 = int.parse(shortRange.group(1)!);
@@ -2853,7 +2853,7 @@ class SchoolYearScheduleService {
     final hasStructure = raw.contains('|') ||
         raw.startsWith('•') ||
         raw.contains(':') ||
-        raw.contains('–') ||
+        raw.contains('\u2013') ||
         raw.contains(' - ');
     if (!hasStructure) return null;
 
@@ -2889,8 +2889,8 @@ class SchoolYearScheduleService {
     var clean = raw
         .replaceAll('|', ' ')
         .replaceAll('•', ' ')
-        .replaceAll(RegExp(r'^[\s\-–—:.,;•*#0-9\)]+'), '')
-        .replaceAll(RegExp(r'[\s\-–—:.,;]+$'), '')
+        .replaceAll(RegExp('^[\\s\\-\u2013\u2014:.,;•*#0-9\\)]+'), '')
+        .replaceAll(RegExp('[\\s\\-\u2013\u2014:.,;]+\$'), '')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (clean.length > 76) {
@@ -2912,7 +2912,7 @@ class SchoolYearScheduleService {
 
     // Pattern 1: Named range "2026. november 14-15." or "okt. 23. - nov. 1."
     final namedRegex = RegExp(
-      '(?:(\\d{4})\\.?\\s*)?($monthNames)\\.?\\s+(\\d{1,2})\\.?\\s*(?:[-–—]|(?:tol|-tol))\\s*(?:(\\d{4})\\.?\\s*)?(?:($monthNames)\\.?\\s+)?(\\d{1,2})\\.?(?:-?(?:ig))?',
+      '(?:(\\d{4})\\.?\\s*)?($monthNames)\\.?\\s+(\\d{1,2})\\.?\\s*(?:[-\u2013\u2014]|(?:tol|-tol))\\s*(?:(\\d{4})\\.?\\s*)?(?:($monthNames)\\.?\\s+)?(\\d{1,2})\\.?(?:-?(?:ig))?',
     );
     final namedMatch = namedRegex.firstMatch(norm);
     if (namedMatch != null) {
@@ -2941,7 +2941,7 @@ class SchoolYearScheduleService {
 
     // Pattern 2: Roman month range e.g. "2026. XI. 14-15." or "X. 23. - XI. 1."
     final romanRangeRegex = RegExp(
-      '(?:(\\d{4})\\.?\\s*)?\\b($romanKeys)\\.\\s*(\\d{1,2})\\.?\\s*[-–—]\\s*(?:(\\d{4})\\.?\\s*)?(?:\\b($romanKeys)\\.\\s*)?(\\d{1,2})\\.?',
+      '(?:(\\d{4})\\.?\\s*)?\\b($romanKeys)\\.\\s*(\\d{1,2})\\.?\\s*[-\u2013\u2014]\\s*(?:(\\d{4})\\.?\\s*)?(?:\\b($romanKeys)\\.\\s*)?(\\d{1,2})\\.?',
     );
     final romanRangeMatch = romanRangeRegex.firstMatch(norm);
     if (romanRangeMatch != null) {
@@ -2970,7 +2970,7 @@ class SchoolYearScheduleService {
 
     // Pattern 3: Numeric range "2026.10.23 - 2026.11.01", "2026.12.19 - 01.03.", "2026. 11. 14-15."
     final numRangeRegex = RegExp(
-      r'(\d{4})[.\-]\s*(\d{1,2})[.\-]\s*(\d{1,2})\.?\s*[-–—]\s*(?:(\d{4})[.\-]\s*)?(?:(\d{1,2})[.\-]\s*)?(\d{1,2})\.?',
+      '(\\d{4})[.\\-]\\s*(\\d{1,2})[.\\-]\\s*(\\d{1,2})\\.?\\s*[-\u2013\u2014]\\s*(?:(\\d{4})[.\\-]\\s*)?(?:(\\d{1,2})[.\\-]\\s*)?(\\d{1,2})\\.?',
     );
     final numRange = numRangeRegex.firstMatch(norm);
     if (numRange != null) {

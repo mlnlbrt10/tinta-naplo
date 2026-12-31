@@ -851,6 +851,7 @@ class ChristmasSnowOverlay extends StatefulWidget {
   final bool enabled;
   final Widget child;
   final Widget? backdrop;
+  final Widget? backgroundOverlay;
   final SnowAccumulationController? controller;
   final ValueListenable<bool>? pausedListenable;
   final ValueListenable<int>? resumeEpochListenable;
@@ -860,6 +861,7 @@ class ChristmasSnowOverlay extends StatefulWidget {
     required this.enabled,
     required this.child,
     this.backdrop,
+    this.backgroundOverlay,
     this.controller,
     this.pausedListenable,
     this.resumeEpochListenable,
@@ -995,11 +997,17 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
   @override
   Widget build(BuildContext context) {
     if (!widget.enabled) {
-      if (widget.backdrop == null) return widget.child;
+      if (widget.backdrop == null && widget.backgroundOverlay == null) {
+        return widget.child;
+      }
       return Stack(
         fit: StackFit.expand,
         children: [
-          Positioned.fill(child: widget.backdrop!),
+          if (widget.backdrop != null) Positioned.fill(child: widget.backdrop!),
+          if (widget.backgroundOverlay != null)
+            Positioned.fill(
+              child: IgnorePointer(child: widget.backgroundOverlay!),
+            ),
           widget.child,
         ],
       );
@@ -1054,6 +1062,10 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
           fit: StackFit.expand,
           children: [
             if (widget.backdrop != null) Positioned.fill(child: widget.backdrop!),
+            if (widget.backgroundOverlay != null)
+              Positioned.fill(
+                child: IgnorePointer(child: widget.backgroundOverlay!),
+              ),
             if (isIOSPlatform)
               Positioned.fill(
                 child: IgnorePointer(

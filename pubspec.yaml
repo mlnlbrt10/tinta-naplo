@@ -48,7 +48,6 @@ flutter:
     - assets/images/showcase/showcase_scholarship.webp
     - assets/images/showcase/showcase_absences.webp
     - assets/images/showcase/showcase_themes.webp
-    - assets/screenshots/
   fonts:
     - family: Inter
       fonts:

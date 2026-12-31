@@ -9813,7 +9813,7 @@ class _MoreScreenState extends State<MoreScreen>
                               ),
                               Text(
                                 uwuLabel(
-                                  'Egyedi szöveg minden jegyhez (1–5)',
+                                  'Egyedi szöveg minden jegyhez (1-5)',
                                   enabled: uwuOn,
                                 ),
                                 style: theme.textTheme.labelSmall?.copyWith(
@@ -10015,7 +10015,7 @@ class _MoreScreenState extends State<MoreScreen>
           ),
           title: Text(
             uwuLabel(
-              'Meglepetés üzenetek testreszabása (1–5)',
+              'Meglepetés üzenetek testreszabása (1-5)',
               enabled: activePrefs.uwuModeEnabled,
             ),
             style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),

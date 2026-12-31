@@ -44,7 +44,7 @@ bool isValidSubstituteTeacherName(
   final cleanSub = sanitizeKretaString(substituteTeacher);
   if (cleanSub.isEmpty) return false;
   final lower = cleanSub.toLowerCase();
-  if (lower == 'n/a' || cleanSub == '-' || cleanSub == '—') {
+  if (lower == 'n/a' || cleanSub == '-' || cleanSub == '\u2014') {
     return false;
   }
   final cleanOrig = sanitizeKretaString(originalTeacher);

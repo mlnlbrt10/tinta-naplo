@@ -111,8 +111,8 @@ class Homework extends UidObj {
         .replaceAll('&quot;', '"')
         .replaceAll('&#39;', "'")
         .replaceAll('&apos;', "'")
-        .replaceAll('&ndash;', '–')
-        .replaceAll('&mdash;', '—');
+        .replaceAll('&ndash;', '\u2013')
+        .replaceAll('&mdash;', '\u2014');
     return decoded
         .split('\n')
         .map((line) => line.trim())

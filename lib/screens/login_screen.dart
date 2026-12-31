@@ -223,7 +223,7 @@ class _LoginScreenState extends State<LoginScreen>
                                           ),
                                           child: Text(
                                             uwu(
-                                              'Letisztult, gyors és modern KRÉTA napló — órarend, jegyek, átlagok és értesítések egy helyen.',
+                                              'Letisztult, gyors és modern KRÉTA napló • órarend, jegyek, átlagok és értesítések egy helyen.',
                                               enabled: uwuOn,
                                             ),
                                             textAlign: TextAlign.center,

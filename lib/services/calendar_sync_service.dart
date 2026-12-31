@@ -1047,7 +1047,7 @@ class CalendarSyncService {
           ),
           '',
         )
-        .replaceAll(RegExp(r'[\s\-–—.:]+$'), '')
+        .replaceAll(RegExp('[\\s\\-\u2013\u2014.:]+\$'), '')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (cleaned.isEmpty) cleaned = trimmed;

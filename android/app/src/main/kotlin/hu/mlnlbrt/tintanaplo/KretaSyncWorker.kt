@@ -1104,7 +1104,7 @@ class KretaSyncWorker(
         val cleanSub = KretaNotificationDispatcher.sanitizeKretaText(substitute)
         if (cleanSub.isEmpty()) return false
         val lower = cleanSub.lowercase(Locale.ROOT)
-        if (lower == "n/a" || cleanSub == "-" || cleanSub == "—") return false
+        if (lower == "n/a" || cleanSub == "-" || cleanSub == "\u2014") return false
         val cleanOrig = KretaNotificationDispatcher.sanitizeKretaText(original)
         if (cleanOrig.isNotEmpty() && cleanOrig.equals(cleanSub, ignoreCase = true)) return false
         return true

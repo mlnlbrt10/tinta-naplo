@@ -2302,6 +2302,7 @@ Future<void> showTestInspectionModal(
       subjectName: rawSubject,
       categoryName: test.subject.category.description,
       size: isAndroidPlatform ? 44.0 : 48.0,
+      circular: true,
     ),
     heroTag: heroTag,
     sourceRect: sourceRect,

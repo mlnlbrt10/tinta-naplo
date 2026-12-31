@@ -2759,8 +2759,6 @@ class _TimetableScreenState extends State<TimetableScreen>
 
     final dayName = _weekdayFullNames[(day.weekday - 1).clamp(0, 6)];
     final nowLocal = _now();
-    final todayDateOnly = DateUtils.dateOnly(nowLocal);
-    final dayDateOnly = DateUtils.dateOnly(day);
     final scheduleForDay = _schoolYearSchedule ??
         SchoolYearScheduleService.buildNationalHungarianSchedule(
           SchoolYearScheduleService.resolveSchoolYearStart(day),
@@ -2770,13 +2768,6 @@ class _TimetableScreenState extends State<TimetableScreen>
       day,
       referenceDate: nowLocal,
     );
-    final upcomingBreakForDay =
-        activeBreakForDay == null && dayDateOnly.isAfter(todayDateOnly)
-            ? SchoolYearScheduleService.resolveUpcomingBreakOn(
-                scheduleForDay,
-                dayDateOnly,
-              )
-            : null;
     final onlyPlaceholdersOrEmpty = dayLessons.isEmpty ||
         dayLessons.every(_isBreakOrNonLessonPlaceholder);
     final showBreakCard = activeBreakForDay != null && onlyPlaceholdersOrEmpty;
@@ -2903,15 +2894,6 @@ class _TimetableScreenState extends State<TimetableScreen>
                       prefs: effectivePrefs,
                     )
                 : null,
-          ),
-        ),
-      if (upcomingBreakForDay != null && !showBreakCard)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: _buildUpcomingBreakBanner(
-            theme,
-            scheme,
-            upcomingBreakForDay,
           ),
         ),
       if (showBreakCard)
@@ -3434,76 +3416,6 @@ class _TimetableScreenState extends State<TimetableScreen>
         (lesson.subject == null && combined.contains('szünet'));
   }
 
-  Widget _buildUpcomingBreakBanner(
-    ThemeData theme,
-    ColorScheme scheme,
-    UpcomingSchoolBreakInfo upcoming,
-  ) {
-    const breakAccent = Color(0xFF10B981);
-    final fg = OledTheme.semanticForeground(breakAccent, theme.brightness);
-    final days = upcoming.daysUntilStart;
-    return SoftGlassCard(
-      key: const ValueKey<String>('timetable-upcoming-break-banner'),
-      prefs: widget.prefs,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      borderRadius: OledTheme.cardRadius,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: breakAccent.withValues(alpha: 0.14),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: breakAccent.withValues(alpha: 0.28),
-              ),
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              Icons.event_available_rounded,
-              color: fg,
-              size: 18,
-            ),
-          ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  uwu(
-                    upcoming.breakName.toUpperCase(),
-                    enabled: widget.prefs.uwuModeEnabled,
-                  ),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 10.5,
-                    letterSpacing: 0.7,
-                    color: fg,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  uwu(
-                    'Még $days nap van hátra a szünetig — Kitartás, már csak $days nap!',
-                    enabled: widget.prefs.uwuModeEnabled,
-                  ),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurface.withValues(alpha: 0.82),
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildEmptyLessonsCard(
     ThemeData theme,
     ColorScheme scheme, {
@@ -3551,7 +3463,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                 ? 'Közelgő: ${activeBreak.breakName}'
                 : 'Kellemes szünetet!');
         final countdownLine = isFutureBreak
-            ? 'Még $daysUntilStart nap van hátra a szünetig — Kitartás, már csak $daysUntilStart nap!'
+            ? 'Még $daysUntilStart nap van hátra a szünetig. Kitartás, már csak $daysUntilStart nap!'
             : 'Még ${activeBreak.daysRemaining} nap van hátra a szünetből.';
         return SoftGlassCard(
           key: const ValueKey<String>('timetable-break-empty-card'),

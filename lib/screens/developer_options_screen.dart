@@ -577,7 +577,7 @@ class DeveloperOptionsMenuList extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    uwu('Meglepetés jegy felfedés teszt (1–5)'),
+                    uwu('Meglepetés jegy felfedés teszt (1-5)'),
                     style: theme.textTheme.labelLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
@@ -708,7 +708,7 @@ class DeveloperOptionsMenuList extends StatelessWidget {
               ),
               subtitle: Text(
                 uwu(
-                  'Feloldja a dec. 1–31. korlátozást és aktiválja a karácsonyi módot',
+                  'Feloldja a dec. 1-31. korlátozást és aktiválja a karácsonyi módot',
                 ),
                 style: TextStyle(
                   fontSize: 12,

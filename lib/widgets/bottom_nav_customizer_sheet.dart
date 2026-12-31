@@ -210,7 +210,7 @@ class _BottomNavCustomizerSheetState extends State<_BottomNavCustomizerSheet> {
                             const SizedBox(height: 2),
                             Text(
                               uwuLabel(
-                                'Válassz 2–5 fület és állítsd be a sorrendjüket',
+                                'Válassz 2-5 fület és állítsd be a sorrendjüket',
                                 enabled: uwuOn,
                               ),
                               style: theme.textTheme.bodySmall?.copyWith(

@@ -11,7 +11,6 @@ import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
 import 'animated_backdrops.dart';
 import 'christmas_snow_overlay.dart';
-import 'new_year_fireworks_overlay.dart';
 import 'tinta_liquid_glass.dart';
 
 export '../theme/oled_theme.dart' show BackgroundPresetInfo, AdaptiveContrastTokens;
@@ -404,6 +403,7 @@ class AppBrandIconBadge extends StatelessWidget {
 class ChristmasAndBackgroundOverlay extends StatefulWidget {
   final UserProfilePrefs prefs;
   final Widget child;
+  final Widget? backgroundOverlay;
   final ValueListenable<bool>? snowPausedListenable;
   final ValueListenable<int>? snowResumeEpochListenable;
 
@@ -411,6 +411,7 @@ class ChristmasAndBackgroundOverlay extends StatefulWidget {
     super.key,
     required this.prefs,
     required this.child,
+    this.backgroundOverlay,
     this.snowPausedListenable,
     this.snowResumeEpochListenable,
   });
@@ -729,21 +730,13 @@ class _ChristmasAndBackgroundOverlayState
           )
         : null;
 
-    final fireworksActive =
-        (NewYearFireworksOverlay.autoSeasonEnabled &&
-                NewYearFireworksOverlay.isFireworksSeason(DateTime.now())) ||
-            activePrefs.devHomeCardPreviewMode == 'new_year';
-
-    return NewYearFireworksOverlay(
-      enabled: fireworksActive,
+    return ChristmasSnowOverlay(
+      enabled: activePrefs.christmasModeEnabled,
+      backdrop: backdropWidget,
+      backgroundOverlay: widget.backgroundOverlay,
       pausedListenable: widget.snowPausedListenable,
-      child: ChristmasSnowOverlay(
-        enabled: activePrefs.christmasModeEnabled,
-        backdrop: backdropWidget,
-        pausedListenable: widget.snowPausedListenable,
-        resumeEpochListenable: widget.snowResumeEpochListenable,
-        child: contentChild,
-      ),
+      resumeEpochListenable: widget.snowResumeEpochListenable,
+      child: contentChild,
     );
   }
 }

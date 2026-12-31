@@ -531,6 +531,9 @@ class _PreClassCountdownBannerState extends State<_PreClassCountdownBanner>
 class HomeScreen extends StatefulWidget {
   final StoredSession initialSession;
   final DashboardData? initialCachedData;
+  final SchoolYearSchedule? initialSchoolYearSchedule;
+  final Set<String>? initialDismissedUnexcusedIds;
+  final bool? initialWrappedBannerDismissed;
   final KretaClient kretaClient;
   final UserProfilePrefs prefs;
   final ValueChanged<UserProfilePrefs> onPrefsChanged;
@@ -544,6 +547,9 @@ class HomeScreen extends StatefulWidget {
     super.key,
     required this.initialSession,
     this.initialCachedData,
+    this.initialSchoolYearSchedule,
+    this.initialDismissedUnexcusedIds,
+    this.initialWrappedBannerDismissed,
     required this.kretaClient,
     required this.prefs,
     required this.onPrefsChanged,
@@ -680,6 +686,7 @@ class _HomeScreenState extends State<HomeScreen>
   DateTime? _lastDashboardNetworkSyncAt;
   bool _isNetworkDashboardSyncInFlight = false;
   bool _wrappedBannerDismissed = false;
+  bool _wrappedBannerLoaded = false;
   bool _monthlyPromptChecked = false;
 
   final DateFormat _timeFormat = DateFormat('HH:mm');
@@ -807,8 +814,19 @@ class _HomeScreenState extends State<HomeScreen>
     KretaNotificationService.instance.backgroundFetchRequested
         .addListener(_onBackgroundFetchRequested);
     _hydrateFallbackCompletedHomeworkIds();
-    _loadDismissedUnexcusedOmissionIds();
-    _loadWrappedBannerDismissState();
+    if (widget.initialDismissedUnexcusedIds != null) {
+      _dismissedUnexcusedOmissionIds =
+          Set<String>.from(widget.initialDismissedUnexcusedIds!);
+      _dismissedUnexcusedLoaded = true;
+    } else {
+      _loadDismissedUnexcusedOmissionIds();
+    }
+    if (widget.initialWrappedBannerDismissed != null) {
+      _wrappedBannerDismissed = widget.initialWrappedBannerDismissed!;
+      _wrappedBannerLoaded = true;
+    } else {
+      _loadWrappedBannerDismissState();
+    }
     _initSchoolYearSchedule();
     if (_data != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -842,6 +860,10 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   void _initSchoolYearSchedule() {
+    if (widget.initialSchoolYearSchedule != null) {
+      _schoolYearSchedule = widget.initialSchoolYearSchedule;
+      return;
+    }
     final now = _now();
     _schoolYearSchedule = SchoolYearScheduleService.buildNationalHungarianSchedule(
       SchoolYearScheduleService.resolveSchoolYearStart(now),
@@ -1025,14 +1047,22 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _loadWrappedBannerDismissState() async {
     final period = TintaWrappedService.activeAutoBannerPeriod(_now());
-    if (period == null) return;
+    if (period == null) {
+      _wrappedBannerLoaded = true;
+      return;
+    }
     final dismissed = await TintaWrappedService.isBannerDismissed(
       period: period,
       now: _now(),
       accountKey: TokenStorageService.accountKeyForSession(_session),
     );
-    if (mounted && dismissed != _wrappedBannerDismissed) {
-      setState(() => _wrappedBannerDismissed = dismissed);
+    if (!mounted) return;
+    final changed = dismissed != _wrappedBannerDismissed || !_wrappedBannerLoaded;
+    if (changed) {
+      setState(() {
+        _wrappedBannerDismissed = dismissed;
+        _wrappedBannerLoaded = true;
+      });
     }
   }
 
@@ -2858,6 +2888,12 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
+  bool _isNewYearFireworksActive(UserProfilePrefs activePrefs) {
+    return (NewYearFireworksOverlay.autoSeasonEnabled &&
+            NewYearFireworksOverlay.isFireworksSeason(_now())) ||
+        activePrefs.devHomeCardPreviewMode == 'new_year';
+  }
+
   Widget _buildHomeScaffold(BuildContext context, UserProfilePrefs activePrefs) {
     final navTabs = activePrefs.bottomNavDestinations;
     _syncNavDestinations(navTabs);
@@ -2880,6 +2916,9 @@ class _HomeScreenState extends State<HomeScreen>
       context,
       activePrefs,
     );
+    final showHomeFireworks = _isNewYearFireworksActive(activePrefs) &&
+        _activeDestination == BottomNavDestination.home;
+    final transparentScaffold = hasAmbientBackdrop || showHomeFireworks;
     final isMin = activePrefs.minimalistModeEnabled;
     final isMommyHeader = activePrefs.devMommyModeEnabled ||
         headerInfo.greetingText.length > 26;
@@ -2889,12 +2928,26 @@ class _HomeScreenState extends State<HomeScreen>
             : (headerInfo.subtitleText == null ? 74.0 : 96.0))
         : (isMin
             ? 46.0
-            : (headerInfo.subtitleText == null
-                ? 52.0
-                : (headerInfo.isFunFactMode ? 70.0 : 58.0)));
+            : (headerInfo.isFunFactMode
+                ? 70.0
+                : (headerInfo.subtitleText == null ? 52.0 : 58.0)));
     final appBarHeight = useLandscapeRail
         ? math.min(baseAppBarHeight, isMin ? 44.0 : (isMommyHeader ? 62.0 : 48.0))
         : baseAppBarHeight;
+
+    final Widget? homeFireworksBackdrop = showHomeFireworks
+        ? ColoredBox(
+            color: hasAmbientBackdrop
+                ? Colors.transparent
+                : theme.scaffoldBackgroundColor,
+            child: NewYearFireworksOverlay(
+              enabled: true,
+              pausedListenable: _homeRoutePaused,
+              resumeEpochListenable: _homeRouteResumeEpoch,
+              child: const SizedBox.expand(),
+            ),
+          )
+        : null;
 
     return PopScope(
       canPop: _selectedIndex == 0,
@@ -2909,14 +2962,15 @@ class _HomeScreenState extends State<HomeScreen>
       },
       child: ChristmasAndBackgroundOverlay(
         prefs: activePrefs,
+        backgroundOverlay: homeFireworksBackdrop,
         child: Scaffold(
-          backgroundColor: hasAmbientBackdrop ? Colors.transparent : null,
+          backgroundColor: transparentScaffold ? Colors.transparent : null,
           extendBody: !hideChromeForLandscapeTimetable && !useLandscapeRail,
           appBar: hideTopAppBar
               ? null
               : AppBar(
                   backgroundColor:
-                      hasAmbientBackdrop ? Colors.transparent : null,
+                      transparentScaffold ? Colors.transparent : null,
                   surfaceTintColor: Colors.transparent,
                   scrolledUnderElevation: 0,
                   toolbarHeight: appBarHeight,
@@ -4499,8 +4553,9 @@ class _HomeScreenState extends State<HomeScreen>
                             TintaWrappedService.activeAutoBannerPeriod(
                           _now(),
                         );
-                        final showWrapped =
-                            !_wrappedBannerDismissed && period != null;
+                        final showWrapped = _wrappedBannerLoaded &&
+                            !_wrappedBannerDismissed &&
+                            period != null;
                         return SmoothDynamicReveal(
                           visible: showWrapped,
                           child: period != null
@@ -4569,10 +4624,16 @@ class _HomeScreenState extends State<HomeScreen>
                         );
                       },
                     ),
-                    ValueListenableBuilder<int>(
-                      valueListenable: _countdownTick,
-                      builder: (context, _, _) =>
-                          _buildNextLessonHeroCard(theme, scheme, lessons),
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
+                      clipBehavior: Clip.hardEdge,
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _countdownTick,
+                        builder: (context, _, _) =>
+                            _buildNextLessonHeroCard(theme, scheme, lessons),
+                      ),
                     ),
                     const SizedBox(height: 10),
                   ],
@@ -4739,8 +4800,9 @@ class _HomeScreenState extends State<HomeScreen>
                               TintaWrappedService.activeAutoBannerPeriod(
                             _now(),
                           );
-                          final showWrapped =
-                              !_wrappedBannerDismissed && period != null;
+                          final showWrapped = _wrappedBannerLoaded &&
+                              !_wrappedBannerDismissed &&
+                              period != null;
                           return SmoothDynamicReveal(
                             visible: showWrapped,
                             child: period != null
@@ -4824,10 +4886,20 @@ class _HomeScreenState extends State<HomeScreen>
                           padding: EdgeInsets.symmetric(
                             horizontal: min.horizontalPagePadding,
                           ),
-                          child: ValueListenableBuilder<int>(
-                            valueListenable: _countdownTick,
-                            builder: (context, _, _) =>
-                                _buildNextLessonHeroCard(theme, scheme, lessons),
+                          child: AnimatedSize(
+                            duration: const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.topCenter,
+                            clipBehavior: Clip.hardEdge,
+                            child: ValueListenableBuilder<int>(
+                              valueListenable: _countdownTick,
+                              builder: (context, _, _) =>
+                                  _buildNextLessonHeroCard(
+                                    theme,
+                                    scheme,
+                                    lessons,
+                                  ),
+                            ),
                           ),
                         ),
                         1,
@@ -5549,9 +5621,7 @@ class _HomeScreenState extends State<HomeScreen>
             )
           : null;
       final cardSubtitle = isHoliday
-          ? (activeBreak != null
-              ? '${festiveHoliday.subtitle} • Még ${activeBreak.daysRemaining} nap van hátra a szünetből'
-              : festiveHoliday.subtitle)
+          ? festiveHoliday.subtitle
           : 'Még ${activeBreak!.daysRemaining} nap van hátra a szünetből • Következő tanítási nap: $nextSchoolLabel';
 
       final seasonalCard = ChristmasSnowCap(
