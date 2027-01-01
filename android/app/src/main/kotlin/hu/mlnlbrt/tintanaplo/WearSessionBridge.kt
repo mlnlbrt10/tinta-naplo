@@ -11,10 +11,6 @@ import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import hu.mlnlbrt.tintanaplo.shared.KretaSharedConfig
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -274,9 +270,8 @@ object WearSessionBridge {
 
     /**
      * Ingests a rotated KRÉTA token refreshed on the paired Wear OS watch and
-     * immediately persists it to both the native cache and Flutter's shared
-     * session backup (`kreta_session_backup_v2`) so the phone never reuses an
-     * invalidated single-use refresh_token.
+     * immediately persists it to the encrypted native cache (`EncryptedSharedPreferences`)
+     * while removing any legacy unencrypted `kreta_session_backup_v2` entry.
      *
      * Synchronized to prevent concurrent `onMessageReceived` + `onDataChanged`
      * races, and guarded against resurrecting an explicitly logged-out phone
@@ -325,22 +320,10 @@ object WearSessionBridge {
         cacheSession(appCtx, merged)
 
         runCatching {
-            val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }
-            val isoExpires = isoFormat.format(Date(merged.expiresAtMs))
-            val backupJson = JSONObject().apply {
-                put("accessToken", merged.accessToken)
-                put("refreshToken", merged.refreshToken)
-                put("idToken", merged.idToken)
-                put("instituteCode", merged.instituteCode)
-                put("userName", merged.userName)
-                put("expiresAt", isoExpires)
-            }.toString()
             appCtx.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putString(FLUTTER_SESSION_BACKUP_KEY, backupJson)
-                .commit()
+                .remove(FLUTTER_SESSION_BACKUP_KEY)
+                .apply()
         }
 
         if (activeSessionUpdatedListener != null) {
@@ -356,6 +339,12 @@ object WearSessionBridge {
             getPrefs(appCtx)?.edit()
                 ?.remove(KEY_CACHED_SESSION)
                 ?.apply()
+        }
+        runCatching {
+            appCtx.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(FLUTTER_SESSION_BACKUP_KEY)
+                .apply()
         }
         runCatching {
             val client = Wearable.getDataClient(appCtx)

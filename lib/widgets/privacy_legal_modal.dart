@@ -136,8 +136,8 @@ Future<void> showPrivacyAndLegalModal(
                           title: uwu('Adatkezelés & Biztonság'),
                           body: uwu(
                             isIOSPlatform
-                                ? 'KRÉTA bejelentkezési adataid, tokenjeid, jegyeid, órarended, üzeneteid és gyorsítótárazott adataid kizárólag helyileg, a saját készülékeden tárolódnak. Az alkalmazás közvetlenül a hivatalos KRÉTA végpontokkal kommunikál, köztes proxy vagy fejlesztői szerver nélkül.'
-                                : 'KRÉTA bejelentkezési adataid, tokenjeid, jegyeid, órarended, üzeneteid és gyorsítótárazott adataid kizárólag helyileg, a saját készülékeden tárolódnak (valamint párosított Wear OS órád esetén közvetlenül oda szinkronizálódnak). Az alkalmazás közvetlenül a hivatalos KRÉTA végpontokkal kommunikál, köztes proxy vagy fejlesztői szerver nélkül.',
+                                ? 'KRÉTA bejelentkezési tokenjeid titkosított rendszer-kulcstárban (iOS Keychain), míg jegyeid, órarended, üzeneteid és gyorsítótárazott adataid helyileg, a saját készülékeden tárolódnak. Az alkalmazás közvetlenül a hivatalos KRÉTA végpontokkal kommunikál, köztes proxy vagy fejlesztői szerver nélkül.'
+                                : 'KRÉTA bejelentkezési tokenjeid titkosított rendszer-tárhelyen (Android EncryptedSharedPreferences), míg jegyeid, órarended, üzeneteid és gyorsítótárazott adataid helyileg, a saját készülékeden tárolódnak (párosított Wear OS órád esetén pedig közvetlenül oda szinkronizálódnak). Az alkalmazás közvetlenül a hivatalos KRÉTA végpontokkal kommunikál, köztes proxy vagy fejlesztői szerver nélkül.',
                           ),
                           scheme: scheme,
                           dividerColor: theme.dividerColor,
@@ -148,7 +148,7 @@ Future<void> showPrivacyAndLegalModal(
                           icon: Icons.bug_report_outlined,
                           title: uwu('Hibajelentések'),
                           body: uwu(
-                            'Hibajelentés csak akkor kerül elküldésre, ha azt kifejezetten beküldöd. Ilyenkor kizárólag minimalizált technikai metaadatok (teljes név helyett monogram, alkalmazás- és ${isIOSPlatform ? 'iOS-verzió' : 'Android-verzió'}, aktív téma), az általad írt leírás, valamint az opcionálisan csatolt képernyőkép vagy videó továbbítódik a https://ticket.tintanaplo.hu címre. KRÉTA jelszó, token vagy tanulói azonosító soha nem kerül bele.',
+                            'Hibajelentés csak akkor kerül elküldésre, ha azt kifejezetten beküldöd. A beküldött hibajelentés a következőket tartalmazza a https://ticket.tintanaplo.hu címre továbbítva: minimalizált technikai metaadatok (teljes név helyett monogram, kategória, alkalmazás- és ${isIOSPlatform ? 'iOS-verzió' : 'Android-verzió'}, aktív téma), az általad megadott leírás, az opcionális csatolmányok (képernyőkép vagy videó, fájlmetaadatokkal), valamint az eszközön generált névtelen reporter token (reporter_token / X-Reporter-Token), amely a saját hibajelentéseid visszakövetésére és törlésére szolgál. KRÉTA jelszó, KRÉTA munkamenet-token vagy tanulói azonosító soha nem kerül bele.',
                           ),
                           scheme: scheme,
                           dividerColor: theme.dividerColor,
@@ -160,11 +160,13 @@ Future<void> showPrivacyAndLegalModal(
                           title: uwu('Opcionális integrációk'),
                           body: uwu(
                             isIOSPlatform
-                                ? '• MenetrendGO & Tanév rendje: Útvonal- vagy iskolai naptárlekérdezést kizárólag akkor küld, ha ezeket a funkciókat aktívan használod.\n'
-                                    '• GitHub frissítő: Új verziók keresésekor a GitHub Releases felületét (github.com/mlnlbrt10/tinta-naplo) ellenőrzi.'
+                                ? '• MenetrendGO & Tanév rendje: Útvonal- vagy iskolai naptárlekérdezést csak akkor küld, ha ezeket a funkciókat aktívan használod.\n'
+                                    '• GitHub frissítő: Új verziók keresésekor a GitHub Releases felületét (github.com/mlnlbrt10/tinta-naplo) ellenőrzi.\n'
+                                    '• Weboldal és hibajelentő infrastruktúra: A tintanaplo.hu weboldal hosztingját a Vercel, a DNS-kezelést, alagutat és forgalomirányítást pedig a Cloudflare biztosítja.'
                                 : '• Naptárszinkron: A kiválasztott számonkéréseket, házikat és órarendi eseményeket közvetlenül a készüléken választott helyi vagy Google-naptárba írja.\n'
-                                    '• MenetrendGO & Tanév rendje: Útvonal- vagy iskolai naptárlekérdezést kizárólag akkor küld, ha ezeket a funkciókat aktívan használod.\n'
-                                    '• GitHub OTA frissítő: Új verziók keresésekor a GitHub Releases felületét (github.com/mlnlbrt10/tinta-naplo) ellenőrzi.',
+                                    '• MenetrendGO & Tanév rendje: Útvonal- vagy iskolai naptárlekérdezést csak akkor küld, ha ezeket a funkciókat aktívan használod.\n'
+                                    '• GitHub OTA frissítő: Új verziók keresésekor a GitHub Releases felületét (github.com/mlnlbrt10/tinta-naplo) ellenőrzi.\n'
+                                    '• Weboldal és hibajelentő infrastruktúra: A tintanaplo.hu weboldal hosztingját a Vercel, a DNS-kezelést, alagutat és forgalomirányítást pedig a Cloudflare biztosítja.',
                           ),
                           scheme: scheme,
                           dividerColor: theme.dividerColor,

@@ -2305,6 +2305,12 @@ class TokenStorageService {
   static const _keyDashboardCachePrefix = 'kreta_dashboard_cache_v1_';
   static const String sharedPrefsProfileKey = 'tinta_profile_prefs_v1';
   static const String _keySharedPrefsSessionBackup = 'kreta_session_backup_v2';
+  static const List<String> _legacySharedPrefsTokenKeys = <String>[
+    _keySharedPrefsSessionBackup,
+    _keyAccessToken,
+    _keyRefreshToken,
+    _keyIdToken,
+  ];
   static const String lastLogoutReasonKey = 'last_logout_reason';
   static const String authEventTimelineKey = 'tinta_auth_event_timeline_v1';
   static const int maxAuthEventTimelineEntries = 25;
@@ -2572,31 +2578,9 @@ class TokenStorageService {
               ),
             );
 
-  Future<void> _saveSessionBackupToSharedPrefs(StoredSession session) async {
+  Future<StoredSession?> _readLegacySessionBackupFromSharedPrefs() async {
     try {
       final sp = await SharedPreferences.getInstance();
-      await sp.setString(
-        _keySharedPrefsSessionBackup,
-        jsonEncode({
-          'accessToken': session.accessToken,
-          'refreshToken': session.refreshToken,
-          'idToken': session.idToken,
-          'instituteCode': session.instituteCode,
-          'userName': session.userName ?? '',
-          'expiresAt': session.expiresAt.toIso8601String(),
-        }),
-      );
-    } catch (_) {
-      // Ignore in unmocked unit tests or platform failures.
-    }
-  }
-
-  Future<StoredSession?> _loadSessionBackupFromSharedPrefs() async {
-    try {
-      final sp = await SharedPreferences.getInstance();
-      // CRITICAL: Reload from disk so native Kotlin writes from
-      // `WearSessionBridge.ingestRotatedSessionFromWatch` into
-      // `FlutterSharedPreferences` are immediately visible to Dart!
       try {
         await sp.reload();
       } catch (_) {}
@@ -2628,6 +2612,42 @@ class TokenStorageService {
     }
   }
 
+  /// Removes legacy unencrypted session/token backups from [SharedPreferences].
+  /// For `_keySavedAccounts`, migrates into secure storage first only when
+  /// secure storage has no saved accounts entry yet, then deletes the plaintext
+  /// [SharedPreferences] key immediately.
+  Future<void> _removeLegacySharedPrefsTokenKeys() async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      if (sp.containsKey(_keySavedAccounts)) {
+        final legacyAccounts = sp.getString(_keySavedAccounts);
+        if (legacyAccounts != null && legacyAccounts.isNotEmpty) {
+          String? secureAccounts;
+          try {
+            secureAccounts = await _storage
+                .read(key: _keySavedAccounts)
+                .timeout(const Duration(milliseconds: 500));
+          } catch (_) {}
+          if (secureAccounts == null || secureAccounts.isEmpty) {
+            try {
+              await _storage
+                  .write(key: _keySavedAccounts, value: legacyAccounts)
+                  .timeout(const Duration(milliseconds: 500));
+            } catch (_) {}
+          }
+        }
+        await sp.remove(_keySavedAccounts);
+      }
+      for (final key in _legacySharedPrefsTokenKeys) {
+        if (sp.containsKey(key)) {
+          await sp.remove(key);
+        }
+      }
+    } catch (_) {
+      // Ignore in unmocked unit tests or platform failures.
+    }
+  }
+
   Future<void> _writeSessionToSecureStorage(StoredSession session) async {
     // Write sequentially to avoid Android EncryptedSharedPreferences concurrency races.
     final entries = <MapEntry<String, String>>[
@@ -2656,9 +2676,9 @@ class TokenStorageService {
       sessionNotifier.value = session;
     }
     clearReauthRequired();
-    await _saveSessionBackupToSharedPrefs(session);
     await setPreviousLoginMarker(true);
     await _writeSessionToSecureStorage(session);
+    await _removeLegacySharedPrefsTokenKeys();
     await _syncSessionIntoSavedAccounts(session);
     await recordAuthEvent(
       caller: 'TokenStorageService.saveSession',
@@ -2775,7 +2795,17 @@ class TokenStorageService {
   Future<StoredSession?> loadSession() async {
     final activeKey = await loadActiveAccountKey();
     final fromSecure = await _readSessionFromSecureStorageResilient();
-    final fromBackup = await _loadSessionBackupFromSharedPrefs();
+    StoredSession? migratedLegacy;
+    if (fromSecure == null) {
+      final legacyBackup = await _readLegacySessionBackupFromSharedPrefs();
+      if (legacyBackup != null && _matchesAccountKey(legacyBackup, activeKey)) {
+        await _writeSessionToSecureStorage(legacyBackup);
+        migratedLegacy = legacyBackup;
+      }
+    }
+    // Always purge legacy unencrypted token backups from SharedPreferences once
+    // checked/migrated (startup cleanup).
+    await _removeLegacySharedPrefsTokenKeys();
     StoredSession? fromExternal;
     final extLoader = externalSessionFallbackLoader;
     if (extLoader != null) {
@@ -2792,9 +2822,9 @@ class TokenStorageService {
 
     final scopedCandidates = <StoredSession?>[
       if (_matchesAccountKey(fromSecure, activeKey)) fromSecure,
+      if (_matchesAccountKey(migratedLegacy, activeKey)) migratedLegacy,
       if (_matchesAccountKey(_lastRefreshedSession, activeKey))
         _lastRefreshedSession,
-      if (_matchesAccountKey(fromBackup, activeKey)) fromBackup,
       if (_matchesAccountKey(fromExternal, activeKey)) fromExternal,
     ];
 
@@ -2817,17 +2847,10 @@ class TokenStorageService {
           sessionNotifier.value?.expiresAt != chosen.expiresAt) {
         sessionNotifier.value = chosen;
       }
-      final needsBackupBackfill = fromBackup == null ||
-          !_matchesAccountKey(fromBackup, activeKey) ||
-          chosen.refreshToken != fromBackup.refreshToken ||
-          chosen.accessToken != fromBackup.accessToken ||
-          chosen.expiresAt.isAfter(fromBackup.expiresAt);
-      if (needsBackupBackfill) {
-        await _saveSessionBackupToSharedPrefs(chosen);
-      }
-      // If we recovered a fresher token from SharedPreferences backup or native
-      // WearSessionBridge (e.g. after Watch token rotation or KeyStore hiccup),
-      // backfill FlutterSecureStorage so all stores converge immediately.
+      // If we recovered a fresher token from a one-time legacy migration or
+      // encrypted native WearSessionBridge (e.g. after Watch token rotation or
+      // KeyStore hiccup), backfill FlutterSecureStorage so secure storage stays
+      // authoritative.
       final needsSecureBackfill = fromSecure == null ||
           !_matchesAccountKey(fromSecure, activeKey) ||
           chosen.refreshToken != fromSecure.refreshToken ||
@@ -3322,10 +3345,7 @@ class TokenStorageService {
     }
     _lastRefreshedSession = null;
     sessionNotifier.value = null;
-    try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.remove(_keySharedPrefsSessionBackup);
-    } catch (_) {}
+    await _removeLegacySharedPrefsTokenKeys();
     final keys = [
       _keyAccessToken,
       _keyRefreshToken,
@@ -3829,17 +3849,28 @@ class TokenStorageService {
     final result = <SavedKretaAccount>[];
     String? raw;
     try {
+      raw = await _storage
+          .read(key: _keySavedAccounts)
+          .timeout(const Duration(milliseconds: 500));
+    } catch (_) {}
+    try {
       final sp = await SharedPreferences.getInstance()
           .timeout(const Duration(milliseconds: 500));
-      raw = sp.getString(_keySavedAccounts);
+      if (sp.containsKey(_keySavedAccounts)) {
+        final legacyRaw = sp.getString(_keySavedAccounts);
+        if ((raw == null || raw.isEmpty) &&
+            legacyRaw != null &&
+            legacyRaw.isNotEmpty) {
+          raw = legacyRaw;
+          try {
+            await _storage
+                .write(key: _keySavedAccounts, value: legacyRaw)
+                .timeout(const Duration(milliseconds: 500));
+          } catch (_) {}
+        }
+        await sp.remove(_keySavedAccounts);
+      }
     } catch (_) {}
-    if (raw == null || raw.isEmpty) {
-      try {
-        raw = await _storage
-            .read(key: _keySavedAccounts)
-            .timeout(const Duration(milliseconds: 500));
-      } catch (_) {}
-    }
     if (raw != null && raw.isNotEmpty) {
       try {
         final decoded = jsonDecode(raw);
@@ -3874,14 +3905,16 @@ class TokenStorageService {
     savedAccountsNotifier.value =
         List<SavedKretaAccount>.unmodifiable(accounts);
     try {
-      final sp = await SharedPreferences.getInstance()
-          .timeout(const Duration(milliseconds: 500));
-      await sp.setString(_keySavedAccounts, encoded);
-    } catch (_) {}
-    try {
       await _storage
           .write(key: _keySavedAccounts, value: encoded)
           .timeout(const Duration(milliseconds: 500));
+    } catch (_) {}
+    try {
+      final sp = await SharedPreferences.getInstance()
+          .timeout(const Duration(milliseconds: 500));
+      if (sp.containsKey(_keySavedAccounts)) {
+        await sp.remove(_keySavedAccounts);
+      }
     } catch (_) {}
   }
 
