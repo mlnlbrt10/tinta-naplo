@@ -542,6 +542,7 @@ class _LiquidInteractivePhysics {
   double _edgePressureVel = 0.0;
   double _targetEdgePressure = 0.0;
   int _edgeAnchorSign = 0;
+  bool _tapEdgeImpactFired = false;
 
   double get edgePressure => _edgePressure;
   int get edgeAnchorSign => _edgeAnchorSign;
@@ -623,6 +624,7 @@ class _LiquidInteractivePhysics {
       _tapSlidePeakProgress = 0.0;
       _arrivalReboundActive = false;
       _arrivalReboundT = 0.0;
+      _tapEdgeImpactFired = false;
       _snapTargetPos = pillAnim.value;
       _dragTargetPos = pillAnim.value;
       if (offsetYAnim.value != 0.0) {
@@ -705,6 +707,26 @@ class _LiquidInteractivePhysics {
     }
   }
 
+  void _triggerTapEdgeImpact(int sign, {required double impactSpeed}) {
+    if (_tapEdgeImpactFired || !clampToTrackBounds || !softFluidPhysics) {
+      return;
+    }
+    _tapEdgeImpactFired = true;
+    _edgeAnchorSign = sign;
+    _targetEdgePressure = 0.0;
+    final span = (_tapSlideTargetPos - _tapSlideStartPos).abs();
+    final spanNorm = (span / 3.0).clamp(0.35, 1.0);
+    final velNorm = (impactSpeed / 9.0).clamp(0.35, 1.15);
+    // Drive the same elastic wall-compression spring used during drags
+    // (stiffness 340, damping 18 -> zeta ~0.49) so tap landings at outer
+    // boundary tabs squish proportionally to momentum and rebound cleanly.
+    final impulseVel = (10.0 + (18.0 * math.max(spanNorm, velNorm * 0.85)))
+        .clamp(12.0, 28.0);
+    if (impulseVel > _edgePressureVel) {
+      _edgePressureVel = impulseVel;
+    }
+  }
+
   void _onPhysicsTick(Duration elapsed) {
     if (_disposed || _isExternalFollowing) {
       _stopPhysicsTicker(canceled: _disposed);
@@ -755,11 +777,25 @@ class _LiquidInteractivePhysics {
       _renderedPos += _renderedVel * h;
       if (clampToTrackBounds) {
         if (_renderedPos < 0.0) {
+          final impactVel = _renderedVel.abs();
           _renderedPos = 0.0;
           if (_renderedVel < 0.0) _renderedVel = 0.0;
+          if (_tapSlideActive &&
+              !isInteracting &&
+              _tapSlideTargetPos <= 0.001 &&
+              impactVel > 0.35) {
+            _triggerTapEdgeImpact(-1, impactSpeed: impactVel);
+          }
         } else if (_renderedPos > maxIdx) {
+          final impactVel = _renderedVel.abs();
           _renderedPos = maxIdx;
           if (_renderedVel > 0.0) _renderedVel = 0.0;
+          if (_tapSlideActive &&
+              !isInteracting &&
+              _tapSlideTargetPos >= maxIdx - 0.001 &&
+              impactVel > 0.35) {
+            _triggerTapEdgeImpact(1, impactSpeed: impactVel);
+          }
         }
       }
 
@@ -808,6 +844,16 @@ class _LiquidInteractivePhysics {
         _tapSlidePeakProgress = 1.0;
       }
       if (_tapSlidePeakProgress >= 0.72) {
+        if (clampToTrackBounds &&
+            softFluidPhysics &&
+            !_tapEdgeImpactFired &&
+            _tapSlidePeakProgress >= 0.88) {
+          if (_tapSlideTargetPos <= 0.001) {
+            _triggerTapEdgeImpact(-1, impactSpeed: _renderedVel.abs());
+          } else if (_tapSlideTargetPos >= maxIdx - 0.001) {
+            _triggerTapEdgeImpact(1, impactSpeed: _renderedVel.abs());
+          }
+        }
         _arrivalReboundActive = true;
         final reboundDuration = softFluidPhysics ? 0.24 : 0.18;
         _arrivalReboundT =
@@ -845,6 +891,7 @@ class _LiquidInteractivePhysics {
       _tapSlidePeakProgress = 0.0;
       _arrivalReboundActive = false;
       _arrivalReboundT = 0.0;
+      _tapEdgeImpactFired = false;
       _pendingSnapTarget = null;
       pillAnim.value = targetX;
       offsetYAnim.value = targetY;
@@ -880,6 +927,7 @@ class _LiquidInteractivePhysics {
         _tapSlidePeakProgress = 0.0;
         _arrivalReboundActive = false;
         _arrivalReboundT = 0.0;
+        _tapEdgeImpactFired = false;
       }
     }
     if (pageOffsetChanged &&
@@ -1136,7 +1184,17 @@ class _LiquidInteractivePhysics {
       final double scaleX;
       final double scaleY;
       final double skewX;
-      if (!_arrivalReboundActive) {
+      if (_tapEdgeImpactFired &&
+          clampToTrackBounds &&
+          softFluidPhysics &&
+          _edgeAnchorSign != 0) {
+        // Same elastic wall-compression physics as manual edge drags,
+        // anchored flush to the left/right boundary via Alignment.centerLeft/Right.
+        final squashT = _edgePressure.clamp(-0.22, 1.0);
+        scaleX = (1.0 - (squashT * 0.21 * modeGain)) * holdScale;
+        scaleY = (1.0 + (squashT * 0.09 * modeGain)) * holdScale;
+        skewX = 0.0;
+      } else if (!_arrivalReboundActive) {
         // Phase 1 (0.0 -> 0.72 travel): fluid horizontal stretch paired with
         // soft vertical compression along strict X slide.
         final u = (_tapSlidePeakProgress / 0.72).clamp(0.0, 1.0);
@@ -1152,14 +1210,14 @@ class _LiquidInteractivePhysics {
             ? 0.0
             : -signedDir * skewGain * travelArch * modeGain;
       } else {
-        // Phase 2 (0.72 -> 1.0 arrival settle): lively springy liquid rebound
-        // cleanly inside the track boundaries.
-        final reboundCurve = math.sin(
-          math.pi * math.pow(_arrivalReboundT.clamp(0.0, 1.0), 0.78),
-        );
-        final hRebound = softFluidPhysics ? 0.045 : 0.022;
+        // Phase 2 (0.72 -> 1.0 arrival settle): lively damped elastic rebound
+        // cleanly inside the track boundaries on inner tabs too.
+        final t = _arrivalReboundT.clamp(0.0, 1.0);
+        final reboundCurve =
+            math.sin(math.pi * math.pow(t, 0.72)) * (1.0 - 0.35 * t);
+        final hRebound = softFluidPhysics ? 0.075 : 0.022;
         final vRebound = softFluidPhysics
-            ? (clampToTrackBounds ? 0.042 : 0.045)
+            ? (clampToTrackBounds ? 0.055 : 0.045)
             : 0.055;
         scaleX = (1.0 - (hRebound * reboundCurve * modeGain)) * holdScale;
         scaleY = (1.0 + (vRebound * reboundCurve * modeGain)) * holdScale;
@@ -1284,6 +1342,7 @@ class _LiquidInteractivePhysics {
       _tapSlidePeakProgress = 0.0;
       _arrivalReboundActive = false;
       _arrivalReboundT = 0.0;
+      _tapEdgeImpactFired = false;
       if (offsetYAnim.value != 0.0) {
         offsetYAnim.value = 0.0;
       }
@@ -1326,6 +1385,7 @@ class _LiquidInteractivePhysics {
       _tapSlidePeakProgress = 0.0;
       _arrivalReboundActive = false;
       _arrivalReboundT = 0.0;
+      _tapEdgeImpactFired = false;
     } else {
       isInteracting = false;
       _dragTargetPosY = 0.0;
@@ -1334,6 +1394,16 @@ class _LiquidInteractivePhysics {
       _lastPointerTimeUs = 0;
       final distSlots = (_renderedPos - effectiveTarget).abs();
       if (distSlots >= 0.25 && _renderedPosY.abs() < 0.05) {
+        if (clampToTrackBounds &&
+            ((_edgeAnchorSign < 0 && effectiveTarget > 0.001) ||
+                (_edgeAnchorSign > 0 &&
+                    effectiveTarget < maxIdxForClamp - 0.001))) {
+          // Detach immediately when launching away from a previously squashed wall.
+          _edgeAnchorSign = 0;
+          _edgePressure = 0.0;
+          _edgePressureVel = 0.0;
+          _targetEdgePressure = 0.0;
+        }
         _renderedPosY = 0.0;
         _renderedVelY = 0.0;
         offsetYAnim.value = 0.0;
@@ -1343,11 +1413,13 @@ class _LiquidInteractivePhysics {
         _tapSlidePeakProgress = 0.0;
         _arrivalReboundActive = false;
         _arrivalReboundT = 0.0;
+        _tapEdgeImpactFired = false;
       } else {
         _tapSlideActive = false;
         _tapSlidePeakProgress = 0.0;
         _arrivalReboundActive = false;
         _arrivalReboundT = 0.0;
+        _tapEdgeImpactFired = false;
       }
     }
 
@@ -1412,6 +1484,7 @@ class _LiquidInteractivePhysics {
     final wasInteracting = isInteracting;
     isInteracting = true;
     _pendingSnapTarget = null;
+    _tapEdgeImpactFired = false;
     _isExternalFollowing = false;
     _externalVelocity = 0.0;
     _dragTargetPos = pos;
@@ -2659,7 +2732,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       TintaLiquidGlassManager.glassRebindRevision.value,
                     ),
                     child: Stack(
-                      clipBehavior: Clip.hardEdge,
+                      clipBehavior: bubblePhysics ? Clip.none : Clip.hardEdge,
                       children: [
                         lgw.GlassTabBar.inline(
                           key: const ValueKey<String>(
@@ -2790,7 +2863,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                   ),
                 ),
                 child: Stack(
-                  clipBehavior: Clip.hardEdge,
+                  clipBehavior: bubblePhysics ? Clip.none : Clip.hardEdge,
                   children: [
                     Positioned.fill(
                       child: Offstage(
@@ -2881,7 +2954,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
         return SizedBox(
           height: widget.height,
           child: Stack(
-            clipBehavior: Clip.hardEdge,
+            clipBehavior: bubblePhysics ? Clip.none : Clip.hardEdge,
             children: [
               Positioned.fill(
                 child: IgnorePointer(

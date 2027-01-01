@@ -811,4 +811,167 @@ void main() {
       expect(circle.side.color, expectedFg.withValues(alpha: 0.45));
     },
   );
+
+  testWidgets(
+    'Android tap transitions apply elastic edge-squash on outer tabs and LiquidBubbleTabBar matches LiquidSpringPillTrack 1:1',
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    (tester) async {
+      final prefs = const UserProfilePrefs(liquidGlassEnabled: true);
+
+      // 1. Bottom nav bar (LiquidSpringPillTrack): tap 3 -> 0 (left outer edge).
+      int navIndex = 3;
+      late StateSetter setNavState;
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          child: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 360,
+                child: StatefulBuilder(
+                  builder: (ctx, setState) {
+                    setNavState = setState;
+                    return LiquidSpringPillTrack(
+                      itemCount: 4,
+                      selectedIndex: navIndex,
+                      height: 62,
+                      pillHeight: 56,
+                      pillWidth: 82,
+                      clampToTrackBounds: true,
+                      softFluidPhysics: true,
+                      liquidGlassEnabled: true,
+                      bubblePhysicsEnabled: true,
+                      onSelected: (i) => setNavState(() => navIndex = i),
+                      pillBuilder: (_, _) => const SizedBox.expand(),
+                      itemBuilder: (_, i, _) => Center(child: Text('Tab$i')),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Tab0'));
+      double minLeftScaleX = 1.0;
+      double maxLeftScaleY = 1.0;
+      bool sawLeftPin = false;
+      for (int i = 0; i < 45; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        final t = tester.widget<Transform>(
+          find
+              .descendant(
+                of: find.byType(LiquidSpringPillTrack),
+                matching: find.byType(Transform),
+              )
+              .first,
+        );
+        if (t.alignment == Alignment.centerLeft) {
+          sawLeftPin = true;
+          final sx = t.transform.storage[0].abs();
+          final sy = t.transform.storage[5].abs();
+          if (sx < minLeftScaleX) minLeftScaleX = sx;
+          if (sy > maxLeftScaleY) maxLeftScaleY = sy;
+        }
+      }
+      expect(sawLeftPin, isTrue);
+      expect(minLeftScaleX, lessThan(0.90));
+      expect(maxLeftScaleY, greaterThan(1.02));
+      await tester.pumpAndSettle();
+
+      // 2. Top segmented bar (LiquidBubbleTabBar): tap 0 -> 3 (right outer edge).
+      int segIndex = 0;
+      late StateSetter setSegState;
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          child: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 360,
+                child: StatefulBuilder(
+                  builder: (ctx, setState) {
+                    setSegState = setState;
+                    return LiquidBubbleTabBar(
+                      selectedIndex: segIndex,
+                      liquidGlassEnabled: true,
+                      bubblePhysicsEnabled: true,
+                      onSelected: (i) => setSegState(() => segIndex = i),
+                      items: const [
+                        LiquidBubbleTabItem(label: 'Összes'),
+                        LiquidBubbleTabItem(label: 'Jegyek'),
+                        LiquidBubbleTabItem(label: 'Házik'),
+                        LiquidBubbleTabItem(label: 'Számonkérések'),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Outer Container and inner Stack must keep Clip.none.
+      final outerContainer = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byType(LiquidBubbleTabBar),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(outerContainer.clipBehavior, Clip.none);
+      final innerStack = tester.widget<Stack>(
+        find
+            .descendant(
+              of: find.byType(LiquidBubbleTabBar),
+              matching: find.byType(Stack),
+            )
+            .first,
+      );
+      expect(innerStack.clipBehavior, Clip.none);
+
+      await tester.tap(find.text('Számonkérések'));
+      double minRightScaleX = 1.0;
+      double maxRightScaleY = 1.0;
+      bool sawRightPin = false;
+      for (int i = 0; i < 45; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        final t = tester.widget<Transform>(
+          find
+              .descendant(
+                of: find.byType(LiquidBubbleTabBar),
+                matching: find.byType(Transform),
+              )
+              .first,
+        );
+        if (t.alignment == Alignment.centerRight) {
+          sawRightPin = true;
+          final sx = t.transform.storage[0].abs();
+          final sy = t.transform.storage[5].abs();
+          if (sx < minRightScaleX) minRightScaleX = sx;
+          if (sy > maxRightScaleY) maxRightScaleY = sy;
+        }
+      }
+      expect(sawRightPin, isTrue);
+      expect(minRightScaleX, lessThan(0.90));
+      expect(maxRightScaleY, greaterThan(1.02));
+      await tester.pumpAndSettle();
+
+      final settledTransform = tester.widget<Transform>(
+        find
+            .descendant(
+              of: find.byType(LiquidBubbleTabBar),
+              matching: find.byType(Transform),
+            )
+            .first,
+      );
+      expect(settledTransform.transform.storage[0].abs(), closeTo(1.0, 0.005));
+      expect(settledTransform.transform.storage[5].abs(), closeTo(1.0, 0.005));
+    },
+  );
 }
