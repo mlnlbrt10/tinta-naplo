@@ -842,11 +842,30 @@ class _HomeScreenState extends State<HomeScreen>
               ?.settings
               .ingestGrades(_data!.allGrades);
         }
+        if (_activePrefs.surpriseGradesEnabled) {
+          final acctKey = TokenStorageService.accountKeyForSession(_session);
+          if (_data!.allGrades.isNotEmpty) {
+            unawaited(
+              SurpriseGradeTracker.instance.seedBaselineIfNeeded(
+                acctKey,
+                _data!.allGrades,
+              ),
+            );
+          } else {
+            unawaited(SurpriseGradeTracker.instance.ensureLoaded(acctKey));
+          }
+        }
         if (!_hasInitialCommuteSynced) {
           _maybeSyncCommuteOnTick(forceWindowCheck: true);
         }
         _syncHomeWidgetsFromDashboard(_data!);
       });
+    } else if (_activePrefs.surpriseGradesEnabled) {
+      unawaited(
+        SurpriseGradeTracker.instance.ensureLoaded(
+          TokenStorageService.accountKeyForSession(_session),
+        ),
+      );
     }
     _loadDashboard(silentIfCached: true);
     if (_activePrefs.greetingSubtitleMode == GreetingSubtitleMode.funFacts) {
@@ -2313,6 +2332,19 @@ class _HomeScreenState extends State<HomeScreen>
           if (settings != null) {
             unawaited(settings.ingestGrades(cached.allGrades).catchError((_) {}));
           }
+          if (_activePrefs.surpriseGradesEnabled) {
+            final acctKey = TokenStorageService.accountKeyForSession(_session);
+            if (cached.allGrades.isNotEmpty) {
+              unawaited(
+                SurpriseGradeTracker.instance.seedBaselineIfNeeded(
+                  acctKey,
+                  cached.allGrades,
+                ),
+              );
+            } else {
+              unawaited(SurpriseGradeTracker.instance.ensureLoaded(acctKey));
+            }
+          }
           if (playInitialEntrance) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               _homeEntranceActive = false;
@@ -2865,7 +2897,7 @@ class _HomeScreenState extends State<HomeScreen>
   }) {
     final isMin = activePrefs.minimalistModeEnabled;
     final isMommy = activePrefs.devMommyModeEnabled;
-    final allowMultilineGreeting = isMommy || greetingText.length > 26;
+    final allowMultilineGreeting = isMommy;
     final greetingStyle = ((isMin || compactLandscape)
             ? theme.textTheme.titleSmall
             : theme.textTheme.titleMedium)
@@ -2978,8 +3010,7 @@ class _HomeScreenState extends State<HomeScreen>
         _activeDestination == BottomNavDestination.home;
     final transparentScaffold = hasAmbientBackdrop;
     final isMin = activePrefs.minimalistModeEnabled;
-    final isMommyHeader = activePrefs.devMommyModeEnabled ||
-        headerInfo.greetingText.length > 26;
+    final isMommyHeader = activePrefs.devMommyModeEnabled;
     final baseAppBarHeight = isMommyHeader
         ? (isMin
             ? 64.0
@@ -6507,6 +6538,7 @@ class _HomeScreenState extends State<HomeScreen>
             : (min.enabled
                 ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
                 : const EdgeInsets.symmetric(horizontal: 5, vertical: 5)),
+        equalFlex: isIOSPlatform,
         liquidGlassEnabled: _activePrefs.liquidGlassEnabled,
         realGlassStyle: RealGlassBarStyle.borderlessLens,
         realGlassSegmentHorizontalPadding: 5.0,
@@ -6514,7 +6546,11 @@ class _HomeScreenState extends State<HomeScreen>
         items: [
           for (final filter in ActivityFeedFilter.values)
             LiquidBubbleTabItem(
-              label: uwu(filter.label),
+              label: uwu(
+                (isIOSPlatform && filter == ActivityFeedFilter.tests)
+                    ? 'Számonk.'
+                    : filter.label,
+              ),
               icon: hideIcons ? null : filter.icon,
             ),
         ],
@@ -6995,7 +7031,7 @@ class _HomeScreenState extends State<HomeScreen>
     GradeImpactDelta? impactDelta,
     bool grouped = false,
   }) {
-    final badgeColor = OledTheme.gradeColor(grade.numericValue, widget.prefs);
+    final badgeColor = OledTheme.gradeColor(grade.numericValue, _activePrefs);
     final badgeText = grade.numericValue?.toString() ??
         grade.shortStrValue ??
         (grade.strValue.isNotEmpty ? grade.strValue.substring(0, 1) : '?');
@@ -7007,12 +7043,15 @@ class _HomeScreenState extends State<HomeScreen>
         : grade.type.description;
     final modeOrType = OledTheme.capitalizeFirst(rawModeOrType);
 
-    final subjectDisplay = widget.prefs.resolveSubjectName(
+    final subjectDisplay = _activePrefs.resolveSubjectName(
       grade.subject.name,
       grade.subject.uid,
     );
     final primaryTitle = hasTopic ? cleanTopic : subjectDisplay;
     final secondarySub = hasTopic ? subjectDisplay : modeOrType;
+    final dateText = DateFormat('yyyy. MM. dd.').format(
+      grade.recordedAt.toLocal(),
+    );
     final weightPct =
         (grade.weightPercentage != null && grade.weightPercentage! > 0)
             ? grade.weightPercentage!
@@ -7058,71 +7097,85 @@ class _HomeScreenState extends State<HomeScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      uwuLabel(
-                        primaryTitle,
-                        enabled: _activePrefs.uwuModeEnabled,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: min.enabled ? 12.5 : 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: OledTheme.cardTitleColor(
-                          scheme,
-                          theme.brightness,
-                        ),
-                      ),
-                    ),
-                    SizedBox(height: min.enabled ? 1 : 2),
-                    Text(
-                      isSurpriseConcealed
-                          ? uwuLabel(
-                              'Meglepetés jegy • Koppints a felfedéshez!',
+                  children: isSurpriseConcealed
+                      ? <Widget>[
+                          Text(
+                            uwuLabel(
+                              'Meglepetés jegy',
                               enabled: _activePrefs.uwuModeEnabled,
-                            )
-                          : (_activePrefs.devMommyModeEnabled
-                              ? MommyHelper.shortGradeReaction(
-                                  grade.numericValue,
-                                )
-                              : uwuLabel(
-                                  secondarySub,
-                                  enabled: _activePrefs.uwuModeEnabled,
-                                )),
-                      style: TextStyle(
-                        fontSize: (!isSurpriseConcealed &&
-                                _activePrefs.devMommyModeEnabled)
-                            ? 12.0
-                            : (min.enabled ? 10.5 : 11.5),
-                        height: (!isSurpriseConcealed &&
-                                _activePrefs.devMommyModeEnabled)
-                            ? 1.25
-                            : null,
-                        fontWeight: isSurpriseConcealed ||
-                                _activePrefs.devMommyModeEnabled
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        color: isSurpriseConcealed
-                            ? scheme.primary
-                            : (_activePrefs.devMommyModeEnabled
-                                ? const Color(0xFFF43F5E)
-                                : OledTheme.cardSubtitleColor(
-                                    scheme,
-                                    theme.brightness,
-                                  )),
-                      ),
-                      softWrap: true,
-                      maxLines: (!isSurpriseConcealed &&
-                              _activePrefs.devMommyModeEnabled)
-                          ? 3
-                          : 1,
-                      overflow: (!isSurpriseConcealed &&
-                              _activePrefs.devMommyModeEnabled)
-                          ? TextOverflow.fade
-                          : TextOverflow.ellipsis,
-                    ),
-                  ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontSize: min.enabled ? 12.5 : 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: scheme.primary,
+                            ),
+                          ),
+                          SizedBox(height: min.enabled ? 1 : 2),
+                          Text(
+                            uwuLabel(
+                              'Koppints a felfedéshez! • $dateText',
+                              enabled: _activePrefs.uwuModeEnabled,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: min.enabled ? 10.5 : 11.5,
+                              color: scheme.onSurface.withValues(alpha: 0.68),
+                            ),
+                          ),
+                        ]
+                      : <Widget>[
+                          Text(
+                            uwuLabel(
+                              primaryTitle,
+                              enabled: _activePrefs.uwuModeEnabled,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: min.enabled ? 12.5 : 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: OledTheme.cardTitleColor(
+                                scheme,
+                                theme.brightness,
+                              ),
+                            ),
+                          ),
+                          SizedBox(height: min.enabled ? 1 : 2),
+                          Text(
+                            _activePrefs.devMommyModeEnabled
+                                ? MommyHelper.shortGradeReaction(
+                                    grade.numericValue,
+                                  )
+                                : uwuLabel(
+                                    secondarySub,
+                                    enabled: _activePrefs.uwuModeEnabled,
+                                  ),
+                            style: TextStyle(
+                              fontSize: _activePrefs.devMommyModeEnabled
+                                  ? 12.0
+                                  : (min.enabled ? 10.5 : 11.5),
+                              height:
+                                  _activePrefs.devMommyModeEnabled ? 1.25 : null,
+                              fontWeight: _activePrefs.devMommyModeEnabled
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: _activePrefs.devMommyModeEnabled
+                                  ? const Color(0xFFF43F5E)
+                                  : OledTheme.cardSubtitleColor(
+                                      scheme,
+                                      theme.brightness,
+                                    ),
+                            ),
+                            softWrap: true,
+                            maxLines: _activePrefs.devMommyModeEnabled ? 3 : 1,
+                            overflow: _activePrefs.devMommyModeEnabled
+                                ? TextOverflow.fade
+                                : TextOverflow.ellipsis,
+                          ),
+                        ],
                 ),
               ),
               if (!isSurpriseConcealed &&
@@ -7961,6 +8014,7 @@ class _FunFactMinimalistDialogState extends State<_FunFactMinimalistDialog> {
                     tintColor: Theme.of(context).colorScheme.primary,
                     tintOpacity: 0.15,
                     isDark: Theme.of(context).brightness == Brightness.dark,
+                    isOled: OledTheme.isPureOledTheme(Theme.of(context)),
                   ),
                 ),
                 cardContent,

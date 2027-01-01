@@ -432,7 +432,7 @@ void main() {
       expect(swiftSrc, contains('UISegmentedControl'));
       expect(swiftSrc, contains('overrideUserInterfaceStyle'));
       expect(swiftSrc, contains('selectedSegmentTintColor = nil'));
-      expect(swiftSrc, contains('apportionsSegmentWidthsByContent = !equalFlex'));
+      expect(swiftSrc, contains('apportionsSegmentWidthsByContent = false'));
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 20));

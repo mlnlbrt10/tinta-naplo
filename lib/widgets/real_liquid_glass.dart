@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import '../services/token_storage_service.dart';
+import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
 import 'tinta_liquid_glass.dart';
 
@@ -713,6 +714,7 @@ class RealGlassDialog extends StatelessWidget {
                         tintColor: scheme.primary,
                         tintOpacity: 0.14,
                         isDark: isDark,
+                        isOled: OledTheme.isPureOledTheme(theme),
                       )
                     : ValueListenableBuilder<int>(
                         valueListenable: TintaLiquidGlassManager.revision,

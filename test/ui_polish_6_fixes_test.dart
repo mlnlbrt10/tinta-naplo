@@ -237,10 +237,10 @@ void main() {
           expect(textWidget.style?.fontSize, equals(13.0));
         }
 
-        // Számonkérések must receive proportionally wider slot than Házik and not use FittedBox shrinking.
-        final hazikWidth = tester.getSize(find.text('Házik')).width;
-        final examWidth = tester.getSize(find.text('Számonkérések')).width;
-        expect(examWidth, greaterThan(hazikWidth * 1.8));
+        // All 4 segments must receive equal slot widths (no jumping/clipping) and not use FittedBox shrinking.
+        final hazikParentW = tester.getSize(find.ancestor(of: find.text('Házik'), matching: find.byType(InkWell))).width;
+        final examParentW = tester.getSize(find.ancestor(of: find.text('Számonkérések'), matching: find.byType(InkWell))).width;
+        expect(examParentW, closeTo(hazikParentW, 1.0));
         expect(
           find.descendant(
             of: find.byType(NativeIosGlassSegmentedBar),
@@ -249,13 +249,13 @@ void main() {
           findsNothing,
         );
 
-        // Native Swift file uses pure UIKit UISegmentedControl with proportional
-        // segment widths (when equalFlex is false) and unified font sizing.
+        // Native Swift file uses pure UIKit UISegmentedControl with equal
+        // segment widths and unified font sizing.
         final swiftSrc = File(
           'ios/Runner/NativeIosGlassSegmentedBar.swift',
         ).readAsStringSync();
         expect(swiftSrc, contains('UISegmentedControl'));
-        expect(swiftSrc, contains('apportionsSegmentWidthsByContent = !equalFlex'));
+        expect(swiftSrc, contains('apportionsSegmentWidthsByContent = false'));
         expect(swiftSrc, contains('resolveSegmentFontSize'));
         expect(swiftSrc, isNot(contains('InlineSubTabBar')));
         expect(swiftSrc, isNot(contains('ScrollView')));

@@ -639,7 +639,7 @@ void main() {
             .widgetList<NativeIosGlassSegmentedBar>(
               find.byType(NativeIosGlassSegmentedBar),
             )
-            .where((bar) => bar.items.any((i) => i.label == 'Számonkérések'))
+            .where((bar) => bar.items.any((i) => i.label == 'Számonk.'))
             .toList();
         expect(segBars, isNotEmpty);
         for (final item in segBars.first.items) {

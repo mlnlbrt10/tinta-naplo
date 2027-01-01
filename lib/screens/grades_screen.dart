@@ -2013,6 +2013,7 @@ class _GradesScreenState extends State<GradesScreen>
             : (min.enabled
                 ? const EdgeInsets.symmetric(horizontal: 4, vertical: 3)
                 : const EdgeInsets.symmetric(horizontal: 5, vertical: 5)),
+        equalFlex: true,
         liquidGlassEnabled: effectivePrefs.liquidGlassEnabled,
         realGlassStyle: RealGlassBarStyle.borderlessLens,
         realGlassSegmentHorizontalPadding: 8.0,

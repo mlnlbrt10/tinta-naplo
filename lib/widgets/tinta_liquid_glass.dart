@@ -14,6 +14,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lgw;
 
 import '../providers/app_providers.dart';
 import '../services/token_storage_service.dart';
+import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
 import 'native_ios_glass.dart';
 import 'real_liquid_glass.dart';
@@ -813,6 +814,7 @@ class NativeIosLiquidGlassSurface extends StatefulWidget {
   final bool isInteractive;
   final bool isCapsule;
   final bool isDark;
+  final bool isOled;
 
   @visibleForTesting
   static bool? useNativeIosPlatformViewOverride;
@@ -838,6 +840,7 @@ class NativeIosLiquidGlassSurface extends StatefulWidget {
     this.isInteractive = false,
     this.isCapsule = false,
     this.isDark = true,
+    this.isOled = false,
   });
 
   @override
@@ -865,6 +868,7 @@ class _NativeIosLiquidGlassSurfaceState
         'isInteractive': widget.isInteractive,
         'isCapsule': widget.isCapsule,
         'isDark': widget.isDark,
+        'isOled': widget.isOled,
       };
 
   @override
@@ -876,16 +880,23 @@ class _NativeIosLiquidGlassSurfaceState
         oldWidget.tintOpacity != widget.tintOpacity ||
         oldWidget.isInteractive != widget.isInteractive ||
         oldWidget.isCapsule != widget.isCapsule ||
-        oldWidget.isDark != widget.isDark) {
+        oldWidget.isDark != widget.isDark ||
+        oldWidget.isOled != widget.isOled) {
       _channel?.invokeMethod<void>('update', _buildParams()).catchError((_) {});
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final fallbackTint = (widget.tintColor ??
-            (widget.isDark ? Colors.white : Colors.black))
-        .withValues(alpha: widget.isDark ? 0.08 : 0.05);
+    final fallbackTint = (widget.isOled && widget.isDark)
+        ? (widget.tintColor != null
+            ? Color.alphaBlend(
+                widget.tintColor!.withValues(alpha: 0.10),
+                const Color(0xCC060708),
+              )
+            : const Color(0xCC060708))
+        : (widget.tintColor ?? (widget.isDark ? Colors.white : Colors.black))
+            .withValues(alpha: widget.isDark ? 0.08 : 0.05);
     final placeholder = DecoratedBox(
       decoration: BoxDecoration(
         color: fallbackTint,
@@ -989,6 +1000,7 @@ class TintaLiquidGlassBox extends StatelessWidget {
         padding != null ? Padding(padding: padding!, child: child) : child;
 
     if (isIOSPlatform) {
+      final isOled = OledTheme.isPureOledTheme(theme);
       final accentTint = tintColor ?? theme.colorScheme.primary;
       if (enabled && NativeIosLiquidGlassSurface.shouldUseNativeView) {
         final nativeGlass = Stack(
@@ -1003,6 +1015,7 @@ class TintaLiquidGlassBox extends StatelessWidget {
                 isInteractive: enableStretch,
                 isCapsule: cornerR >= 900,
                 isDark: isDark,
+                isOled: isOled,
               ),
             ),
             paddedChild,
@@ -1022,12 +1035,14 @@ class TintaLiquidGlassBox extends StatelessWidget {
         decoration: BoxDecoration(
           color: tintColor ??
               (isDark
-                  ? Colors.white.withValues(alpha: 0.08)
+                  ? (isOled
+                      ? const Color(0xE6080A0A)
+                      : Colors.white.withValues(alpha: 0.08))
                   : Colors.white.withValues(alpha: 0.72)),
           borderRadius: borderRadius,
           border: Border.all(
             color: (isDark ? Colors.white : Colors.black)
-                .withValues(alpha: isDark ? 0.16 : 0.10),
+                .withValues(alpha: isDark ? (isOled ? 0.12 : 0.16) : 0.10),
           ),
         ),
         child: paddedChild,

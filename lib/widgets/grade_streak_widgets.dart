@@ -253,6 +253,7 @@ class _GradeStreakHeaderPillState extends State<GradeStreakHeaderPill> {
                                     isInteractive: true,
                                     isCapsule: true,
                                     isDark: theme.brightness == Brightness.dark,
+                                    isOled: OledTheme.isPureOledTheme(theme),
                                   ),
                                 ),
                               )

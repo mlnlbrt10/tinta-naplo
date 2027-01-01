@@ -114,6 +114,7 @@ class LiquidGlassSurface extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
+    final isOled = OledTheme.isPureOledTheme(theme);
     final effectivePrefs =
         prefs ?? AppProvidersScope.maybeOf(context)?.settings.prefs;
     final skin = effectivePrefs?.customSkinConfig ?? UserProfilePrefs.activeCustomSkin;
@@ -130,7 +131,9 @@ class LiquidGlassSurface extends StatelessWidget {
     final resolvedSolidColor = highContrastExpanded && liquidGlassEnabled
         ? (effectiveSolidColor ??
             (isDark
-                ? const Color(0xF5141820)
+                ? (isOled
+                    ? const Color(0xF50A0C0B)
+                    : const Color(0xF5141820))
                 : Colors.white.withValues(alpha: 0.97)))
         : (effectiveSolidColor ??
                 (!isDark && isDockStyle
@@ -258,6 +261,7 @@ class LiquidGlassSurface extends StatelessWidget {
                     isInteractive: isDockStyle,
                     isCapsule: effectiveRadius.topLeft.x >= 900,
                     isDark: isDark,
+                    isOled: isOled,
                   ),
                 ),
               ),
@@ -271,12 +275,14 @@ class LiquidGlassSurface extends StatelessWidget {
           glassContent = DecoratedBox(
             decoration: BoxDecoration(
               color: isDark
-                  ? Colors.white.withValues(alpha: 0.08)
+                  ? (isOled
+                      ? const Color(0xE60A0C0B)
+                      : Colors.white.withValues(alpha: 0.08))
                   : Colors.white.withValues(alpha: 0.72),
               borderRadius: effectiveRadius,
               border: Border.all(
                 color: (isDark ? Colors.white : Colors.black)
-                    .withValues(alpha: isDark ? 0.16 : 0.10),
+                    .withValues(alpha: isDark ? (isOled ? 0.12 : 0.16) : 0.10),
               ),
             ),
             child: Padding(
@@ -303,6 +309,7 @@ class LiquidGlassSurface extends StatelessWidget {
                       isInteractive: isDockStyle,
                       isCapsule: effectiveRadius.topLeft.x >= 900,
                       isDark: isDark,
+                      isOled: isOled,
                     ),
                     OpticalGlassSpecularRim(
                       borderRadius: effectiveRadius,

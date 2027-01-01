@@ -105,6 +105,7 @@ final class NativeIosGlassTabBarPlatformView: NSObject, FlutterPlatformView, UIT
   private var selectedIndex: Int = 0
   private var accentColor: UIColor = .systemBlue
   private var isDark: Bool = true
+  private var isOled: Bool = false
   private var isMinimalist: Bool = false
 
   init(
@@ -172,6 +173,9 @@ final class NativeIosGlassTabBarPlatformView: NSObject, FlutterPlatformView, UIT
 
       if let dark = params?["isDark"] as? Bool, self.isDark != dark {
         self.isDark = dark
+      }
+      if let oled = params?["isOled"] as? Bool, self.isOled != oled {
+        self.isOled = oled
       }
       if let accent = params?["accentColor"] as? NSNumber {
         self.accentColor = UIColor(tintaArgb: accent.intValue)
@@ -290,9 +294,15 @@ final class NativeIosGlassTabBarPlatformView: NSObject, FlutterPlatformView, UIT
   private func applyLegacyTranslucentAppearance() {
     let appearance = UITabBarAppearance()
     appearance.configureWithDefaultBackground()
-    appearance.backgroundEffect = UIBlurEffect(
-      style: isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight
-    )
+    if isOled && isDark {
+      appearance.backgroundEffect = UIBlurEffect(style: .systemChromeMaterialDark)
+      appearance.backgroundColor = UIColor.black.withAlphaComponent(0.84)
+      appearance.shadowColor = UIColor.white.withAlphaComponent(0.10)
+    } else {
+      appearance.backgroundEffect = UIBlurEffect(
+        style: isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight
+      )
+    }
     tabBar.standardAppearance = appearance
     if #available(iOS 15.0, *) {
       tabBar.scrollEdgeAppearance = appearance

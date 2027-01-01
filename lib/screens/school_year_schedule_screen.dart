@@ -1089,6 +1089,7 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
                       tintColor: scheme.primary,
                       tintOpacity: 0.12,
                       isDark: isDark,
+                      isOled: OledTheme.isPureOledTheme(theme),
                     ),
                     DecoratedBox(
                       decoration: BoxDecoration(

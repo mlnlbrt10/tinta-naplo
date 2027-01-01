@@ -136,6 +136,7 @@ private final class NativeIosGlassButtonModel: ObservableObject {
   @Published var tintColor: Color?
   @Published var foregroundColor: Color = .white
   @Published var isDark: Bool = true
+  @Published var isOled: Bool = false
   @Published var badgeCount: Int = 0
   @Published var fontSize: CGFloat = 13.0
   @Published var iconSize: CGFloat = 17.0
@@ -234,7 +235,17 @@ private struct NativeIosGlassButtonSwiftUIView: View {
   @ViewBuilder
   private var tintedShapeBackground: some View {
     if let tint = model.tintColor {
-      let fill = tint.opacity(model.isDark ? 0.24 : 0.16)
+      let fill = tint.opacity(model.isDark ? (model.isOled ? 0.22 : 0.24) : 0.16)
+      switch model.shapeKind {
+      case "circle":
+        Circle().fill(fill)
+      case "roundedRect":
+        RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous).fill(fill)
+      default:
+        Capsule().fill(fill)
+      }
+    } else if model.isOled && model.isDark {
+      let fill = Color.black.opacity(0.62)
       switch model.shapeKind {
       case "circle":
         Circle().fill(fill)
@@ -308,7 +319,10 @@ private struct NativeIosGlassButtonSwiftUIView: View {
 
   @ViewBuilder
   private var fallbackGlassBackground: some View {
-    let tintFill = model.tintColor?.opacity(model.isDark ? 0.22 : 0.16) ?? Color.clear
+    let oledDark = model.isOled && model.isDark
+    let tintFill = model.tintColor?.opacity(model.isDark ? (oledDark ? 0.20 : 0.22) : 0.16)
+      ?? (oledDark ? Color.black.opacity(0.54) : Color.clear)
+    let strokeAlpha = model.isDark ? (oledDark ? 0.14 : 0.22) : 0.45
     switch model.shapeKind {
     case "circle":
       Circle()
@@ -316,7 +330,7 @@ private struct NativeIosGlassButtonSwiftUIView: View {
         .overlay(Circle().fill(tintFill))
         .overlay(
           Circle().strokeBorder(
-            Color.white.opacity(model.isDark ? 0.22 : 0.45),
+            Color.white.opacity(strokeAlpha),
             lineWidth: 0.75
           )
         )
@@ -328,7 +342,7 @@ private struct NativeIosGlassButtonSwiftUIView: View {
         .overlay(shape.fill(tintFill))
         .overlay(
           shape.strokeBorder(
-            Color.white.opacity(model.isDark ? 0.22 : 0.45),
+            Color.white.opacity(strokeAlpha),
             lineWidth: 0.75
           )
         )
@@ -339,7 +353,7 @@ private struct NativeIosGlassButtonSwiftUIView: View {
         .overlay(Capsule().fill(tintFill))
         .overlay(
           Capsule().strokeBorder(
-            Color.white.opacity(model.isDark ? 0.22 : 0.45),
+            Color.white.opacity(strokeAlpha),
             lineWidth: 0.75
           )
         )
@@ -385,6 +399,7 @@ private final class NativeGlassCapsuleControl: UIControl, UIGestureRecognizerDel
   var shapeKind: String = "capsule"
   var targetCornerRadius: CGFloat = 18.0
   var isDark: Bool = true
+  var isOled: Bool = false
   var badgeCount: Int = 0
   var tintUIColor: UIColor?
   var foregroundUIColor: UIColor = .white
@@ -600,8 +615,11 @@ private final class NativeGlassCapsuleControl: UIControl, UIGestureRecognizerDel
       }
       let glass = UIGlassEffect(style: .regular)
       glass.isInteractive = true
-      glass.tintColor = nil
+      glass.tintColor = (isOled && isDark)
+        ? UIColor(red: 0.02, green: 0.02, blue: 0.03, alpha: 0.62)
+        : nil
       effectView.effect = glass
+      effectView.contentView.backgroundColor = .clear
       switch shapeKind {
       case "circle":
         effectView.cornerConfiguration = .capsule()
@@ -656,9 +674,19 @@ private final class NativeGlassCapsuleControl: UIControl, UIGestureRecognizerDel
   }
 
   private func applyLegacyBlur() {
-    effectView.effect = UIBlurEffect(style: isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
+    let oledDark = isOled && isDark
+    effectView.effect = UIBlurEffect(
+      style: isDark
+        ? (oledDark ? .systemChromeMaterialDark : .systemUltraThinMaterialDark)
+        : .systemUltraThinMaterialLight
+    )
+    effectView.contentView.backgroundColor = oledDark
+      ? UIColor.black.withAlphaComponent(0.54)
+      : .clear
     effectView.layer.borderWidth = 0.75
-    effectView.layer.borderColor = UIColor.white.withAlphaComponent(isDark ? 0.22 : 0.45).cgColor
+    effectView.layer.borderColor = UIColor.white
+      .withAlphaComponent(isDark ? (oledDark ? 0.14 : 0.22) : 0.45)
+      .cgColor
   }
 
   override func layoutSubviews() {
@@ -847,6 +875,10 @@ final class NativeIosGlassButtonPlatformView: NSObject, FlutterPlatformView {
       if let dark = params?["isDark"] as? Bool {
         self.model.isDark = dark
         self.pillControl?.isDark = dark
+      }
+      if let oled = params?["isOled"] as? Bool {
+        self.model.isOled = oled
+        self.pillControl?.isOled = oled
       }
       if let badge = params?["badgeCount"] as? NSNumber {
         let count = max(0, badge.intValue)

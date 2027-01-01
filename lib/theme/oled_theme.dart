@@ -288,6 +288,11 @@ class OledTheme {
   static final BorderRadius largeRadius = BorderRadius.circular(largeRadiusVal);
   static final BorderRadius badgeRadius = BorderRadius.circular(badgeRadiusVal);
 
+  /// Returns `true` when [theme] is actively configured as pure-black OLED dark.
+  static bool isPureOledTheme(ThemeData theme) =>
+      theme.brightness == Brightness.dark &&
+      theme.scaffoldBackgroundColor == pureBlack;
+
   /// Returns `true` when rendering flat OLED dark cards without wireframe 1px
   /// borders (OLED Pure Black theme with Liquid Glass inactive and no custom
   /// backdrop/skin/UwU outline override).
@@ -600,7 +605,9 @@ class OledTheme {
       effectivePrefs = effectivePrefs.copyWith(
         themeStyle: sysBrightness == Brightness.light
             ? AppThemeStyle.light
-            : AppThemeStyle.oledPureBlack,
+            : (effectivePrefs.themeStyle == AppThemeStyle.standardDark
+                ? AppThemeStyle.standardDark
+                : AppThemeStyle.oledPureBlack),
       );
     }
     final activePreset = BackgroundPresetInfo.resolve(effectivePrefs);

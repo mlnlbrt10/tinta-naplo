@@ -112,9 +112,11 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
   private var lastRebuiltItems: [NativeSegmentItem] = []
   private var lastAppliedFontSize: CGFloat = 0.0
   private var lastAppliedIsDark: Bool?
+  private var lastAppliedIsOled: Bool?
   private var selectedIndex: Int = 0
   private var accentColor: UIColor = .systemBlue
   private var isDark: Bool = true
+  private var isOled: Bool = false
   private var fontSize: CGFloat = 13.0
   private var requestedHeight: CGFloat = 42.0
   private var equalFlex: Bool = false
@@ -231,6 +233,9 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
       if let dark = params?["isDark"] as? Bool {
         self.isDark = dark
       }
+      if let oled = params?["isOled"] as? Bool {
+        self.isOled = oled
+      }
       if let nextFontSize = params?["fontSize"] as? NSNumber {
         let clampedFont = CGFloat(max(9.5, nextFontSize.doubleValue))
         if abs(self.fontSize - clampedFont) > 0.01 {
@@ -271,28 +276,19 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
       return preferred
     }
 
+    let slotW = availableWidth / CGFloat(items.count)
     var candidate = preferred
-    while candidate >= 10.5 - 0.01 {
+    while candidate >= 10.0 - 0.01 {
       let font = UIFont.systemFont(ofSize: candidate, weight: .bold)
-      if equalFlex {
-        let slotW = availableWidth / CGFloat(items.count)
-        let widest = items.map {
-          ceil(($0.label as NSString).size(withAttributes: [.font: font]).width)
-        }.max() ?? 0.0
-        if widest + 14.0 <= slotW {
-          return candidate
-        }
-      } else {
-        let total = items.reduce(CGFloat(0.0)) { acc, item in
-          acc + ceil((item.label as NSString).size(withAttributes: [.font: font]).width) + 20.0
-        }
-        if total <= availableWidth + 0.5 {
-          return candidate
-        }
+      let widest = items.map {
+        ceil(($0.label as NSString).size(withAttributes: [.font: font]).width)
+      }.max() ?? 0.0
+      if widest + 10.0 <= slotW {
+        return candidate
       }
       candidate -= 0.5
     }
-    return 10.5
+    return 10.0
   }
 
   private func renderSingleLineTemplateImage(
@@ -420,13 +416,16 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
 
   private func refreshTextAttributes() {
     let resolvedSize = resolveSegmentFontSize()
-    if abs(resolvedSize - lastAppliedFontSize) < 0.01 && lastAppliedIsDark == isDark {
+    if abs(resolvedSize - lastAppliedFontSize) < 0.01
+      && lastAppliedIsDark == isDark
+      && lastAppliedIsOled == isOled {
       return
     }
     lastAppliedFontSize = resolvedSize
     lastAppliedIsDark = isDark
+    lastAppliedIsOled = isOled
     let normalColor = isDark
-      ? UIColor.white.withAlphaComponent(0.76)
+      ? UIColor.white.withAlphaComponent(isOled ? 0.78 : 0.76)
       : UIColor.black.withAlphaComponent(0.64)
     let selectedColor = isDark ? UIColor.white : UIColor.black
     segmentedControl.setTitleTextAttributes(
@@ -453,7 +452,7 @@ final class NativeIosGlassSegmentedBarPlatformView: NSObject, FlutterPlatformVie
     // Leave selectedSegmentTintColor, backgroundImage, and dividerImage nil so
     // iOS 26 applies pure native Liquid Glass automatically without glitches.
     segmentedControl.selectedSegmentTintColor = nil
-    segmentedControl.apportionsSegmentWidthsByContent = !equalFlex
+    segmentedControl.apportionsSegmentWidthsByContent = false
 
     refreshTextAttributes()
 

@@ -1384,11 +1384,12 @@ class FrostedBottomSheetSurface extends StatelessWidget {
         ),
       );
     } else if (isIOSPlatform) {
+      final isOled = OledTheme.isPureOledTheme(theme);
       final iosFill = isDark
-          ? const Color(0xF5141816)
+          ? (isOled ? const Color(0xF8090B0A) : const Color(0xF5141816))
           : const Color(0xFAFFFFFF);
       final iosBorder = isDark
-          ? Colors.white.withValues(alpha: 0.14)
+          ? Colors.white.withValues(alpha: isOled ? 0.12 : 0.14)
           : lightFloatingBorder;
       card = RepaintBoundary(
         child: DecoratedBox(
@@ -1439,6 +1440,7 @@ class FrostedBottomSheetSurface extends StatelessWidget {
                       tintColor: scheme.primary,
                       tintOpacity: 0.14,
                       isDark: isDark,
+                      isOled: OledTheme.isPureOledTheme(theme),
                     ),
                     OpticalGlassSpecularRim(
                       borderRadius: radius,

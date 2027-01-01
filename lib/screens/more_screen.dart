@@ -8691,10 +8691,15 @@ class _MoreScreenState extends State<MoreScreen>
                           activePrefs.themeStyle != AppThemeStyle.light,
                       onTap: () {
                         HapticFeedback.selectionClick();
+                        final current = _livePrefs(subCtx);
+                        final nextStyle =
+                            current.themeStyle == AppThemeStyle.standardDark
+                                ? AppThemeStyle.standardDark
+                                : AppThemeStyle.oledPureBlack;
                         _updatePrefs(
-                          _livePrefs(subCtx)
+                          current
                               .withFollowSystemTheme(false)
-                              .copyWith(themeStyle: AppThemeStyle.oledPureBlack),
+                              .copyWith(themeStyle: nextStyle),
                         );
                       },
                     ),
@@ -8739,6 +8744,50 @@ class _MoreScreenState extends State<MoreScreen>
                 color: scheme.onSurface.withValues(alpha: 0.65),
               ),
             ),
+            if (activePrefs.followSystemTheme ||
+                activePrefs.themeStyle != AppThemeStyle.light) ...[
+              const SizedBox(height: 8),
+              TintaSwitchListTile(
+                key: const ValueKey<String>('ios-oled-mode-switch'),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                secondary: SettingsSquircleIcon(
+                  icon: Icons.contrast_rounded,
+                  accentColor: scheme.primary,
+                ),
+                title: Text(
+                  uwuLabel(
+                    'OLED mód (Teljes fekete)',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  uwuLabel(
+                    'Valódi #000000 fekete háttér és mélyebb Liquid Glass sötét módban.',
+                    enabled: activePrefs.uwuModeEnabled,
+                  ),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: scheme.onSurface.withValues(alpha: 0.65),
+                  ),
+                ),
+                value: activePrefs.themeStyle != AppThemeStyle.standardDark,
+                onChanged: (enabled) {
+                  HapticFeedback.selectionClick();
+                  _updatePrefs(
+                    _livePrefs(subCtx).copyWith(
+                      themeStyle: enabled
+                          ? AppThemeStyle.oledPureBlack
+                          : AppThemeStyle.standardDark,
+                    ),
+                  );
+                },
+              ),
+            ],
             const SizedBox(height: 10),
             Divider(
               height: 1,
@@ -13210,6 +13259,7 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
                               tintColor: scheme.primary,
                               tintOpacity: 0.12,
                               isDark: isDark,
+                              isOled: OledTheme.isPureOledTheme(theme),
                             ),
                             DecoratedBox(
                               decoration: BoxDecoration(

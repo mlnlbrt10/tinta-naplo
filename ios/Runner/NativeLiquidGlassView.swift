@@ -142,6 +142,7 @@ final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
   private var bottomCornerRadius: CGFloat?
   private var isInteractive: Bool = false
   private var isDark: Bool = true
+  private var isOled: Bool = false
   private var isCapsule: Bool = false
 
   init(
@@ -205,6 +206,9 @@ final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
       if let dark = params?["isDark"] as? Bool {
         self.isDark = dark
       }
+      if let oled = params?["isOled"] as? Bool {
+        self.isOled = oled
+      }
       if let capsule = params?["isCapsule"] as? Bool {
         self.isCapsule = capsule
       }
@@ -264,8 +268,11 @@ final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
       }
       let glass = UIGlassEffect(style: .regular)
       glass.isInteractive = isInteractive
-      glass.tintColor = nil
+      glass.tintColor = (isOled && isDark)
+        ? UIColor(red: 0.02, green: 0.02, blue: 0.03, alpha: 0.68)
+        : nil
       effectView.effect = glass
+      effectView.contentView.backgroundColor = .clear
       if isCapsule {
         effectView.cornerConfiguration = .capsule()
       } else if let bottomR = bottomCornerRadius {
@@ -289,9 +296,12 @@ final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
     #endif
 
     let blurStyle: UIBlurEffect.Style = isDark
-      ? .systemUltraThinMaterialDark
+      ? (isOled ? .systemChromeMaterialDark : .systemUltraThinMaterialDark)
       : .systemUltraThinMaterialLight
     effectView.effect = UIBlurEffect(style: blurStyle)
+    effectView.contentView.backgroundColor = (isOled && isDark)
+      ? UIColor.black.withAlphaComponent(0.56)
+      : .clear
     effectView.clipsToBounds = true
     effectView.layer.cornerCurve = .continuous
     effectView.layer.cornerRadius = isCapsule
@@ -309,7 +319,7 @@ final class NativeLiquidGlassPlatformView: NSObject, FlutterPlatformView {
     }
     effectView.layer.borderWidth = 0.75
     effectView.layer.borderColor = UIColor.white
-      .withAlphaComponent(isDark ? 0.22 : 0.50)
+      .withAlphaComponent(isDark ? (isOled ? 0.14 : 0.22) : 0.50)
       .cgColor
     containerView.setNeedsLayout()
   }
