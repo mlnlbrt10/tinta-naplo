@@ -3463,7 +3463,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                 ? 'Közelgő: ${activeBreak.breakName}'
                 : 'Kellemes szünetet!');
         final countdownLine = isFutureBreak
-            ? 'Még $daysUntilStart nap van hátra a szünetig. Kitartás, már csak $daysUntilStart nap!'
+            ? 'Még $daysUntilStart nap van hátra a szünetig.'
             : 'Még ${activeBreak.daysRemaining} nap van hátra a szünetből.';
         return SoftGlassCard(
           key: const ValueKey<String>('timetable-break-empty-card'),

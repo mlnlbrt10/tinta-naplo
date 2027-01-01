@@ -1047,7 +1047,7 @@ class _LiquidInteractivePhysics {
       if (!_liquidGlassEnabled) return 0.0;
       if (clampToTrackBounds) {
         _edgeAnchorSign = -1;
-        _targetEdgePressure = 1.0 - math.exp(-(c0 - dx) / 34.0);
+        _targetEdgePressure = 1.0 - math.exp(-(c0 - dx) / 22.0);
         return 0.0;
       }
       final overscrollPx =
@@ -1058,7 +1058,7 @@ class _LiquidInteractivePhysics {
       if (!_liquidGlassEnabled) return (n - 1).toDouble();
       if (clampToTrackBounds) {
         _edgeAnchorSign = 1;
-        _targetEdgePressure = 1.0 - math.exp(-(dx - cn) / 34.0);
+        _targetEdgePressure = 1.0 - math.exp(-(dx - cn) / 22.0);
         return (n - 1).toDouble();
       }
       final overscrollPx =
@@ -1184,11 +1184,14 @@ class _LiquidInteractivePhysics {
           : 1.0;
       // Elastic wall compression: outer side stays anchored flush to the track
       // boundary (via Alignment.centerLeft/centerRight) while the opposite edge
-      // squishes inward up to 22% with subtle vertical volume preservation.
-      final edgeCompX = 1.0 - (squashT * 0.22);
-      final edgeBulgeY = 1.0 + (squashT * 0.085);
-      final hStretch = (1.0 + (velXNorm * 0.09 * stretchMult)) * edgeCompX;
-      final vStretch = (1.0 - (velXNorm * 0.075 * stretchMult)) * edgeBulgeY;
+      // squishes inward down to ~0.82-0.84 with rubbery vertical compensation.
+      final effectiveVelXNorm = velXNorm * pressFade;
+      final edgeCompX = 1.0 - (squashT * 0.21);
+      final edgeBulgeY = 1.0 + (squashT * 0.09);
+      final hStretch =
+          (1.0 + (effectiveVelXNorm * 0.09 * stretchMult)) * edgeCompX;
+      final vStretch =
+          (1.0 - (effectiveVelXNorm * 0.075 * stretchMult)) * edgeBulgeY;
       final scaleX = hStretch * holdScale * pressSquishX;
       final scaleY = vStretch * holdScale * pressSquishY;
       final signedDir = velX.abs() > 0.2
@@ -2187,16 +2190,19 @@ class _LiquidSpringPillTrackState extends State<LiquidSpringPillTrack>
                 // scrolling content behind the bar!
                 final stack = Stack(
                   alignment: Alignment.center,
-                  clipBehavior: (widget.clampToTrackBounds || !bubblePhysics)
-                      ? Clip.hardEdge
-                      : widget.clipBehavior,
+                  clipBehavior: bubblePhysics
+                      ? Clip.none
+                      : (widget.clampToTrackBounds
+                          ? Clip.hardEdge
+                          : widget.clipBehavior),
                   children: isRealGlass
                       ? <Widget>[itemsRow, pillOverlay]
                       : <Widget>[pillOverlay, itemsRow],
                 );
 
-                if (widget.clipBorderRadius != null ||
-                    widget.clampToTrackBounds) {
+                if (!bubblePhysics &&
+                    (widget.clipBorderRadius != null ||
+                        widget.clampToTrackBounds)) {
                   final effectiveClipRadius = widget.clipBorderRadius ??
                       BorderRadius.circular(widget.pillHeight / 2.0);
                   final clipped = ClipRRect(
@@ -2900,7 +2906,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
       }
       return Container(
         height: widget.height,
-        clipBehavior: Clip.hardEdge,
+        clipBehavior: Clip.none,
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
           color: liquidGlass
@@ -2926,11 +2932,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                 ]
               : null,
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          clipBehavior: Clip.hardEdge,
-          child: trackChild,
-        ),
+        child: trackChild,
       );
     }
 
@@ -2983,14 +2985,34 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
 
                     final scaleX = dropletTransform.storage[0].abs();
                     final scaleY = dropletTransform.storage[5].abs();
-                    final extraHalfW =
-                        math.max(0.0, (scaleX - 1.0) * pillRect.width * 0.5);
+                    final edgeSign = _physics.edgeAnchorSign;
+                    final transformAlignment = edgeSign < 0
+                        ? Alignment.centerLeft
+                        : (edgeSign > 0
+                            ? Alignment.centerRight
+                            : Alignment.center);
+                    final extraLeftW = edgeSign < 0
+                        ? 0.0
+                        : (edgeSign > 0
+                            ? math.max(0.0, (scaleX - 1.0) * pillRect.width)
+                            : math.max(
+                                0.0,
+                                (scaleX - 1.0) * pillRect.width * 0.5,
+                              ));
+                    final extraRightW = edgeSign > 0
+                        ? 0.0
+                        : (edgeSign < 0
+                            ? math.max(0.0, (scaleX - 1.0) * pillRect.width)
+                            : math.max(
+                                0.0,
+                                (scaleX - 1.0) * pillRect.width * 0.5,
+                              ));
                     final extraHalfH =
                         math.max(0.0, (scaleY - 1.0) * pillRect.height * 0.5);
                     final maxRawLeft =
                         math.max(0.0, constraints.maxWidth - pillRect.width);
-                    final minLeft = math.min(extraHalfW, maxRawLeft * 0.5);
-                    final maxLeft = math.max(minLeft, maxRawLeft - extraHalfW);
+                    final minLeft = math.min(extraLeftW, maxRawLeft * 0.5);
+                    final maxLeft = math.max(minLeft, maxRawLeft - extraRightW);
                     final clampedLeft =
                         pillRect.left.clamp(minLeft, maxLeft).toDouble();
                     final maxRawTop =
@@ -3008,7 +3030,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                       child: IgnorePointer(
                         child: Transform(
                           transform: dropletTransform,
-                          alignment: Alignment.center,
+                          alignment: transformAlignment,
                           child: _LiquidPillMotionScope(
                             highlightBias: highlightBias,
                             mode: resolvedLiquidGlassMode,
@@ -3147,7 +3169,7 @@ class _LiquidBubbleTabBarState extends State<LiquidBubbleTabBar>
                     );
 
                     return Stack(
-                      clipBehavior: Clip.hardEdge,
+                      clipBehavior: Clip.none,
                       alignment: Alignment.centerLeft,
                       children: useRealShaderTrack
                           ? <Widget>[labelsRow, pillWidget]

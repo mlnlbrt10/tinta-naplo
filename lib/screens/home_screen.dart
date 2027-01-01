@@ -2966,7 +2966,7 @@ class _HomeScreenState extends State<HomeScreen>
     );
     final showHomeFireworks = _isNewYearFireworksActive(activePrefs) &&
         _activeDestination == BottomNavDestination.home;
-    final transparentScaffold = hasAmbientBackdrop || showHomeFireworks;
+    final transparentScaffold = hasAmbientBackdrop;
     final isMin = activePrefs.minimalistModeEnabled;
     final isMommyHeader = activePrefs.devMommyModeEnabled ||
         headerInfo.greetingText.length > 26;
@@ -2983,20 +2983,6 @@ class _HomeScreenState extends State<HomeScreen>
         ? math.min(baseAppBarHeight, isMin ? 44.0 : (isMommyHeader ? 62.0 : 48.0))
         : baseAppBarHeight;
 
-    final Widget? homeFireworksBackdrop = showHomeFireworks
-        ? ColoredBox(
-            color: hasAmbientBackdrop
-                ? Colors.transparent
-                : theme.scaffoldBackgroundColor,
-            child: NewYearFireworksOverlay(
-              enabled: true,
-              pausedListenable: _homeRoutePaused,
-              resumeEpochListenable: _homeRouteResumeEpoch,
-              child: const SizedBox.expand(),
-            ),
-          )
-        : null;
-
     return PopScope(
       canPop: _selectedIndex == 0,
       onPopInvokedWithResult: (didPop, _) {
@@ -3010,7 +2996,6 @@ class _HomeScreenState extends State<HomeScreen>
       },
       child: ChristmasAndBackgroundOverlay(
         prefs: activePrefs,
-        backgroundOverlay: homeFireworksBackdrop,
         child: Scaffold(
           backgroundColor: transparentScaffold ? Colors.transparent : null,
           extendBody: !hideChromeForLandscapeTimetable && !useLandscapeRail,
@@ -3141,13 +3126,40 @@ class _HomeScreenState extends State<HomeScreen>
                   ),
                 ),
               );
+              final fireworksOverlay = Positioned(
+                key: const ValueKey<String>('home-fireworks-top-anchor'),
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  child: NewYearFireworksOverlay(
+                    enabled: showHomeFireworks,
+                    inBackground: false,
+                    pausedListenable: _homeRoutePaused,
+                    resumeEpochListenable: _homeRouteResumeEpoch,
+                  ),
+                ),
+              );
+              final contentSlot = KeyedSubtree(
+                key: const ValueKey<String>('home-scaffold-body-slot'),
+                child: scrollContent,
+              );
               if (useLandscapeRail) {
                 return Row(
                   key: const ValueKey<String>('landscape-root-split'),
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildLandscapeNavigationRail(theme, scheme),
-                    Expanded(child: scrollContent),
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          contentSlot,
+                          fireworksOverlay,
+                        ],
+                      ),
+                    ),
                   ],
                 );
               }
@@ -3157,7 +3169,8 @@ class _HomeScreenState extends State<HomeScreen>
                 return Stack(
                   fit: StackFit.expand,
                   children: [
-                    scrollContent,
+                    contentSlot,
+                    fireworksOverlay,
                     Positioned(
                       key: const ValueKey<String>(
                         'ios-bottom-nav-positioned',
@@ -3171,7 +3184,13 @@ class _HomeScreenState extends State<HomeScreen>
                   ],
                 );
               }
-              return scrollContent;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  contentSlot,
+                  fireworksOverlay,
+                ],
+              );
             },
           ),
           bottomNavigationBar: (hideChromeForLandscapeTimetable ||
@@ -3673,10 +3692,12 @@ class _HomeScreenState extends State<HomeScreen>
                   pressScale: bubblePhysics ? 1.04 : 1.0,
                   clampToTrackBounds: true,
                   softFluidPhysics: true,
-                  clipBehavior: Clip.hardEdge,
-                  clipBorderRadius: BorderRadius.all(
-                    Radius.circular(pillRadius),
-                  ),
+                  clipBehavior: Clip.none,
+                  clipBorderRadius: bubblePhysics
+                      ? null
+                      : BorderRadius.all(
+                          Radius.circular(pillRadius),
+                        ),
                   onSelected: _selectBottomTab,
                   pillBuilder: (context, _) => liquidGlass
                       ? LiquidGlassPillSurface(

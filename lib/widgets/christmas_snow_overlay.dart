@@ -1003,12 +1003,20 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
       return Stack(
         fit: StackFit.expand,
         children: [
-          if (widget.backdrop != null) Positioned.fill(child: widget.backdrop!),
+          if (widget.backdrop != null)
+            Positioned.fill(
+              key: const ValueKey<String>('christmas-snow-backdrop-slot'),
+              child: widget.backdrop!,
+            ),
           if (widget.backgroundOverlay != null)
             Positioned.fill(
+              key: const ValueKey<String>('christmas-snow-bg-overlay-slot'),
               child: IgnorePointer(child: widget.backgroundOverlay!),
             ),
-          widget.child,
+          KeyedSubtree(
+            key: const ValueKey<String>('christmas-snow-child-slot'),
+            child: widget.child,
+          ),
         ],
       );
     }
@@ -1061,9 +1069,14 @@ class _ChristmasSnowOverlayState extends State<ChristmasSnowOverlay>
           key: _overlayKey,
           fit: StackFit.expand,
           children: [
-            if (widget.backdrop != null) Positioned.fill(child: widget.backdrop!),
+            if (widget.backdrop != null)
+              Positioned.fill(
+                key: const ValueKey<String>('christmas-snow-backdrop-slot'),
+                child: widget.backdrop!,
+              ),
             if (widget.backgroundOverlay != null)
               Positioned.fill(
+                key: const ValueKey<String>('christmas-snow-bg-overlay-slot'),
                 child: IgnorePointer(child: widget.backgroundOverlay!),
               ),
             if (isIOSPlatform)

@@ -13,6 +13,7 @@ import 'package:tinta_naplo/services/kreta_client.dart';
 import 'package:tinta_naplo/services/school_year_schedule_service.dart';
 import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
+import 'package:tinta_naplo/widgets/animation_helpers.dart';
 import 'package:tinta_naplo/widgets/bug_report_sheet.dart';
 import 'package:tinta_naplo/widgets/native_ios_glass.dart';
 import 'package:tinta_naplo/widgets/tinta_liquid_glass.dart';
@@ -463,6 +464,257 @@ void main() {
       ).readAsStringSync();
       expect(wearSrc, contains(expectedSubtitle));
       expect(wearSrc, isNot(anyOf(contains('–'), contains('—'))));
+    },
+  );
+
+  test('Fix 5: Future break card omits "Kitartás" line', () {
+    final timetableSrc =
+        File('lib/screens/timetable_screen.dart').readAsStringSync();
+    expect(timetableSrc, contains(r'Még $daysUntilStart nap van hátra a szünetig.'));
+    expect(timetableSrc, isNot(contains('Kitartás, már csak')));
+  });
+
+  testWidgets(
+    'Fix 6 & 7 (Android): Fireworks render above Home cards anchored at top:0 and switching to/from Home preserves bottom nav bar State',
+    (tester) async {
+      tester.view.physicalSize = const Size(520, 960);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final prefs = const UserProfilePrefs(liquidGlassEnabled: true)
+          .withExtra('demoModeEnabled', true)
+          .withExtra('devHomeCardPreviewMode', 'new_year');
+      final grades = [_grade(5, DateTime(2026, 12, 10))];
+      final data = DashboardData(
+        student: null,
+        todaysLessons: const <Lesson>[],
+        allGrades: grades,
+        latestGrades: grades,
+        homeworks: const <Homework>[],
+        tests: const <Test>[],
+        omissions: const <Omission>[],
+        activeSession: _session(),
+      );
+
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          child: HomeScreen(
+            initialSession: _session(),
+            initialCachedData: data,
+            kretaClient: KretaClient(),
+            prefs: prefs,
+            clock: () => DateTime(2027, 1, 5, 10, 0),
+            onPrefsChanged: (_) {},
+            onLogout: () {},
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Verify fireworks anchor is pinned at top:0 and ordered AFTER content slot (in front of cards).
+      final anchorFinder = find.byKey(
+        const ValueKey<String>('home-fireworks-top-anchor'),
+      );
+      final bodySlotFinder = find.byKey(
+        const ValueKey<String>('home-scaffold-body-slot'),
+      );
+      expect(anchorFinder, findsOneWidget);
+      expect(bodySlotFinder, findsOneWidget);
+      final anchorPos = tester.widget<Positioned>(anchorFinder);
+      expect(anchorPos.top, 0.0);
+      expect(anchorPos.left, 0.0);
+      expect(anchorPos.right, 0.0);
+      expect(anchorPos.bottom, 0.0);
+
+      final hostStack = tester.widget<Stack>(
+        find.ancestor(of: anchorFinder, matching: find.byType(Stack)).first,
+      );
+      final bodyIdx = hostStack.children.indexWhere(
+        (w) => w.key == const ValueKey<String>('home-scaffold-body-slot'),
+      );
+      final fwIdx = hostStack.children.indexWhere(
+        (w) => w.key == const ValueKey<String>('home-fireworks-top-anchor'),
+      );
+      expect(bodyIdx, greaterThanOrEqualTo(0));
+      expect(fwIdx, greaterThan(bodyIdx));
+      expect(
+        find.byKey(const ValueKey<String>('new-year-fireworks-overlay')),
+        findsOneWidget,
+      );
+
+      // Capture bottom nav bar State identity on Home, switch to Grades, then back to Home.
+      final navStateBefore = tester.state(find.byType(LiquidSpringPillTrack));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidSpringPillTrack),
+          matching: find.byIcon(Icons.star_outline_rounded),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(
+        tester.state(find.byType(LiquidSpringPillTrack)),
+        same(navStateBefore),
+      );
+      expect(
+        find.byKey(const ValueKey<String>('new-year-fireworks-overlay')),
+        findsNothing,
+      );
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(LiquidSpringPillTrack),
+          matching: find.byIcon(Icons.home_outlined),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(
+        tester.state(find.byType(LiquidSpringPillTrack)),
+        same(navStateBefore),
+      );
+      expect(
+        find.byKey(const ValueKey<String>('new-year-fireworks-overlay')),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 20));
+    },
+  );
+
+  testWidgets(
+    'Fix 8 (Android): LiquidSpringPillTrack and LiquidBubbleTabBar disable vertical clipping and visibly squash against walls',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OledTheme.buildTheme(
+            prefs: const UserProfilePrefs(liquidGlassEnabled: true),
+          ),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 320,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    LiquidBubbleTabBar(
+                      selectedIndex: 0,
+                      height: 44,
+                      liquidGlassEnabled: true,
+                      bubblePhysicsEnabled: true,
+                      onSelected: (_) {},
+                      items: const [
+                        LiquidBubbleTabItem(label: 'A'),
+                        LiquidBubbleTabItem(label: 'B'),
+                        LiquidBubbleTabItem(label: 'C'),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    LiquidSpringPillTrack(
+                      itemCount: 3,
+                      selectedIndex: 0,
+                      height: 54,
+                      pillWidth: 100,
+                      pillHeight: 54,
+                      liquidGlassEnabled: true,
+                      bubblePhysicsEnabled: true,
+                      pressScale: 1.04,
+                      clampToTrackBounds: true,
+                      softFluidPhysics: true,
+                      onSelected: (_) {},
+                      pillBuilder: (_, __) =>
+                          const LiquidGlassPillSurface(pressProgress: 0.0),
+                      itemBuilder: (_, idx, __) => Center(child: Text('$idx')),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify neither bar clips its bubble vertically during motion.
+      final trackStack = tester.widget<Stack>(
+        find.descendant(
+          of: find.byType(LiquidSpringPillTrack),
+          matching: find.byType(Stack),
+        ).first,
+      );
+      expect(trackStack.clipBehavior, Clip.none);
+      expect(
+        find.descendant(
+          of: find.byType(LiquidSpringPillTrack),
+          matching: find.byType(ClipRRect),
+        ),
+        findsNothing,
+      );
+      final bubbleStack = tester.widget<Stack>(
+        find.descendant(
+          of: find.byType(LiquidBubbleTabBar),
+          matching: find.byType(Stack),
+        ).first,
+      );
+      expect(bubbleStack.clipBehavior, Clip.none);
+
+      // Drag past the left wall of LiquidSpringPillTrack and verify visible squash pinned to centerLeft.
+      final trackCenter = tester.getCenter(find.byType(LiquidSpringPillTrack));
+      final trackLeft = tester.getTopLeft(find.byType(LiquidSpringPillTrack)).dx;
+      final gesture = await tester.startGesture(
+        Offset(trackLeft + 48, trackCenter.dy),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      await gesture.moveTo(Offset(trackLeft - 60, trackCenter.dy));
+      for (int i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      final squashedTransform = tester.widget<Transform>(
+        find.descendant(
+          of: find.byType(LiquidSpringPillTrack),
+          matching: find.byType(Transform),
+        ).first,
+      );
+      expect(squashedTransform.alignment, Alignment.centerLeft);
+      final squashedScaleX = squashedTransform.transform.storage[0].abs();
+      final squashedScaleY = squashedTransform.transform.storage[5].abs();
+      expect(squashedScaleX, lessThan(0.88));
+      expect(squashedScaleY, greaterThan(1.0));
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      // Drag past the right wall of LiquidBubbleTabBar and verify alignment pins to centerRight.
+      final barCenter = tester.getCenter(find.byType(LiquidBubbleTabBar));
+      final barRight = tester.getTopRight(find.byType(LiquidBubbleTabBar)).dx;
+      final barGesture = await tester.startGesture(
+        Offset(barRight - 40, barCenter.dy),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      await barGesture.moveTo(Offset(barRight + 65, barCenter.dy));
+      for (int i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      final barTransform = tester.widget<Transform>(
+        find.descendant(
+          of: find.byType(LiquidBubbleTabBar),
+          matching: find.byType(Transform),
+        ).first,
+      );
+      expect(barTransform.alignment, Alignment.centerRight);
+      expect(barTransform.transform.storage[0].abs(), lessThan(0.88));
+
+      await barGesture.up();
+      await tester.pumpAndSettle();
     },
   );
 }
