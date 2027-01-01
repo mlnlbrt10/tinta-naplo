@@ -10,6 +10,7 @@ import '../providers/app_providers.dart';
 import '../services/school_year_schedule_service.dart';
 import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
+import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
 import '../widgets/animation_helpers.dart';
 import '../widgets/christmas_snowfall_overlay.dart';
@@ -1527,6 +1528,64 @@ class _SchoolYearScheduleScreenState extends State<SchoolYearScheduleScreen> {
     required bool uwuOn,
   }) {
     final isDark = theme.brightness == Brightness.dark;
+    if (isIOSPlatform) {
+      final selectedIdx = _ScheduleFilter.values.indexOf(_selectedFilter);
+      return Row(
+        children: [
+          Expanded(
+            child: LiquidBubbleTabBar(
+              height: 44.0,
+              fontSize: 12.5,
+              padding: EdgeInsets.zero,
+              liquidGlassEnabled: true,
+              selectedIndex: selectedIdx < 0 ? 0 : selectedIdx,
+              items: [
+                for (final filter in _ScheduleFilter.values)
+                  LiquidBubbleTabItem(
+                    key: ValueKey<String>(
+                      'school-year-filter-${filter.keySuffix}',
+                    ),
+                    label: uwuLabel(filter.label, enabled: uwuOn),
+                  ),
+              ],
+              onSelected: (idx) => _selectFilter(_ScheduleFilter.values[idx]),
+            ),
+          ),
+          if (availableCategories.length > 1) ...[
+            const SizedBox(width: 8),
+            TactileBounce(
+              key: const ValueKey<String>('school-year-category-filter-btn'),
+              pressedScale: 0.94,
+              onTap: () => _openCategoryFilterSheet(availableCategories, prefs),
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: _hiddenCategories.isNotEmpty
+                      ? scheme.primary.withValues(alpha: 0.16)
+                      : scheme.onSurface.withValues(
+                          alpha: isDark ? 0.06 : 0.045,
+                        ),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _hiddenCategories.isNotEmpty
+                        ? scheme.primary.withValues(alpha: 0.5)
+                        : scheme.outlineVariant.withValues(alpha: 0.36),
+                  ),
+                ),
+                child: Icon(
+                  Icons.tune_rounded,
+                  size: 18,
+                  color: _hiddenCategories.isNotEmpty
+                      ? scheme.primary
+                      : scheme.onSurface.withValues(alpha: 0.72),
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
     return Row(
       children: [
         Expanded(

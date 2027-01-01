@@ -1084,13 +1084,29 @@ class _HomeScreenState extends State<HomeScreen>
     final prev = TintaWrappedService.previousCalendarMonthWindow(now);
     final activePrefs = _activePrefs;
     final uwuOn = activePrefs.uwuModeEnabled;
-    await showFloatingGlassSheet<void>(
+    final shouldOpen = await showFloatingGlassSheet<bool>(
       context: context,
       prefs: activePrefs,
       builder: (sheetCtx) {
         final theme = Theme.of(sheetCtx);
         final scheme = theme.colorScheme;
         final isDark = theme.brightness == Brightness.dark;
+        var handled = false;
+        void dismissRecap() {
+          if (handled) return;
+          handled = true;
+          Navigator.of(sheetCtx, rootNavigator: true).pop(false);
+        }
+
+        void launchRecap() {
+          if (handled) return;
+          handled = true;
+          Navigator.of(sheetCtx, rootNavigator: true).pop(true);
+        }
+
+        final useNativeIosLaunchBtn =
+            isIOSPlatform && NativeIosLiquidGlassSurface.shouldUseNativeView;
+
         return Align(
           alignment: Alignment.bottomCenter,
           heightFactor: 1.0,
@@ -1149,7 +1165,7 @@ class _HomeScreenState extends State<HomeScreen>
                         ),
                       ),
                       PopupTopCloseButton(
-                        onTap: () => Navigator.of(sheetCtx).pop(),
+                        onTap: dismissRecap,
                       ),
                     ],
                   ),
@@ -1180,7 +1196,7 @@ class _HomeScreenState extends State<HomeScreen>
                     children: [
                       Expanded(
                         child: TextButton(
-                          onPressed: () => Navigator.of(sheetCtx).pop(),
+                          onPressed: dismissRecap,
                           child: Text(
                             uwuLabel('Később', enabled: uwuOn),
                             style: TextStyle(
@@ -1193,42 +1209,67 @@ class _HomeScreenState extends State<HomeScreen>
                       const SizedBox(width: 10),
                       Expanded(
                         flex: 2,
-                        child: RealGlassActionButton(
-                          prefs: activePrefs,
-                          expandWidth: true,
-                          borderRadius: 16,
-                          tintColor: scheme.primary,
-                          onTap: () {
-                            Navigator.of(sheetCtx).pop();
-                            _openTintaWrapped(TintaWrappedPeriod.monthly);
-                          },
-                          fallback: FilledButton.icon(
-                            onPressed: () {
-                              Navigator.of(sheetCtx).pop();
-                              _openTintaWrapped(TintaWrappedPeriod.monthly);
-                            },
-                            icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                            label: Text(uwuLabel('Megnyitás', enabled: uwuOn)),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.play_arrow_rounded,
-                                size: 20,
-                                color: isDark ? Colors.white : scheme.primary,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                uwuLabel('Megnyitás', enabled: uwuOn),
-                                style: TextStyle(
-                                  color: isDark ? Colors.white : scheme.primary,
-                                  fontWeight: FontWeight.w800,
+                        child: useNativeIosLaunchBtn
+                            ? NativeIosGlassButton(
+                                key: const ValueKey<String>(
+                                  'monthly-recap-auto-prompt-launch-btn',
+                                ),
+                                onTap: launchRecap,
+                                title: uwuLabel('Megnyitás', enabled: uwuOn),
+                                sfSymbol: 'play.fill',
+                                shape: NativeIosGlassButtonShape.capsule,
+                                height: 44,
+                                tintColor: scheme.primary,
+                                foregroundColor:
+                                    isDark ? Colors.white : scheme.primary,
+                                fontSize: 14,
+                                iconSize: 15,
+                              )
+                            : RealGlassActionButton(
+                                prefs: activePrefs,
+                                buttonKey: const ValueKey<String>(
+                                  'monthly-recap-auto-prompt-launch-btn',
+                                ),
+                                expandWidth: true,
+                                borderRadius: 16,
+                                tintColor: scheme.primary,
+                                onTap: launchRecap,
+                                fallback: FilledButton.icon(
+                                  key: const ValueKey<String>(
+                                    'monthly-recap-auto-prompt-launch-btn',
+                                  ),
+                                  onPressed: launchRecap,
+                                  icon: const Icon(
+                                    Icons.play_arrow_rounded,
+                                    size: 20,
+                                  ),
+                                  label: Text(
+                                    uwuLabel('Megnyitás', enabled: uwuOn),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.play_arrow_rounded,
+                                      size: 20,
+                                      color: isDark
+                                          ? Colors.white
+                                          : scheme.primary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      uwuLabel('Megnyitás', enabled: uwuOn),
+                                      style: TextStyle(
+                                        color: isDark
+                                            ? Colors.white
+                                            : scheme.primary,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
                       ),
                     ],
                   ),
@@ -1239,9 +1280,16 @@ class _HomeScreenState extends State<HomeScreen>
         );
       },
     );
+    if (shouldOpen == true && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _openTintaWrapped(TintaWrappedPeriod.monthly);
+      });
+    }
   }
 
   void _openTintaWrapped(TintaWrappedPeriod period) {
+    if (!mounted) return;
     HapticFeedback.mediumImpact();
     final activePrefs = _activePrefs;
     final acctKey = TokenStorageService.accountKeyForSession(_session);
@@ -1269,7 +1317,7 @@ class _HomeScreenState extends State<HomeScreen>
               activePrefs.devMonthlyRecapSimulated),
       completedHomeworkIds: completedHwIds,
     );
-    Navigator.of(context).push(
+    Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
         builder: (_) => TintaWrappedScreen(
@@ -6393,7 +6441,7 @@ class _HomeScreenState extends State<HomeScreen>
             : (isRealGlass ? (min.enabled ? 11.0 : 11.5) : min.tabFontSize),
         padding: padding ??
             EdgeInsets.symmetric(
-              horizontal: isIOSPlatform ? 12.0 : min.horizontalPagePadding,
+              horizontal: min.horizontalPagePadding,
             ),
         itemPadding: isIOSPlatform
             ? const EdgeInsets.symmetric(horizontal: 5, vertical: 6.0)

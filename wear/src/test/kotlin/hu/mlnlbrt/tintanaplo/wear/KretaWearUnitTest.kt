@@ -995,8 +995,16 @@ class KretaWearUnitTest {
         assertEquals("Boldog karácsonyt!", xmas?.title)
         val nye = SeasonalAndBreakHelper.resolveHolidayGreeting(LocalDate.of(2026, 12, 31))
         assertEquals("Boldog új évet!", nye?.title)
+        assertEquals(
+            "Sikerekben és ötösökben gazdag boldog új évet kíván a Tinta Napló csapata!",
+            nye?.subtitle,
+        )
         val ny = SeasonalAndBreakHelper.resolveHolidayGreeting(LocalDate.of(2027, 1, 1))
         assertEquals("Boldog új évet!", ny?.title)
+        assertEquals(
+            "Sikerekben és ötösökben gazdag boldog új évet kíván a Tinta Napló csapata!",
+            ny?.subtitle,
+        )
 
         // Sunday Jan 3, 2027 is the final day of 2026/27 winter break (Dec 19..Jan 3).
         val sunBreak = SeasonalAndBreakHelper.resolveActiveBreak(

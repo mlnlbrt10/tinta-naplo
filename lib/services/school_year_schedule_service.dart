@@ -778,9 +778,8 @@ class SchoolYearScheduleService {
         id: 'new_year',
         badgeLabel: d.month == DateTime.december ? 'SZILVESZTER' : 'ÚJÉV',
         title: 'Boldog új évet!',
-        subtitle: d.month == DateTime.december
-            ? 'Kellemes szilvesztert és sikerekben gazdag új évet!'
-            : 'Sikerekben és ötösökben gazdag boldog új évet kívánunk!',
+        subtitle:
+            'Sikerekben és ötösökben gazdag boldog új évet kíván a Tinta Napló csapata!',
         icon: Icons.celebration_rounded,
         accentColor: const Color(0xFFF59E0B),
       );

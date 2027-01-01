@@ -14,6 +14,7 @@ import '../services/token_storage_service.dart';
 import '../theme/oled_theme.dart';
 import '../utils/platform_support.dart';
 import '../utils/uwu_helper.dart';
+import 'animation_helpers.dart';
 import 'frosted_inspection_modal.dart';
 import 'glass_card.dart';
 import 'real_liquid_glass.dart';
@@ -880,6 +881,29 @@ class _BugReportModalSheetState extends State<_BugReportModalSheet> {
   }
 
   Widget _buildSegmentedTabBar(ThemeData theme, ColorScheme scheme) {
+    if (isIOSPlatform) {
+      final ticketCountSuffix =
+          _tickets.isNotEmpty ? ' (${_tickets.length})' : '';
+      return LiquidBubbleTabBar(
+        height: 44.0,
+        fontSize: 12.5,
+        padding: EdgeInsets.zero,
+        equalFlex: true,
+        liquidGlassEnabled: true,
+        selectedIndex: _activeTab.clamp(0, 1),
+        onSelected: _switchTab,
+        items: [
+          LiquidBubbleTabItem(
+            key: const ValueKey<String>('bug-report-tab-new'),
+            label: uwu('Új jelentés'),
+          ),
+          LiquidBubbleTabItem(
+            key: const ValueKey<String>('bug-report-tab-my-tickets'),
+            label: '${uwu('Beküldött hibajegyek')}$ticketCountSuffix',
+          ),
+        ],
+      );
+    }
     final isRealGlass = TintaLiquidGlassManager.isRealGlassActive(widget.prefs);
 
     Widget buildSegment({

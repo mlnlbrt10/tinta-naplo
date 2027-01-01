@@ -5997,6 +5997,9 @@ class _MoreScreenState extends State<MoreScreen>
                       builder: (_, ignoring, __) => _buildOmissionFilterChips(
                         selected: _attendanceFilter,
                         onSelected: _selectAttendanceFilter,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: min.horizontalPagePadding,
+                        ),
                         pageController: _attendancePageController,
                         ignorePageController: ignoring,
                         liquidGlassEnabled: liquidGlassChips,
@@ -10075,34 +10078,60 @@ class _MoreScreenState extends State<MoreScreen>
         ),
       ),
       const SizedBox(height: 10),
-      SegmentedButton<bool>(
-        key: const ValueKey<String>('settings-scholarship-weight-segmented'),
-        showSelectedIcon: false,
-        segments: [
-          ButtonSegment<bool>(
-            value: false,
-            label: Text(
-              uwuLabel('100% alap', enabled: activePrefs.uwuModeEnabled),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+      if (isIOSPlatform)
+        LiquidBubbleTabBar(
+          key: const ValueKey<String>('settings-scholarship-weight-segmented'),
+          height: 44.0,
+          fontSize: 13.0,
+          padding: EdgeInsets.zero,
+          equalFlex: true,
+          liquidGlassEnabled: true,
+          selectedIndex: activePrefs.calcAllow200Weight ? 1 : 0,
+          items: [
+            LiquidBubbleTabItem(
+              label: uwuLabel('100% alap', enabled: activePrefs.uwuModeEnabled),
             ),
-          ),
-          ButtonSegment<bool>(
-            value: true,
-            label: Text(
-              uwuLabel('200% témazáró', enabled: activePrefs.uwuModeEnabled),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            LiquidBubbleTabItem(
+              label: uwuLabel(
+                '200% témazáró',
+                enabled: activePrefs.uwuModeEnabled,
+              ),
             ),
-          ),
-        ],
-        selected: {activePrefs.calcAllow200Weight},
-        onSelectionChanged: (sel) {
-          if (sel.isEmpty) return;
-          HapticFeedback.selectionClick();
-          _updatePrefs(activePrefs.copyWith(calcAllow200Weight: sel.first));
-        },
-      ),
+          ],
+          onSelected: (idx) {
+            HapticFeedback.selectionClick();
+            _updatePrefs(activePrefs.copyWith(calcAllow200Weight: idx == 1));
+          },
+        )
+      else
+        SegmentedButton<bool>(
+          key: const ValueKey<String>('settings-scholarship-weight-segmented'),
+          showSelectedIcon: false,
+          segments: [
+            ButtonSegment<bool>(
+              value: false,
+              label: Text(
+                uwuLabel('100% alap', enabled: activePrefs.uwuModeEnabled),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            ButtonSegment<bool>(
+              value: true,
+              label: Text(
+                uwuLabel('200% témazáró', enabled: activePrefs.uwuModeEnabled),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+          selected: {activePrefs.calcAllow200Weight},
+          onSelectionChanged: (sel) {
+            if (sel.isEmpty) return;
+            HapticFeedback.selectionClick();
+            _updatePrefs(activePrefs.copyWith(calcAllow200Weight: sel.first));
+          },
+        ),
       const Divider(height: 22),
       Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -12171,10 +12200,11 @@ class _MoreScreenState extends State<MoreScreen>
                     valueListenable: _isAnimatingMessagesPage,
                     builder: (_, ignoring, __) => LiquidBubbleTabBar(
                       padding: EdgeInsets.symmetric(
-                        horizontal: min.enabled ? 11 : 18,
+                        horizontal: min.horizontalPagePadding,
                       ),
-                      height: min.enabled ? 34 : 40,
-                      fontSize: min.enabled ? 11.0 : 11.5,
+                      height: isIOSPlatform ? 44.0 : (min.enabled ? 34 : 40),
+                      fontSize:
+                          isIOSPlatform ? 13.0 : (min.enabled ? 11.0 : 11.5),
                       itemPadding: const EdgeInsets.symmetric(
                         horizontal: 4,
                         vertical: 4,
@@ -12193,14 +12223,14 @@ class _MoreScreenState extends State<MoreScreen>
                             'Beérkezett',
                             enabled: _currentPrefs.uwuModeEnabled,
                           ),
-                          icon: Icons.inbox_rounded,
+                          icon: isIOSPlatform ? null : Icons.inbox_rounded,
                         ),
                         LiquidBubbleTabItem(
                           label: uwuLabel(
                             'Elküldött',
                             enabled: _currentPrefs.uwuModeEnabled,
                           ),
-                          icon: Icons.send_rounded,
+                          icon: isIOSPlatform ? null : Icons.send_rounded,
                         ),
                         LiquidBubbleTabItem(
                           label: uwuLabel(
@@ -13258,6 +13288,10 @@ class _AllOmissionsScreenState extends State<AllOmissionsScreen> {
                       builder: (_, ignoring, __) => _buildOmissionFilterChips(
                         selected: _filter,
                         onSelected: _selectFilter,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: MinimalistTokens.of(effectivePrefs)
+                              .horizontalPagePadding,
+                        ),
                         pageController: _omissionPageController,
                         ignorePageController: ignoring,
                         liquidGlassEnabled: liquidGlass,

@@ -2006,7 +2006,7 @@ class _GradesScreenState extends State<GradesScreen>
         height: isIOSPlatform ? 44.0 : (min.enabled ? 31 : 40),
         fontSize: isIOSPlatform ? 13.0 : (min.enabled ? 10.5 : 12),
         padding: EdgeInsets.symmetric(
-          horizontal: isIOSPlatform ? 12.0 : min.horizontalPagePadding,
+          horizontal: min.horizontalPagePadding,
         ),
         itemPadding: isIOSPlatform
             ? const EdgeInsets.symmetric(horizontal: 5, vertical: 6.0)
@@ -3062,13 +3062,24 @@ class _ScholarshipAndBreakdownDialog extends StatefulWidget {
 }
 
 class _ScholarshipAndBreakdownDialogState
-    extends State<_ScholarshipAndBreakdownDialog> {
+    extends State<_ScholarshipAndBreakdownDialog>
+    with SingleTickerProviderStateMixin {
   late int _selectedTargetTierIdx;
   late bool _allow200Weight;
   late UserProfilePrefs _prefs;
   late bool _basic;
   bool _distributionExpanded = false;
   final ScrollController _scrollController = ScrollController();
+  late final AnimationController _chartExpandCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+    reverseDuration: const Duration(milliseconds: 240),
+  );
+  late final CurvedAnimation _chartExpandCurve = CurvedAnimation(
+    parent: _chartExpandCtrl,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
 
   void _updateScholarshipPrefs(UserProfilePrefs next) {
     setState(() {
@@ -3090,7 +3101,7 @@ class _ScholarshipAndBreakdownDialogState
     final liquidGlass = resolveLiquidGlassEnabled(_prefs);
 
     return LiquidBubbleTabBar(
-      height: 42,
+      height: isIOSPlatform ? 44.0 : 42,
       fontSize: 12.5,
       padding: EdgeInsets.zero,
       itemPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
@@ -3275,6 +3286,8 @@ class _ScholarshipAndBreakdownDialogState
 
   @override
   void dispose() {
+    _chartExpandCurve.dispose();
+    _chartExpandCtrl.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -3629,6 +3642,11 @@ class _ScholarshipAndBreakdownDialogState
                         setState(
                           () => _distributionExpanded = !_distributionExpanded,
                         );
+                        if (_distributionExpanded) {
+                          _chartExpandCtrl.forward();
+                        } else {
+                          _chartExpandCtrl.reverse();
+                        }
                       },
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3715,20 +3733,47 @@ class _ScholarshipAndBreakdownDialogState
                       ),
                     ),
                   ),
-              if (_distributionExpanded)
-                (_) => Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-                      child: SubjectGradeTrendChart(
-                        grades: widget.allGrades,
-                        prefs: _prefs,
-                        average: currentAvg ?? weightedAllGradesAvg,
-                        classAverage: _prefs.showClassAverages
-                            ? widget.overallClassAverage
-                            : null,
-                        title: 'Jegyek alakulása (összes)',
-                        showBreakdownStrip: false,
-                      ),
+              (_) => AnimatedBuilder(
+                    key: const ValueKey<String>(
+                      'scholarship-chart-expand-animation',
                     ),
+                    animation: _chartExpandCurve,
+                    builder: (context, _) {
+                      if (_chartExpandCtrl.isDismissed &&
+                          !_distributionExpanded) {
+                        return const SizedBox.shrink(
+                          key: ValueKey<String>(
+                            'scholarship-trend-chart-collapsed',
+                          ),
+                        );
+                      }
+                      return ClipRect(
+                        child: SizeTransition(
+                          sizeFactor: _chartExpandCurve,
+                          axisAlignment: -1.0,
+                          child: FadeTransition(
+                            opacity: _chartExpandCurve,
+                            child: Padding(
+                              key: const ValueKey<String>(
+                                'scholarship-trend-chart-expanded',
+                              ),
+                              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+                              child: SubjectGradeTrendChart(
+                                grades: widget.allGrades,
+                                prefs: _prefs,
+                                average: currentAvg ?? weightedAllGradesAvg,
+                                classAverage: _prefs.showClassAverages
+                                    ? widget.overallClassAverage
+                                    : null,
+                                title: 'Jegyek alakulása (összes)',
+                                showBreakdownStrip: false,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
               if (_basic)
                 (_) => const SizedBox.shrink(
                       key: ValueKey<String>('scholarship-basic-empty'),
@@ -5906,15 +5951,35 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                             ],
                           ),
                           const SizedBox(height: 11),
-                          segmented([
-                            for (final g in [2, 3, 4, 5])
-                              pill<int>(
-                                label: '$g',
-                                selected: _targetGrade == g,
-                                accent: OledTheme.gradeColor(g, _prefs),
-                                onTap: () => setState(() => _targetGrade = g),
-                              ),
-                          ]),
+                          if (isIOSPlatform ||
+                              TintaLiquidGlassManager.isRealGlassActive(_prefs))
+                            LiquidBubbleTabBar(
+                              height: isIOSPlatform ? 44.0 : 38,
+                              fontSize: isIOSPlatform ? 13.0 : 12.5,
+                              padding: EdgeInsets.zero,
+                              equalFlex: true,
+                              liquidGlassEnabled: true,
+                              realGlassStyle: RealGlassBarStyle.borderlessLens,
+                              selectedIndex: (_targetGrade - 2).clamp(0, 3),
+                              onSelected: (i) =>
+                                  setState(() => _targetGrade = i + 2),
+                              items: const [
+                                LiquidBubbleTabItem(label: '2'),
+                                LiquidBubbleTabItem(label: '3'),
+                                LiquidBubbleTabItem(label: '4'),
+                                LiquidBubbleTabItem(label: '5'),
+                              ],
+                            )
+                          else
+                            segmented([
+                              for (final g in [2, 3, 4, 5])
+                                pill<int>(
+                                  label: '$g',
+                                  selected: _targetGrade == g,
+                                  accent: OledTheme.gradeColor(g, _prefs),
+                                  onTap: () => setState(() => _targetGrade = g),
+                                ),
+                            ]),
                           const SizedBox(height: 10),
                           AnimatedSwitcher(
                             duration: const Duration(milliseconds: 200),
@@ -6471,12 +6536,18 @@ class _SubjectGradesDetailScreenState extends State<SubjectGradesDetailScreen> {
                                                         ),
                                                       ),
                                                       const SizedBox(height: 6),
-                                                      if (TintaLiquidGlassManager
-                                                          .isRealGlassActive(
-                                                              _prefs))
+                                                      if (isIOSPlatform ||
+                                                          TintaLiquidGlassManager
+                                                              .isRealGlassActive(
+                                                                  _prefs))
                                                         LiquidBubbleTabBar(
-                                                          height: 38,
-                                                          fontSize: 12.5,
+                                                          height: isIOSPlatform
+                                                              ? 44.0
+                                                              : 38,
+                                                          fontSize:
+                                                              isIOSPlatform
+                                                                  ? 13.0
+                                                                  : 12.5,
                                                           padding:
                                                               EdgeInsets.zero,
                                                           equalFlex: true,

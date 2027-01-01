@@ -57,7 +57,7 @@ object SeasonalAndBreakHelper {
                 id = "new_year",
                 badgeLabel = if (date.monthValue == 12) "SZILVESZTER" else "ÚJÉV",
                 title = "Boldog új évet!",
-                subtitle = "Sikerekben gazdag új évet!",
+                subtitle = "Sikerekben és ötösökben gazdag boldog új évet kíván a Tinta Napló csapata!",
                 accentColorHex = 0xFFF59E0B,
             )
             date.monthValue == 3 && date.dayOfMonth == 15 -> WearHolidayGreeting(
