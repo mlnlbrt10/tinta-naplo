@@ -549,6 +549,28 @@ void main() {
         findsOneWidget,
       );
 
+      // Verify fireworks translate upward 1:1 with Home scroll offset so they
+      // scroll out of view with the top of the page instead of hovering over lower cards.
+      final translateFinder = find.byKey(
+        const ValueKey<String>('home-fireworks-scroll-translate'),
+      );
+      expect(translateFinder, findsOneWidget);
+      final homeScrollFinder = find.byKey(
+        const ValueKey<String>('home-loaded-content'),
+      );
+      if (homeScrollFinder.evaluate().isNotEmpty) {
+        final beforeDy = tester.widget<Transform>(translateFinder).transform.storage[13];
+        expect(beforeDy, closeTo(0.0, 0.5));
+        await tester.drag(homeScrollFinder, const Offset(0, -240));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        final afterDy = tester.widget<Transform>(translateFinder).transform.storage[13];
+        expect(afterDy, lessThan(-100.0));
+        await tester.drag(homeScrollFinder, const Offset(0, 240));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+
       // Capture bottom nav bar State identity on Home, switch to Grades, then back to Home.
       final navStateBefore = tester.state(find.byType(LiquidSpringPillTrack));
       await tester.tap(

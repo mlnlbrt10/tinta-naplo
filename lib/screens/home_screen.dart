@@ -592,6 +592,7 @@ class _HomeScreenState extends State<HomeScreen>
   final ValueNotifier<bool> _homeRoutePaused = ValueNotifier<bool>(false);
   final ValueNotifier<int> _homeRouteResumeEpoch = ValueNotifier<int>(0);
   final ValueNotifier<double> _topScrimOpacityNotifier = ValueNotifier<double>(0.0);
+  final ValueNotifier<double> _homeScrollOffsetNotifier = ValueNotifier<double>(0.0);
   final Map<int, double> _tabScrollOffsets = <int, double>{};
   ModalRoute<void>? _subscribedRoute;
   bool _isImmersiveWeeklyMode = false;
@@ -599,6 +600,11 @@ class _HomeScreenState extends State<HomeScreen>
   void _updateTabScrollOffset(int tabIdx, double pixels) {
     final clampedPx = pixels <= 0.0 ? 0.0 : pixels;
     _tabScrollOffsets[tabIdx] = clampedPx;
+    if (tabIdx == _homeTabIndex &&
+        ((_homeScrollOffsetNotifier.value - pixels).abs() > 0.05 ||
+            (pixels == 0.0 && _homeScrollOffsetNotifier.value != 0.0))) {
+      _homeScrollOffsetNotifier.value = pixels;
+    }
     if (tabIdx == _selectedIndex) {
       _syncTopScrimOpacityForTab(tabIdx);
     }
@@ -2106,6 +2112,7 @@ class _HomeScreenState extends State<HomeScreen>
     _homeRoutePaused.dispose();
     _homeRouteResumeEpoch.dispose();
     _topScrimOpacityNotifier.dispose();
+    _homeScrollOffsetNotifier.dispose();
     _selectedIndexNotifier.dispose();
     _tabPageController.dispose();
     super.dispose();
@@ -2528,6 +2535,9 @@ class _HomeScreenState extends State<HomeScreen>
 
   List<BottomNavDestination> get _navDestinations =>
       _activePrefs.bottomNavDestinations;
+
+  int get _homeTabIndex =>
+      _navDestinations.indexOf(BottomNavDestination.home);
 
   int get _timetableTabIndex =>
       _navDestinations.indexOf(BottomNavDestination.timetable);
@@ -3133,11 +3143,39 @@ class _HomeScreenState extends State<HomeScreen>
                 right: 0,
                 bottom: 0,
                 child: IgnorePointer(
-                  child: NewYearFireworksOverlay(
-                    enabled: showHomeFireworks,
-                    inBackground: false,
-                    pausedListenable: _homeRoutePaused,
-                    resumeEpochListenable: _homeRouteResumeEpoch,
+                  child: ClipRect(
+                    child: LayoutBuilder(
+                      builder: (fwCtx, fwConstraints) {
+                        final viewportH = fwConstraints.maxHeight.isFinite &&
+                                fwConstraints.maxHeight > 0
+                            ? fwConstraints.maxHeight
+                            : MediaQuery.sizeOf(fwCtx).height;
+                        return ValueListenableBuilder<double>(
+                          valueListenable: _homeScrollOffsetNotifier,
+                          child: NewYearFireworksOverlay(
+                            enabled: showHomeFireworks,
+                            inBackground: false,
+                            pausedListenable: _homeRoutePaused,
+                            resumeEpochListenable: _homeRouteResumeEpoch,
+                          ),
+                          builder: (_, scrollOffset, fwChild) {
+                            final clampedOffset =
+                                scrollOffset.clamp(-240.0, viewportH);
+                            final isOffscreen = scrollOffset >= viewportH;
+                            return Offstage(
+                              offstage: isOffscreen,
+                              child: Transform.translate(
+                                key: const ValueKey<String>(
+                                  'home-fireworks-scroll-translate',
+                                ),
+                                offset: Offset(0.0, -clampedOffset),
+                                child: fwChild,
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
                   ),
                 ),
               );
