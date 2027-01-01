@@ -249,19 +249,16 @@ void main() {
           findsNothing,
         );
 
-        // Native Swift file routes all segmented bars through SwiftUI GlassEffectContainer
-        // with unified font sizing (not InlineSubTabBar UITabBar per-item UIImage shrinking).
+        // Native Swift file uses pure UIKit UISegmentedControl with proportional
+        // segment widths (when equalFlex is false) and unified font sizing.
         final swiftSrc = File(
           'ios/Runner/NativeIosGlassSegmentedBar.swift',
         ).readAsStringSync();
-        expect(
-          swiftSrc,
-          contains(
-            'private func shouldUseNativeUITabBar(for items: [NativeGlassSegmentItem]) -> Bool {\n    return false\n  }',
-          ),
-        );
-        expect(swiftSrc, contains('computeSegmentLayout'));
-        expect(swiftSrc, contains('ScrollView(.horizontal, showsIndicators: false)'));
+        expect(swiftSrc, contains('UISegmentedControl'));
+        expect(swiftSrc, contains('apportionsSegmentWidthsByContent = !equalFlex'));
+        expect(swiftSrc, contains('resolveSegmentFontSize'));
+        expect(swiftSrc, isNot(contains('InlineSubTabBar')));
+        expect(swiftSrc, isNot(contains('ScrollView')));
       },
     );
   });

@@ -1303,7 +1303,11 @@ class FrostedBottomSheetSurface extends StatelessWidget {
     final safeBottom = math.max(media.padding.bottom, media.viewPadding.bottom);
     final safeTop = math.max(media.padding.top, media.viewPadding.top);
     final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
-    final baseBottomMargin = includeSafeAreaBottom ? (safeBottom + 10.0) : 10.0;
+    final baseBottomMargin = includeSafeAreaBottom
+        ? (isIOSPlatform
+            ? math.max(12.0, safeBottom - 18.0)
+            : (safeBottom + 10.0))
+        : 10.0;
     final bottomMargin = math.max(
       baseBottomMargin,
       viewInsetsBottom + 12.0,
@@ -2135,8 +2139,6 @@ Future<void> showGradeInspectionModal(
     context: context,
     categoryIcon: Icons.star_rounded,
     accentColor: color,
-    badgeColor: isAndroidPlatform ? null : color,
-    badgeTextColor: isAndroidPlatform ? null : Colors.white,
     title: title,
     subtitle: subtitle,
     badgeText: badge,

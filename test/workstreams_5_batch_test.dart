@@ -495,7 +495,7 @@ void main() {
         );
         expect(
           animPad.padding.resolve(TextDirection.ltr),
-          const EdgeInsets.fromLTRB(12.0, 0.0, 12.0, 44.0),
+          const EdgeInsets.fromLTRB(12.0, 0.0, 12.0, 16.0),
         );
 
         final decoratedContainer = tester

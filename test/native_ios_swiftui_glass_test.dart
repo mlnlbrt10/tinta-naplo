@@ -549,16 +549,11 @@ void main() {
 
       final segSrc =
           File('ios/Runner/NativeIosGlassSegmentedBar.swift').readAsStringSync();
-      expect(segSrc, contains('@Namespace private var selectionNamespace'));
-      expect(
-        segSrc,
-        contains('.glassEffectID("selected_pill", in: selectionNamespace)'),
-      );
-      expect(
-        segSrc,
-        contains('withAnimation(.interactiveSpring(response: 0.35, dampingFraction: 0.78))'),
-      );
-      expect(segSrc, contains('glassRefreshID'));
+      expect(segSrc, contains('UISegmentedControl'));
+      expect(segSrc, contains('overrideUserInterfaceStyle'));
+      expect(segSrc, contains('selectedSegmentTintColor = nil'));
+      expect(segSrc, isNot(contains('GlassEffectContainer')));
+      expect(segSrc, isNot(contains('UIHostingController')));
 
       // Verify Info.plist & project.pbxproj wire both Christmas icons + classic identically.
       final plist = File('ios/Runner/Info.plist').readAsStringSync();
@@ -866,12 +861,12 @@ void main() {
               )
               .first,
         );
-        expect(cardRect.bottom, closeTo(812.0 - 44.0, 0.5));
+        expect(cardRect.bottom, closeTo(812.0 - 16.0, 0.5));
         expect(cardRect.left, closeTo(12.0, 0.5));
         expect(cardRect.right, closeTo(363.0, 0.5));
 
         final innerTextRect = tester.getRect(find.text('Floating Content'));
-        expect(812.0 - innerTextRect.bottom, greaterThanOrEqualTo(44.0));
+        expect(812.0 - innerTextRect.bottom, greaterThanOrEqualTo(16.0));
       },
     );
 

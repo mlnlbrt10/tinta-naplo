@@ -15,6 +15,7 @@ import 'package:tinta_naplo/services/token_storage_service.dart';
 import 'package:tinta_naplo/theme/oled_theme.dart';
 import 'package:tinta_naplo/widgets/animation_helpers.dart';
 import 'package:tinta_naplo/widgets/bug_report_sheet.dart';
+import 'package:tinta_naplo/widgets/frosted_inspection_modal.dart';
 import 'package:tinta_naplo/widgets/native_ios_glass.dart';
 import 'package:tinta_naplo/widgets/tinta_liquid_glass.dart';
 
@@ -425,11 +426,13 @@ void main() {
       final swiftSrc =
           File('ios/Runner/NativeIosGlassSegmentedBar.swift').readAsStringSync();
       expect(swiftSrc, isNot(contains('ScrollView')));
-      expect(swiftSrc, isNot(contains('UISegmentedControl')));
+      expect(swiftSrc, isNot(contains('GlassEffectContainer')));
+      expect(swiftSrc, isNot(contains('UIHostingController')));
       expect(swiftSrc, isNot(contains('InlineSubTabBar')));
-      expect(swiftSrc, contains('GlassEffectContainer'));
-      expect(swiftSrc, contains('.glassEffect(.regular.interactive(), in: .capsule)'));
-      expect(swiftSrc, contains('.glassEffect(.clear.interactive(), in: .capsule)'));
+      expect(swiftSrc, contains('UISegmentedControl'));
+      expect(swiftSrc, contains('overrideUserInterfaceStyle'));
+      expect(swiftSrc, contains('selectedSegmentTintColor = nil'));
+      expect(swiftSrc, contains('apportionsSegmentWidthsByContent = !equalFlex'));
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 20));
@@ -715,6 +718,97 @@ void main() {
 
       await barGesture.up();
       await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'iOS floating popup bottom margin sits lower as a floating rounded card and grade inspection badge uses translucent unified style',
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final prefs = const UserProfilePrefs(liquidGlassEnabled: true);
+      final grade = _grade(5, DateTime(2026, 12, 18));
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            padding: EdgeInsets.only(top: 47, bottom: 34),
+            viewPadding: EdgeInsets.only(top: 47, bottom: 34),
+          ),
+          child: _wrapApp(
+            prefs: prefs,
+            child: Builder(
+              builder: (ctx) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => showGradeInspectionModal(
+                    ctx,
+                    grade,
+                    prefs: prefs,
+                  ),
+                  child: const Text('OpenGrade'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('OpenGrade'));
+      await tester.pumpAndSettle();
+
+      // Floating card sits 16px above screen bottom (down from 44px) on Face ID iPhone.
+      final animPad = tester.widget<AnimatedPadding>(
+        find
+            .descendant(
+              of: find.byType(FrostedBottomSheetSurface),
+              matching: find.byType(AnimatedPadding),
+            )
+            .first,
+      );
+      expect(
+        animPad.padding.resolve(TextDirection.ltr),
+        const EdgeInsets.fromLTRB(12.0, 0.0, 12.0, 16.0),
+      );
+
+      // Grade badge uses unified translucent circle + subtle matching border + colored numeral.
+      final modalElement = tester.element(find.byType(FrostedBottomSheetSurface));
+      final expectedColor = OledTheme.gradeColor(grade.numericValue, prefs);
+      final expectedFg = OledTheme.semanticForeground(
+        expectedColor,
+        Theme.of(modalElement).brightness,
+      );
+      final badgeTextWidget = tester.widget<Text>(
+        find.descendant(
+          of: find.byType(FrostedBottomSheetSurface),
+          matching: find.text('5'),
+        ),
+      );
+      expect(badgeTextWidget.style?.color, expectedFg);
+      expect(badgeTextWidget.style?.color, isNot(Colors.white));
+
+      final badgeContainer = tester
+          .widgetList<Container>(
+            find.descendant(
+              of: find.byType(FrostedBottomSheetSurface),
+              matching: find.byType(Container),
+            ),
+          )
+          .firstWhere(
+            (c) =>
+                c.decoration is ShapeDecoration &&
+                (c.decoration! as ShapeDecoration).shape is CircleBorder,
+          );
+      final decoration = badgeContainer.decoration! as ShapeDecoration;
+      expect(decoration.color, expectedFg.withValues(alpha: 0.16));
+      final circle = decoration.shape as CircleBorder;
+      expect(circle.side.color, expectedFg.withValues(alpha: 0.45));
     },
   );
 }
