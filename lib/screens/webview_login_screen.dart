@@ -126,8 +126,8 @@ class _WebViewLoginScreenState extends State<WebViewLoginScreen> {
       return;
     }
 
-    if (returnedState != null &&
-        returnedState.isNotEmpty &&
+    if (returnedState == null ||
+        returnedState.isEmpty ||
         returnedState != _pkce.state) {
       if (mounted) {
         setState(() {

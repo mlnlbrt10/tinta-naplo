@@ -772,6 +772,9 @@ class KretaWearUnitTest {
                 schoolYearUid = "2026",
             )
             storage.saveSession(session)
+            // Plaintext SharedPreferences fallback is removed: without Keystore,
+            // loadSession() must fail closed (null) and never persist tokens in plaintext.
+            assertNull(storage.loadSession())
 
             val zone = ZoneId.of("Europe/Budapest")
             val day1 = LocalDate.of(2026, 11, 17)
@@ -824,11 +827,22 @@ class KretaWearUnitTest {
                 lessons = lessons,
                 homeworks = emptyList(),
                 grades = emptyList(),
+                exams = emptyList(),
                 syncedAtEpochMs = 123_456L,
+                studentName = session.studentName,
+                studentUid = session.studentUid,
+                instituteName = session.instituteName,
+                instituteCode = session.instituteCode,
+                schoolYearUid = session.schoolYearUid,
+                userName = session.userName,
             )
 
-            // Cache file written on disk
-            assertTrue(File(tempDir, "wear_timetable_cache_v2.json").exists())
+            // Cache file written on disk without unnecessary PII fields (studentUid/userName)
+            val cacheFile = File(tempDir, "wear_timetable_cache_v2.json")
+            assertTrue(cacheFile.exists())
+            val rawCacheJson = JSONObject(cacheFile.readText(StandardCharsets.UTF_8))
+            assertFalse(rawCacheJson.has("studentUid"))
+            assertFalse(rawCacheJson.has("userName"))
 
             // Next day lookup still returns multi-day cached lessons + student metadata
             val reloadedSameUser = storage.loadWearDataCache(initialKey, day2.toString())

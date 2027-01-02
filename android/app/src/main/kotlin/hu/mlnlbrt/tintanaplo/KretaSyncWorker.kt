@@ -28,6 +28,7 @@ class KretaSyncWorker(
         private const val KEY_NOTIFICATION_SNAPSHOT = "flutter.kreta_notification_snapshot_v1"
         private const val KEY_SESSION_BACKUP = "flutter.kreta_session_backup_v2"
         private const val KEY_PROFILE_PREFS = "flutter.tinta_profile_prefs_v1"
+        private val INSTITUTE_CODE_REGEX = Regex("^[a-zA-Z0-9-]+$")
     }
 
     private data class SessionData(
@@ -88,9 +89,14 @@ class KretaSyncWorker(
         }
 
         var session = loadSession(prefs) ?: return Result.success()
-        if (session.instituteCode.isBlank() || session.refreshToken.isBlank()) {
+        val trimmedInstitute = session.instituteCode.trim()
+        if (trimmedInstitute.isBlank() ||
+            !INSTITUTE_CODE_REGEX.matches(trimmedInstitute) ||
+            session.refreshToken.isBlank()
+        ) {
             return Result.success()
         }
+        session = session.copy(instituteCode = trimmedInstitute)
 
         if (session.accessToken.isBlank() || System.currentTimeMillis() + 60_000L >= session.expiresAtMs) {
             val refreshed = refreshSession(prefs, session)
@@ -937,6 +943,7 @@ class KretaSyncWorker(
                 requestMethod = "POST"
                 connectTimeout = 10_000
                 readTimeout = 10_000
+                instanceFollowRedirects = false
                 doOutput = true
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                 setRequestProperty("User-Agent", KretaSharedConfig.USER_AGENT)
@@ -996,6 +1003,7 @@ class KretaSyncWorker(
                 requestMethod = "GET"
                 connectTimeout = 10_000
                 readTimeout = 10_000
+                instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json, */*")
                 setRequestProperty("User-Agent", KretaSharedConfig.USER_AGENT)
                 setRequestProperty("Authorization", "Bearer $accessToken")
@@ -1014,6 +1022,7 @@ class KretaSyncWorker(
                 requestMethod = "GET"
                 connectTimeout = 10_000
                 readTimeout = 10_000
+                instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json, text/plain, */*")
                 setRequestProperty("User-Agent", KretaSharedConfig.USER_AGENT)
                 setRequestProperty("Authorization", "Bearer $accessToken")

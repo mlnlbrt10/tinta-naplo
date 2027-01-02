@@ -70,7 +70,11 @@ class KretaWearApiClient(
         if (tenantBaseUrlOverride != null) {
             return tenantBaseUrlOverride.trimEnd('/')
         }
-        return "https://$instituteCode.${KretaSharedConfig.KRETA_BASE_DOMAIN}"
+        val clean = instituteCode.trim()
+        require(INSTITUTE_CODE_REGEX.matches(clean)) {
+            "Érvénytelen intézménykód."
+        }
+        return "https://$clean.${KretaSharedConfig.KRETA_BASE_DOMAIN}"
     }
 
     suspend fun refreshSession(current: StoredSession): StoredSession = globalRefreshMutex.withLock {
@@ -410,6 +414,7 @@ class KretaWearApiClient(
     companion object {
         private const val DEFAULT_UPCOMING_DAYS = 10
         private const val DEFAULT_EXAMS_DAYS_AHEAD = 30
+        private val INSTITUTE_CODE_REGEX = Regex("^[a-zA-Z0-9-]+$")
         private val globalRefreshMutex = Mutex()
         @Volatile
         private var globalLatestSession: StoredSession? = null

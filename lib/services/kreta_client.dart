@@ -2531,13 +2531,23 @@ class KretaClient {
     }
 
     final dir = targetDirectory ?? await getTemporaryDirectory();
-    final rawName =
-        attachment.fileName.replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_').trim();
+    final canonicalDir = dir.existsSync()
+        ? await dir.resolveSymbolicLinks()
+        : dir.absolute.path;
+    final rawName = attachment.fileName
+        .replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_')
+        .replaceFirst(RegExp(r'^\.+'), '')
+        .trim();
     final safeName = rawName.isEmpty ? 'csatolmany.bin' : rawName;
     final safeId =
         attachment.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
     final prefix = safeId.isEmpty ? 'att' : 'att_$safeId';
-    final file = File('${dir.path}/${prefix}_$safeName');
+    final file = File('$canonicalDir${Platform.pathSeparator}${prefix}_$safeName');
+    final normalizedParent = file.parent.absolute.path;
+    if (normalizedParent != canonicalDir &&
+        !normalizedParent.startsWith('$canonicalDir${Platform.pathSeparator}')) {
+      throw const FileSystemException('Érvénytelen csatolmány útvonal.');
+    }
     await file.writeAsBytes(successfulResponse.bodyBytes, flush: true);
     return file;
   }

@@ -118,12 +118,13 @@ class KretaAuthConfig {
     );
   }
 
-  /// Checks whether a navigation URL matches the mobile OAuth2 redirect URI.
+  /// Checks whether a navigation URL strictly matches the mobile OAuth2 redirect URI.
   static bool isOAuthRedirectUrl(String rawUrl) {
     final uri = Uri.tryParse(rawUrl);
     if (uri == null) return false;
-    return rawUrl.startsWith(redirectUri) ||
-        uri.path.contains('/ellenorzo-student/prod/oauthredirect');
+    return uri.scheme.toLowerCase() == 'https' &&
+        uri.host.toLowerCase() == 'mobil.e-kreta.hu' &&
+        uri.path == '/ellenorzo-student/prod/oauthredirect';
   }
 
   /// Decodes the JSON payload of a 3-part JWT without external packages.

@@ -109,40 +109,53 @@ class SecureTokenStorage(context: Context) : WearTokenStore {
 
     @Suppress("DEPRECATION")
     private val encryptedPrefs: SharedPreferences?
-        get() = getSharedEncryptedPrefs(appContext) ?: fastPrefs
+        get() = getSharedEncryptedPrefs(appContext)
 
     private fun cacheFile(): File? = runCatching {
         File(appContext.filesDir, CACHE_FILE_NAME)
     }.getOrNull()
 
     override fun loadSession(): StoredSession? {
-        // Read plain SharedPreferences first so cold launch never blocks or crashes
-        // on Samsung Knox / Android Keystore binder IPC on the main thread.
-        val fastRaw = runCatching { fastPrefs?.getString(KEY_SESSION, null) }.getOrNull()
-        if (!fastRaw.isNullOrBlank()) {
-            runCatching { StoredSession.fromJson(JSONObject(fastRaw)) }.getOrNull()?.let { return it }
+        val enc = encryptedPrefs ?: return null
+        val encRaw = runCatching { enc.getString(KEY_SESSION, null) }.getOrNull()
+        if (!encRaw.isNullOrBlank()) {
+            // Purge any legacy plaintext session copy if still present.
+            runCatching {
+                if (fastPrefs?.contains(KEY_SESSION) == true) {
+                    fastPrefs?.edit()?.remove(KEY_SESSION)?.apply()
+                }
+            }
+            return runCatching {
+                StoredSession.fromJson(JSONObject(encRaw))
+            }.getOrNull()
         }
 
-        val encRaw = runCatching {
-            val enc = encryptedPrefs
-            if (enc != null && enc !== fastPrefs) enc.getString(KEY_SESSION, null) else null
-        }.getOrNull() ?: return null
-
-        return runCatching {
-            StoredSession.fromJson(JSONObject(encRaw))
-        }.getOrNull()
+        // One-time migration from legacy plaintext fastPrefs into EncryptedSharedPreferences.
+        val legacyRaw = runCatching { fastPrefs?.getString(KEY_SESSION, null) }.getOrNull()
+        if (!legacyRaw.isNullOrBlank()) {
+            val migrated = runCatching {
+                StoredSession.fromJson(JSONObject(legacyRaw))
+            }.getOrNull()
+            if (migrated != null) {
+                runCatching { enc.edit().putString(KEY_SESSION, legacyRaw).apply() }
+            }
+            runCatching { fastPrefs?.edit()?.remove(KEY_SESSION)?.apply() }
+            return migrated
+        }
+        return null
     }
 
     override fun saveSession(session: StoredSession) {
         val encoded = runCatching { session.toJson().toString() }.getOrNull() ?: return
+        // Always purge any legacy plaintext session copy from fastPrefs.
         runCatching {
-            fastPrefs?.edit()?.putString(KEY_SESSION, encoded)?.apply()
-        }
-        runCatching {
-            val enc = encryptedPrefs
-            if (enc != null && enc !== fastPrefs) {
-                enc.edit().putString(KEY_SESSION, encoded).apply()
+            if (fastPrefs?.contains(KEY_SESSION) == true) {
+                fastPrefs?.edit()?.remove(KEY_SESSION)?.apply()
             }
+        }
+        val enc = encryptedPrefs ?: return
+        runCatching {
+            enc.edit().putString(KEY_SESSION, encoded).apply()
         }
     }
 
@@ -154,13 +167,10 @@ class SecureTokenStorage(context: Context) : WearTokenStore {
                 ?.apply()
         }
         runCatching {
-            val enc = encryptedPrefs
-            if (enc != null && enc !== fastPrefs) {
-                enc.edit()
-                    .remove(KEY_SESSION)
-                    .remove(KEY_PENDING_AUTH_REQ_AT)
-                    .apply()
-            }
+            encryptedPrefs?.edit()
+                ?.remove(KEY_SESSION)
+                ?.remove(KEY_PENDING_AUTH_REQ_AT)
+                ?.apply()
         }
     }
 
@@ -271,7 +281,7 @@ class SecureTokenStorage(context: Context) : WearTokenStore {
         userName: String?,
     ) {
         val session = loadSession()
-        val raw = runCatching {
+        val rawUnencrypted = runCatching {
             JSONObject().apply {
                 put("accountKey", accountKey)
                 put("dateKey", dateKey)
@@ -281,29 +291,31 @@ class SecureTokenStorage(context: Context) : WearTokenStore {
                 put("grades", JSONArray().apply { grades.forEach { put(it.toJson()) } })
                 put("exams", JSONArray().apply { exams.forEach { put(it.toJson()) } })
                 put("studentName", (studentName ?: session?.studentName).orEmpty())
-                put("studentUid", (studentUid ?: session?.studentUid).orEmpty())
                 put("instituteName", (instituteName ?: session?.instituteName).orEmpty())
                 put("instituteCode", (instituteCode ?: session?.instituteCode).orEmpty())
                 put("schoolYearUid", (schoolYearUid ?: session?.schoolYearUid).orEmpty())
-                put("userName", (userName ?: session?.userName).orEmpty())
             }.toString()
         }.getOrNull() ?: return
 
+        val rawEncrypted = runCatching {
+            JSONObject(rawUnencrypted).apply {
+                put("studentUid", (studentUid ?: session?.studentUid).orEmpty())
+                put("userName", (userName ?: session?.userName).orEmpty())
+            }.toString()
+        }.getOrDefault(rawUnencrypted)
+
         runCatching {
             fastPrefs?.edit()
-                ?.putString("$KEY_CACHE_PREFIX$accountKey", raw)
-                ?.putString(KEY_LATEST_CACHE, raw)
+                ?.putString("$KEY_CACHE_PREFIX$accountKey", rawUnencrypted)
+                ?.putString(KEY_LATEST_CACHE, rawUnencrypted)
                 ?.apply()
         }
 
         runCatching {
-            val enc = encryptedPrefs
-            if (enc != null && enc !== fastPrefs) {
-                enc.edit()
-                    .putString("$KEY_CACHE_PREFIX$accountKey", raw)
-                    .putString(KEY_LATEST_CACHE, raw)
-                    .apply()
-            }
+            encryptedPrefs?.edit()
+                ?.putString("$KEY_CACHE_PREFIX$accountKey", rawEncrypted)
+                ?.putString(KEY_LATEST_CACHE, rawEncrypted)
+                ?.apply()
         }
 
         synchronized(cacheFileLock) {
@@ -314,9 +326,9 @@ class SecureTokenStorage(context: Context) : WearTokenStore {
                     parent.mkdirs()
                 }
                 val temp = File(parent, "$CACHE_FILE_NAME.tmp")
-                temp.writeText(raw, StandardCharsets.UTF_8)
+                temp.writeText(rawUnencrypted, StandardCharsets.UTF_8)
                 if (!temp.renameTo(target)) {
-                    target.writeText(raw, StandardCharsets.UTF_8)
+                    target.writeText(rawUnencrypted, StandardCharsets.UTF_8)
                     temp.delete()
                 }
             }
@@ -393,21 +405,21 @@ class SecureTokenStorage(context: Context) : WearTokenStore {
     }
 
     override fun clearWearDataCache(accountKey: String) {
-        runCatching {
-            fastPrefs?.edit()
-                ?.remove("$KEY_CACHE_PREFIX$accountKey")
-                ?.remove(KEY_LATEST_CACHE)
-                ?.apply()
-        }
-        runCatching {
-            val enc = encryptedPrefs
-            if (enc != null && enc !== fastPrefs) {
-                enc.edit()
-                    .remove("$KEY_CACHE_PREFIX$accountKey")
-                    .remove(KEY_LATEST_CACHE)
-                    .apply()
+        fun clearFrom(prefs: SharedPreferences?) {
+            if (prefs == null) return
+            val editor = prefs.edit()
+                .remove("$KEY_CACHE_PREFIX$accountKey")
+                .remove(KEY_LATEST_CACHE)
+            val staleKeys = runCatching {
+                prefs.all.keys.filter { it.startsWith(KEY_CACHE_PREFIX) }
+            }.getOrDefault(emptyList())
+            for (k in staleKeys) {
+                editor.remove(k)
             }
+            editor.apply()
         }
+        runCatching { clearFrom(fastPrefs) }
+        runCatching { clearFrom(encryptedPrefs) }
         synchronized(cacheFileLock) {
             runCatching {
                 cacheFile()?.delete()

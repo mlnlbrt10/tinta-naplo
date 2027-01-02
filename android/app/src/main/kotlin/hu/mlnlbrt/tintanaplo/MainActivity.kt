@@ -22,6 +22,7 @@ import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import java.io.File
 import java.net.URLConnection
+import java.security.MessageDigest
 import java.util.TimeZone
 import java.util.concurrent.Executors
 import android.os.Build
@@ -52,6 +53,8 @@ open class MainActivity : FlutterActivity() {
         private const val KRETA_NOTIFICATIONS_PERMISSION_REQUEST_CODE = 4210
 
         const val EXTRA_WEAR_AUTH_REQUEST = "extra_wear_auth_request"
+        private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+        private val BLOCKED_ATTACHMENT_EXTENSIONS = setOf("apk", "xapk", "apks")
 
         const val TRANSIT_NOTIFICATION_CHANNEL_ID = "tinta_menetrendgo_alerts"
         const val TRANSIT_NOTIFICATION_CHANNEL_NAME = "MenetrendGO Indulási & Késési riasztások"
@@ -771,34 +774,86 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun readPackageArchiveInfo(apkPath: String): PackageInfo? {
+    private fun readPackageArchiveInfo(
+        apkPath: String,
+        includeSignatures: Boolean = false,
+    ): PackageInfo? {
+        val flags = if (includeSignatures) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+        } else {
+            0
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             packageManager.getPackageArchiveInfo(
                 apkPath,
-                PackageManager.PackageInfoFlags.of(0L)
+                PackageManager.PackageInfoFlags.of(flags.toLong())
             )
         } else {
             @Suppress("DEPRECATION")
-            packageManager.getPackageArchiveInfo(apkPath, 0)
+            packageManager.getPackageArchiveInfo(apkPath, flags)
         }
     }
 
-    private fun readInstalledPackageInfo(): PackageInfo {
+    private fun readInstalledPackageInfo(
+        includeSignatures: Boolean = false,
+    ): PackageInfo {
+        val flags = if (includeSignatures) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+        } else {
+            0
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             packageManager.getPackageInfo(
                 packageName,
-                PackageManager.PackageInfoFlags.of(0L)
+                PackageManager.PackageInfoFlags.of(flags.toLong())
             )
         } else {
             @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(packageName, 0)
+            packageManager.getPackageInfo(packageName, flags)
+        }
+    }
+
+    private fun extractSigningCertDigests(info: PackageInfo): Set<String> {
+        val sigBytesList = mutableListOf<ByteArray>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo
+            if (signingInfo != null) {
+                val signers = if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory
+                }
+                signers?.forEach { sigBytesList.add(it.toByteArray()) }
+            }
+        }
+        if (sigBytesList.isEmpty()) {
+            @Suppress("DEPRECATION")
+            info.signatures?.forEach { sigBytesList.add(it.toByteArray()) }
+        }
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigBytesList.mapTo(mutableSetOf()) { bytes ->
+            md.reset()
+            md.digest(bytes).joinToString("") { "%02x".format(it) }
         }
     }
 
     private fun installApk(filePath: String, result: MethodChannel.Result) {
         try {
             val shareFile = ensureFileInCacheDir(filePath)
-            val archiveInfo = readPackageArchiveInfo(shareFile.absolutePath)
+            val archiveInfo = readPackageArchiveInfo(
+                shareFile.absolutePath,
+                includeSignatures = true,
+            )
             if (archiveInfo == null) {
                 runCatching { shareFile.delete() }
                 result.error(
@@ -817,8 +872,23 @@ open class MainActivity : FlutterActivity() {
                 )
                 return
             }
+            val installedInfo = readInstalledPackageInfo(includeSignatures = true)
+            val incomingCerts = extractSigningCertDigests(archiveInfo)
+            val installedCerts = extractSigningCertDigests(installedInfo)
+            if (incomingCerts.isEmpty() ||
+                installedCerts.isEmpty() ||
+                incomingCerts.intersect(installedCerts).isEmpty()
+            ) {
+                runCatching { shareFile.delete() }
+                result.error(
+                    "SIGNATURE_MISMATCH",
+                    "A letöltött APK aláíró tanúsítványa nem egyezik a telepített alkalmazáséval.",
+                    null
+                )
+                return
+            }
             val incomingVersionCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
-            val installedVersionCode = PackageInfoCompat.getLongVersionCode(readInstalledPackageInfo())
+            val installedVersionCode = PackageInfoCompat.getLongVersionCode(installedInfo)
             if (incomingVersionCode < installedVersionCode) {
                 result.error(
                     "VERSION_DOWNGRADE",
@@ -861,8 +931,12 @@ open class MainActivity : FlutterActivity() {
         if (!sourceFile.exists() || !sourceFile.isFile || sourceFile.length() <= 0L) {
             throw IllegalStateException("A telepítő fájl hiányzik vagy üres: $filePath")
         }
-        val targetFile = File(cacheDir, sourceFile.name)
-        return if (sourceFile.canonicalPath.startsWith(cacheDir.canonicalPath + File.separator)) {
+        val canonicalCachePrefix = cacheDir.canonicalPath + File.separator
+        val targetFile = File(cacheDir, File(sourceFile.name).name)
+        if (!targetFile.canonicalPath.startsWith(canonicalCachePrefix)) {
+            throw SecurityException("Érvénytelen fájlútvonal.")
+        }
+        return if (sourceFile.canonicalPath.startsWith(canonicalCachePrefix)) {
             sourceFile
         } else {
             sourceFile.copyTo(targetFile, overwrite = true)
@@ -878,10 +952,22 @@ open class MainActivity : FlutterActivity() {
         try {
             val shareFile = ensureFileInCacheDir(filePath)
             val ext = shareFile.extension.lowercase()
+            val normalizedRequestedMime = requestedMimeType?.trim()?.lowercase()
             val detectedMime = requestedMimeType?.takeIf { it.isNotBlank() }
                 ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
                 ?: URLConnection.guessContentTypeFromName(shareFile.name)
                 ?: "*/*"
+            if (ext in BLOCKED_ATTACHMENT_EXTENSIONS ||
+                normalizedRequestedMime == APK_MIME_TYPE ||
+                detectedMime.lowercase() == APK_MIME_TYPE
+            ) {
+                result.error(
+                    "BLOCKED_FILE_TYPE",
+                    "Végrehajtható csomagfájl (.apk/.xapk/.apks) megnyitása tiltott.",
+                    null
+                )
+                return
+            }
             val uri = FileProvider.getUriForFile(
                 this,
                 "${applicationContext.packageName}.fileprovider",

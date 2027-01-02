@@ -170,6 +170,20 @@ class GitHubUpdaterService {
   static const String fallbackBuildNumber = '7002';
   static const String defaultApkFileName = 'tinta-naplo-android-v3.1-arm64-v8a.apk';
 
+  static const Set<String> allowedDownloadHosts = <String>{
+    'github.com',
+    'api.github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+  };
+
+  /// Enforces HTTPS and exact GitHub release/asset host allowlisting.
+  static bool isAllowedDownloadUri(Uri? uri) {
+    if (uri == null) return false;
+    return uri.scheme.toLowerCase() == 'https' &&
+        allowedDownloadHosts.contains(uri.host.toLowerCase());
+  }
+
   static bool _hasCheckedOnStartup = false;
 
   /// Formats any raw semantic version (`3.1.0`, `v3.1.0+7002`, `3.1.1`) using
@@ -562,6 +576,15 @@ class _FrostedUpdateDialogContentState
       return;
     }
 
+    final initialUri = Uri.tryParse(apkUrl);
+    if (!GitHubUpdaterService.isAllowedDownloadUri(initialUri)) {
+      await _showInstallError(
+        'A frissítési letöltési cím nem megbízható (csak HTTPS GitHub forrás engedélyezett).',
+        apkUrl,
+      );
+      return;
+    }
+
     final targetApkFileName = _resolveTargetApkFileName(apkUrl);
 
     setState(() {
@@ -579,11 +602,49 @@ class _FrostedUpdateDialogContentState
       try {
         client.connectionTimeout = const Duration(seconds: 15);
       } catch (_) {}
-      final request = await client
-          .getUrl(Uri.parse(apkUrl))
-          .timeout(const Duration(seconds: 15));
-      request.headers.set('User-Agent', 'TintaNaplo-Android-Updater');
-      final response = await request.close().timeout(const Duration(seconds: 20));
+      var currentUri = initialUri!;
+      HttpClientResponse? response;
+      const maxRedirects = 5;
+      for (var hop = 0; hop <= maxRedirects; hop++) {
+        final request = await client
+            .getUrl(currentUri)
+            .timeout(const Duration(seconds: 15));
+        request.followRedirects = false;
+        request.headers.set('User-Agent', 'TintaNaplo-Android-Updater');
+        final candidate =
+            await request.close().timeout(const Duration(seconds: 20));
+        if (candidate.statusCode == 301 ||
+            candidate.statusCode == 302 ||
+            candidate.statusCode == 303 ||
+            candidate.statusCode == 307 ||
+            candidate.statusCode == 308) {
+          final location = candidate.headers.value(HttpHeaders.locationHeader);
+          await candidate.drain<void>().catchError((_) {});
+          if (location == null || location.trim().isEmpty || hop == maxRedirects) {
+            await _showInstallError(
+              'A letöltési átirányítás érvénytelen vagy túl sok lépésből áll.',
+              apkUrl,
+            );
+            return;
+          }
+          final nextUri = currentUri.resolve(location.trim());
+          if (!GitHubUpdaterService.isAllowedDownloadUri(nextUri)) {
+            await _showInstallError(
+              'A letöltési átirányítás nem megbízható forrásra mutat.',
+              apkUrl,
+            );
+            return;
+          }
+          currentUri = nextUri;
+          continue;
+        }
+        response = candidate;
+        break;
+      }
+      if (response == null) {
+        await _showInstallError('A letöltés megszakadt.', apkUrl);
+        return;
+      }
       if (response.statusCode != 200) {
         await _showInstallError(
             'A letöltés sikertelen (HTTP ${response.statusCode}).', apkUrl);

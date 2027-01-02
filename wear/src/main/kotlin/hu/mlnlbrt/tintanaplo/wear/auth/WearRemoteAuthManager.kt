@@ -284,7 +284,11 @@ class WearRemoteAuthManager private constructor(context: Context) :
     }
 
     suspend fun handlePhoneLogout() = callbackMutex.withLock {
+        val activeAccountKey = SecureTokenStorage.accountKeyFor(
+            runCatching { tokenStore.loadSession() }.getOrNull(),
+        )
         hu.mlnlbrt.tintanaplo.wear.data.KretaWearApiClient.clearGlobalSessionCache()
+        runCatching { tokenStore.clearWearDataCache(activeAccountKey) }
         runCatching { tokenStore.clearSession() }
         runCatching { KretaSyncScheduler.cancelAllSync(appContext) }
         KretaSyncWorker.requestTileUpdate(appContext)

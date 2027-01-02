@@ -115,12 +115,30 @@ void main() {
     expect(pair.codeChallenge.contains('='), isFalse);
   });
 
-  test('isOAuthRedirectUrl matches mobile oauthredirect callback', () {
+  test('isOAuthRedirectUrl strictly matches mobile HTTPS oauthredirect callback', () {
     const callbackUrl =
         'https://mobil.e-kreta.hu/ellenorzo-student/prod/oauthredirect?code=abc123xyz&state=st1';
     expect(KretaAuthConfig.isOAuthRedirectUrl(callbackUrl), isTrue);
     expect(
       KretaAuthConfig.isOAuthRedirectUrl('https://idp.e-kreta.hu/Account/Login'),
+      isFalse,
+    );
+    expect(
+      KretaAuthConfig.isOAuthRedirectUrl(
+        'http://mobil.e-kreta.hu/ellenorzo-student/prod/oauthredirect?code=abc&state=s',
+      ),
+      isFalse,
+    );
+    expect(
+      KretaAuthConfig.isOAuthRedirectUrl(
+        'https://evil.example/ellenorzo-student/prod/oauthredirect?code=abc&state=s',
+      ),
+      isFalse,
+    );
+    expect(
+      KretaAuthConfig.isOAuthRedirectUrl(
+        'https://mobil.e-kreta.hu/other/ellenorzo-student/prod/oauthredirect?code=abc',
+      ),
       isFalse,
     );
   });
